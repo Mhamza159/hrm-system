@@ -3,10 +3,10 @@
 ## Project Overview
 - **Project:** HRM System (Human Resource Management System)
 - **Client Profile:** Single software house, Pakistan (10–30 staff today, 50–80 projected in 2 years)
-- **Active Branch:** `main`
-- **Active Phase:** **Phase 41: Software-Wide Real-Time Data Synchronization, RTK Query Cache Invalidation & Automatic Refresh System** (Pending / Backlog)
-- **Last Completed Phase:** **Phase 40: Attendance Module — Face Enrollment, HR Notifications & WFH Workflow Fixes** — **100% COMPLETE & VERIFIED** (12/12 E2E tests passing, 0 Oxlint errors, clean Vite build)
-- **Active Module:** **Module M5 Attendance & Shifts, Module M12 Face Recognition & Module M8 Notifications** (`docs/BUILD-GUIDE.md` Section 9, 10 & 19)
+- **Active Branch:** `feature/36-project-and-team-management-module`
+- **Active Phase:** **Phase 42: Project & Team Management Module — Complete Audit, RBAC/PBAC Compliant Architecture & End-to-End Implementation** (In Progress)
+- **Last Completed Phase:** **Phase 41: Software-Wide Real-Time Data Synchronization & Automated Cache Invalidation** — **100% COMPLETE & VERIFIED**
+- **Active Module:** **Module M22 Projects & Teams** (`docs/FRD.md` Section 9, `docs/BUILD-GUIDE.md` Section 23)
 
 ---
 

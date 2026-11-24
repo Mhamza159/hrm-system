@@ -1570,6 +1570,64 @@ Plans:
 
 ---
 
+## Phase 42: Project & Team Management Module — Complete Audit, RBAC/PBAC Compliant Architecture & End-to-End Implementation
+
+**Goal:** Deliver a fully functional, secure, polished, permission-aware and production-ready Project & Team Management Module within the existing HRMS architecture, adhering strictly to documented RBAC/PBAC rules, CASL scoping, zero UI leakage, and Elvara Emerald design tokens.
+
+**Status:** 🟡 **In Progress (Phase 1 Audit & Documentation Inventory Complete)**
+
+**Requirements**:
+- **1. Pre-Implementation Audit & Compliance Gate (`Plan 42-01`)**:
+  - Full documentation inventory across `docs/` and authorization contract established.
+  - Complete RBAC/PBAC compliance matrix mapping all 16 domains to documented permissions.
+- **2. Team Architecture & Lifecycle (`Plan 42-02`)**:
+  - Mongoose `Team` schema, department scoping, single Team Leader eligibility, member addition/removal history, soft-archive lifecycle, and team dashboard.
+- **3. Project Charters & Automatic Progress Engine (`Plan 42-03`)**:
+  - Auto-generated Project ID/code, team and individual member assignment, status transitions, auto-calculated progress derived from task/subtask completion without division-by-zero errors.
+- **4. Hierarchical Tasks & Subtasks Management (`Plan 42-04`)**:
+  - Task and subtask models, priority levels, independent deadlines, single/multiple assignees, approval-based completion workflows, and my-tasks vs team-tasks scoping.
+- **5. 4-Level Attachment Management & File Previews (`Plan 42-05`)**:
+  - File uploads across projects, tasks, subtasks, and comments; drag-and-drop, PDF/image previews, downloads, versioning, and uploader-restricted deletion.
+- **6. Collaborative Discussions & @Mentions (`Plan 42-06`)**:
+  - Threaded replies, user mentions, author-restricted edit/delete, and integration with the centralized notification service.
+- **7. Centralized Notifications & Activity Auditing (`Plan 42-07`)**:
+  - In-app alerts, email notifications, socket real-time events, and comprehensive immutable audit logging.
+- **8. Global Search, Advanced Multi-Filters & Pagination (`Plan 42-08`)**:
+  - Centralized search across projects, teams, tasks, subtasks, and employees with traditional server-side pagination.
+- **9. Modern Interactive Views (Kanban, Table, Calendar, Gantt) (`Plan 42-09`)**:
+  - High-density table view, drag-and-drop Kanban board, Month/Week/Day Calendar with centered quick modals, and interactive Gantt chart.
+- **10. Milestones, Circular-Safe Dependencies & Recurring Tasks (`Plan 42-10`)**:
+  - Project milestones, DAG cycle detection for task dependencies, and recurring task generation engine.
+- **11. Project & Task Reusable Templates (`Plan 42-11`)**:
+  - Predefined charters and task checklists with separate permission-controlled template creation/usage.
+- **12. Executive Dashboard (6 Widgets) & Scoped Import/Export (`Plan 42-12`)**:
+  - 6 key analytical widgets (cards & table view), Excel/PDF/CSV export, and authorized bulk import.
+- **13. UI/UX Craft, Design Alignment & Zero UI Leakage (`Plan 42-13`)**:
+  - Elvara Emerald theme tokens, centered dialog modals, empty/loading/error states, and `<Can>` component gating.
+- **14. End-to-End Multi-Role Automated Testing (`Plan 42-14`)**:
+  - Comprehensive Vitest unit and integration test suite covering functional flows, permission revocation, and cross-team boundary checks.
+
+**Depends on:** Phase 41  
+**Plans:** 14 plans
+
+Plans:
+- [x] **Plan 42-01: Documentation Inventory, RBAC/PBAC Compliance Matrix & System Audit** (`.planning/phases/42-project-team-management-module/AUDIT-AND-COMPLIANCE-REPORT.md`)
+- [ ] **Plan 42-02: Team Data Model, Lifecycle, Leader Scoping & Team Dashboard** (`.planning/phases/42-project-team-management-module/42-02-PLAN.md`)
+- [ ] **Plan 42-03: Project Model Expansion, Assignment Workflows & Auto-Progress Engine** (`.planning/phases/42-project-team-management-module/42-03-PLAN.md`)
+- [ ] **Plan 42-04: Task & Subtask Schemas, Assignees, Deadlines & Completion Workflows** (`.planning/phases/42-project-team-management-module/42-04-PLAN.md`)
+- [ ] **Plan 42-05: 4-Level Attachment Architecture, Versioning & Preview Services** (`.planning/phases/42-project-team-management-module/42-05-PLAN.md`)
+- [ ] **Plan 42-06: Threaded Discussions, @Mentions & Collaboration Components** (`.planning/phases/42-project-team-management-module/42-06-PLAN.md`)
+- [ ] **Plan 42-07: Real-Time Event Dispatching, In-App Notifications & Audit Trail** (`.planning/phases/42-project-team-management-module/42-07-PLAN.md`)
+- [ ] **Plan 42-08: Global Unified Search, Filter Panels & Server-Side Pagination** (`.planning/phases/42-project-team-management-module/42-08-PLAN.md`)
+- [ ] **Plan 42-09: Interactive Views: Kanban Board, Data Table, Calendar & Gantt Chart** (`.planning/phases/42-project-team-management-module/42-09-PLAN.md`)
+- [ ] **Plan 42-10: Milestones, DAG Dependency Cycle Validation & Recurring Tasks** (`.planning/phases/42-project-team-management-module/42-10-PLAN.md`)
+- [ ] **Plan 42-11: Reusable Project & Task Templates Infrastructure** (`.planning/phases/42-project-team-management-module/42-11-PLAN.md`)
+- [ ] **Plan 42-12: Executive 6-Widget Dashboard & Role-Scoped Import/Export Services** (`.planning/phases/42-project-team-management-module/42-12-PLAN.md`)
+- [ ] **Plan 42-13: Elvara Emerald UI/UX Polish, Centered Modals & Zero UI Leakage Enforcement** (`.planning/phases/42-project-team-management-module/42-13-PLAN.md`)
+- [ ] **Plan 42-14: Comprehensive Multi-Role E2E Verification Test Suite & Quality Audit** (`.planning/phases/42-project-team-management-module/42-14-PLAN.md`)
+
+---
+
 ## Summary of Master Roadmap Metrics
 
 - **Phase 1 (Core HR & Payroll):** 12 modules · 148 features
