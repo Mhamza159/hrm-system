@@ -833,6 +833,20 @@ export const PERMISSIONS_CATALOGUE = [
         defaultScope: 'team'
       },
       {
+        action: 'comment.create',
+        label: 'Create Comments & Discussions',
+        description: 'Post comments, reply in threads, and mention teammates in project and task discussions.',
+        allowedScopes: ['own', 'team', 'department', 'all'],
+        defaultScope: 'own'
+      },
+      {
+        action: 'comment.delete',
+        label: 'Delete Comments',
+        description: 'Delete discussion comments and replies.',
+        allowedScopes: ['own', 'team', 'department', 'all'],
+        defaultScope: 'own'
+      },
+      {
         action: 'timesheet.log',
         label: 'Log & Submit Timesheets',
         description: 'Log daily hours, draft weekly entries, and submit timesheets for approval.',

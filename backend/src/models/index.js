@@ -20,6 +20,7 @@ export * from './chatMessage.model.js';
 export * from './checklist.model.js';
 export * from './checklistTemplate.model.js';
 export * from './client.model.js';
+export * from './comment.model.js';
 export * from './conversation.model.js';
 export * from './correction.model.js';
 export * from './delegation.model.js';

@@ -54,6 +54,7 @@ import { clientRouter, projectRouter, timesheetRouter, projectReportsRouter } fr
 import teamRouter from './modules/projects/team.routes.js';
 import { taskRouter } from './modules/projects/task.routes.js';
 import { attachmentRouter } from './modules/projects/attachment.routes.js';
+import { commentRouter } from './modules/projects/comment.routes.js';
 import recruitmentRoutes from './modules/recruitment/recruitment.routes.js';
 import chatbotRoutes from './modules/chatbot/chatbot.routes.js';
 import attritionRoutes from './modules/attrition/attrition.routes.js';
@@ -179,6 +180,7 @@ app.use('/api/v1/projects', projectRouter);
 app.use('/api/v1/teams', teamRouter);
 app.use('/api/v1/tasks', taskRouter);
 app.use('/api/v1/attachments', attachmentRouter);
+app.use('/api/v1/comments', commentRouter);
 app.use('/api/v1/recruitment', recruitmentRoutes);
 app.use('/api/v1/chatbot', chatbotRoutes);
 app.use('/api/v1/attrition', attritionRoutes);

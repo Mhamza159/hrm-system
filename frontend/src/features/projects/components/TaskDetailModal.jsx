@@ -29,6 +29,7 @@ import {
 } from '../tasksApi.js';
 import { TaskApprovalModal } from './TaskApprovalModal.jsx';
 import AttachmentList from './AttachmentList.jsx';
+import CommentThread from './CommentThread.jsx';
 import { Can } from '../../../components/common/Can.jsx';
 import { toast } from 'sonner';
 
@@ -273,6 +274,15 @@ export const TaskDetailModal = ({ isOpen, onClose, taskId, onEdit }) => {
                 entityType="Task"
                 entityId={task._id}
                 title="Task Attachments & Evidence"
+              />
+            </div>
+
+            {/* Task Discussions & Collaboration Section */}
+            <div className="pt-2 border-t border-border">
+              <CommentThread
+                entityType="Task"
+                entityId={task._id}
+                title="Discussions & Collaboration"
               />
             </div>
 
