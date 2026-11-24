@@ -41,6 +41,13 @@ taskRouter.post(
   taskController.createTask
 );
 
+// Recurring task trigger
+taskRouter.post(
+  '/process-recurring',
+  checkPermission('task.manage'),
+  taskController.processRecurringTasks
+);
+
 taskRouter.get(
   '/:id',
   checkPermission('task.view'),

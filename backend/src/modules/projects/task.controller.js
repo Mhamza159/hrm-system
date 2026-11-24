@@ -154,3 +154,16 @@ export const deleteTask = asyncHandler(async (req, res) => {
     message: result.message
   });
 });
+
+export const processRecurringTasks = asyncHandler(async (req, res) => {
+  const generatedTasks = await taskService.processRecurringTasks({
+    user: req.user
+  });
+
+  res.status(200).json({
+    success: true,
+    statusCode: 200,
+    data: generatedTasks,
+    message: `Processed recurring tasks: ${generatedTasks.length} instance(s) generated.`
+  });
+});

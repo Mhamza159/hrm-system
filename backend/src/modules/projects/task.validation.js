@@ -43,6 +43,25 @@ export const createTaskSchema = z.object({
     dueDate: z.string().datetime().optional().nullable().or(z.date()).optional().nullable(),
     estimatedHours: z.number().min(0).optional().default(0),
     requiresApproval: z.boolean().optional().default(false),
+    milestoneId: objectIdSchema.nullable().optional(),
+    dependencies: z
+      .array(
+        z.object({
+          taskId: objectIdSchema,
+          type: z.enum(['FS', 'SS', 'FF', 'SF']).default('FS')
+        })
+      )
+      .optional()
+      .default([]),
+    isRecurring: z.boolean().optional().default(false),
+    recurrence: z
+      .object({
+        frequency: z.enum(['daily', 'weekly', 'biweekly', 'monthly']).nullable().optional(),
+        interval: z.number().int().min(1).optional().default(1),
+        endDate: z.string().datetime().or(z.date()).nullable().optional(),
+        nextRunDate: z.string().datetime().or(z.date()).nullable().optional()
+      })
+      .optional(),
     subtasks: z.array(subtaskItemSchema).optional().default([])
   })
 });
@@ -61,6 +80,24 @@ export const updateTaskSchema = z.object({
       .optional(),
     description: z.string().trim().max(5000).optional(),
     projectId: objectIdSchema.optional(),
+    milestoneId: objectIdSchema.nullable().optional(),
+    dependencies: z
+      .array(
+        z.object({
+          taskId: objectIdSchema,
+          type: z.enum(['FS', 'SS', 'FF', 'SF']).default('FS')
+        })
+      )
+      .optional(),
+    isRecurring: z.boolean().optional(),
+    recurrence: z
+      .object({
+        frequency: z.enum(['daily', 'weekly', 'biweekly', 'monthly']).nullable().optional(),
+        interval: z.number().int().min(1).optional(),
+        endDate: z.string().datetime().or(z.date()).nullable().optional(),
+        nextRunDate: z.string().datetime().or(z.date()).nullable().optional()
+      })
+      .optional(),
     assigneeIds: z.array(objectIdSchema).optional(),
     priority: z.enum(['low', 'medium', 'high', 'urgent']).optional(),
     status: z.enum(['todo', 'in_progress', 'in_review', 'completed', 'blocked', 'cancelled']).optional(),

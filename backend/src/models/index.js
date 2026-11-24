@@ -44,6 +44,7 @@ export * from './leaveType.model.js';
 export * from './loan.model.js';
 export * from './loginHistory.model.js';
 export * from './message.model.js';
+export * from './milestone.model.js';
 export * from './monthLock.model.js';
 export * from './notification.model.js';
 export * from './payrollRun.model.js';

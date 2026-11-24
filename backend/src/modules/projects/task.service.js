@@ -26,6 +26,12 @@ import {
   notifyTaskReviewRequested,
   notifyTaskApprovalDecision
 } from './projectNotification.service.js';
+import {
+  validateNoCircularDependency,
+  validatePredecessorsCompleted
+} from './dependency.service.js';
+import { recalculateMilestoneProgress } from './milestone.service.js';
+import { generateRecurringTasks } from './recurringTask.service.js';
 
 /**
  * Computes completion progress percentage for a task.
@@ -108,6 +114,10 @@ export const createTask = async ({ taskData, user, ipAddress, userAgent }) => {
     }
   }
 
+  if (taskData.isRecurring && taskData.recurrence?.frequency && !taskData.recurrence?.nextRunDate) {
+    taskData.recurrence.nextRunDate = new Date();
+  }
+
   const initialProgress = computeTaskProgress({
     status: taskData.status || 'todo',
     subtasks: taskData.subtasks || []
@@ -119,6 +129,10 @@ export const createTask = async ({ taskData, user, ipAddress, userAgent }) => {
     reporterId: user._id,
     progress: initialProgress
   });
+
+  if (task.milestoneId) {
+    await recalculateMilestoneProgress(task.milestoneId);
+  }
 
   // Audit log
   await recordAuditLog({
@@ -163,6 +177,7 @@ export const getTasks = async ({ query = {}, user, scope = 'all' }) => {
     priority,
     search,
     overdue,
+    milestoneId,
     dueDateFrom,
     dueDateTo,
     startDateFrom,
@@ -170,6 +185,7 @@ export const getTasks = async ({ query = {}, user, scope = 'all' }) => {
     reporterId
   } = query;
   const filter = { isDeleted: false };
+  if (milestoneId) filter.milestoneId = milestoneId;
 
   // CASL Scoping
   if (scope === 'own') {
@@ -248,6 +264,8 @@ export const getTasks = async ({ query = {}, user, scope = 'all' }) => {
   const [data, total] = await Promise.all([
     Task.find(filter)
       .populate('projectId', 'name code status clientId departmentId')
+      .populate('milestoneId', 'name code dueDate status progress')
+      .populate('dependencies.taskId', 'title taskCode status priority dueDate')
       .populate('assigneeIds', 'name employeeCode email')
       .populate('subtasks.assigneeId', 'name employeeCode')
       .populate('reporterId', 'name email')
@@ -284,6 +302,8 @@ export const getTaskById = async (id) => {
         { path: 'managerId', select: 'name email' }
       ]
     })
+    .populate('milestoneId', 'name code dueDate status progress')
+    .populate('dependencies.taskId', 'title taskCode status priority dueDate')
     .populate('assigneeIds', 'name employeeCode email designationId')
     .populate('subtasks.assigneeId', 'name employeeCode')
     .populate('subtasks.completedBy', 'name employeeCode')
@@ -325,6 +345,17 @@ export const updateTask = async ({ id, updateData, user, ipAddress, userAgent })
     }
   }
 
+  // Validate dependencies for circular loops
+  if (updateData.dependencies) {
+    const depIds = updateData.dependencies.map((d) => d.taskId || d);
+    await validateNoCircularDependency({ taskId: id, dependencyTaskIds: depIds });
+  }
+
+  // Predecessor completion guard on status completion
+  if (updateData.status === 'completed') {
+    await validatePredecessorsCompleted(task);
+  }
+
   // Handle requiresApproval gate if transitioning to completed
   if (updateData.status === 'completed' && task.requiresApproval) {
     // If not approved yet, put into 'in_review'
@@ -338,6 +369,10 @@ export const updateTask = async ({ id, updateData, user, ipAddress, userAgent })
   task.progress = computeTaskProgress(task);
 
   await task.save();
+
+  if (task.milestoneId) {
+    await recalculateMilestoneProgress(task.milestoneId);
+  }
 
   await recordAuditLog({
     actorId: user._id,
@@ -396,6 +431,10 @@ export const toggleSubtask = async ({ id, subtaskId, isCompleted, user, ipAddres
 
   await task.save();
 
+  if (task.milestoneId) {
+    await recalculateMilestoneProgress(task.milestoneId);
+  }
+
   await recordAuditLog({
     actorId: user._id,
     action: 'UPDATE',
@@ -438,6 +477,10 @@ export const manageSubtasks = async ({ id, subtasks, user, ipAddress, userAgent 
   task.progress = computeTaskProgress(task);
   await task.save();
 
+  if (task.milestoneId) {
+    await recalculateMilestoneProgress(task.milestoneId);
+  }
+
   await recordAuditLog({
     actorId: user._id,
     action: 'UPDATE',
@@ -467,6 +510,10 @@ export const submitTaskForReview = async ({ id, notes, user, ipAddress, userAgen
   if (notes) task.approvalNotes = notes;
   task.progress = Math.max(90, task.progress);
   await task.save();
+
+  if (task.milestoneId) {
+    await recalculateMilestoneProgress(task.milestoneId);
+  }
 
   await recordAuditLog({
     actorId: user._id,
@@ -512,6 +559,10 @@ export const approveTask = async ({ id, approved, notes, user, ipAddress, userAg
 
   await task.save();
 
+  if (task.milestoneId) {
+    await recalculateMilestoneProgress(task.milestoneId);
+  }
+
   await recordAuditLog({
     actorId: user._id,
     action: 'UPDATE',
@@ -548,6 +599,10 @@ export const deleteTask = async ({ id, user, ipAddress, userAgent }) => {
   task.isDeleted = true;
   await task.save();
 
+  if (task.milestoneId) {
+    await recalculateMilestoneProgress(task.milestoneId);
+  }
+
   await recordAuditLog({
     actorId: user._id,
     action: 'DELETE',
@@ -564,4 +619,11 @@ export const deleteTask = async ({ id, user, ipAddress, userAgent }) => {
   broadcastCacheInvalidation({ entity: 'Project' });
 
   return { message: 'Task deleted successfully' };
+};
+
+// =========================================================================
+// 10. PROCESS RECURRING TASKS
+// =========================================================================
+export const processRecurringTasks = async ({ user }) => {
+  return await generateRecurringTasks({ actorUser: user });
 };

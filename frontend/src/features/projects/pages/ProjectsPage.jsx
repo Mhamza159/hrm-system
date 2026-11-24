@@ -28,7 +28,8 @@ import {
   Archive,
   RotateCcw,
   Shield,
-  Layers
+  Layers,
+  Flag
 } from 'lucide-react';
 import {
   useGetProjectsQuery,
@@ -42,6 +43,7 @@ import { ProjectMembersModal } from '../components/ProjectMembersModal.jsx';
 import { ProjectTeamModal } from '../components/ProjectTeamModal.jsx';
 import { ProjectArchiveModal } from '../components/ProjectArchiveModal.jsx';
 import { ProjectRestoreModal } from '../components/ProjectRestoreModal.jsx';
+import { ProjectMilestonesModal } from '../components/ProjectMilestonesModal.jsx';
 import { ProjectFilterToolbar } from '../components/ProjectFilterToolbar.jsx';
 import { GlobalSearchModal } from '../components/GlobalSearchModal.jsx';
 import { Can } from '../../../components/common/Can.jsx';
@@ -61,6 +63,7 @@ export const ProjectsPage = () => {
   const [isTeamModalOpen, setIsTeamModalOpen] = useState(false);
   const [isArchiveModalOpen, setIsArchiveModalOpen] = useState(false);
   const [isRestoreModalOpen, setIsRestoreModalOpen] = useState(false);
+  const [isMilestonesModalOpen, setIsMilestonesModalOpen] = useState(false);
   const [selectedProject, setSelectedProject] = useState(null);
   const [selectedClient, setSelectedClient] = useState(null);
 
@@ -425,6 +428,18 @@ export const ProjectsPage = () => {
                       <td className="px-5 py-4 text-right">
                         <div className="flex items-center justify-end gap-1">
                           <Can I="project.manage">
+                            {/* Project Milestones */}
+                            <button
+                              title="Project Milestones Roadmap"
+                              onClick={() => {
+                                setSelectedProject(proj);
+                                setIsMilestonesModalOpen(true);
+                              }}
+                              className="p-1.5 text-muted-foreground hover:bg-emerald-500/10 hover:text-emerald-500 rounded-lg transition"
+                            >
+                              <Flag className="h-4 w-4 text-emerald-500" />
+                            </button>
+
                             {/* Assign Squad / Team */}
                             <button
                               title="Assign Squad / Functional Team"
@@ -608,6 +623,11 @@ export const ProjectsPage = () => {
       <ProjectRestoreModal
         isOpen={isRestoreModalOpen}
         onClose={() => setIsRestoreModalOpen(false)}
+        project={selectedProject}
+      />
+      <ProjectMilestonesModal
+        isOpen={isMilestonesModalOpen}
+        onClose={() => setIsMilestonesModalOpen(false)}
         project={selectedProject}
       />
       <GlobalSearchModal

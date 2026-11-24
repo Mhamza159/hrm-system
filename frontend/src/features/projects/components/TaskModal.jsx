@@ -19,11 +19,15 @@ import {
   Trash2,
   Loader2,
   ShieldCheck,
-  Building2
+  Building2,
+  Flag
 } from 'lucide-react';
-import { useCreateTaskMutation, useUpdateTaskMutation } from '../tasksApi.js';
+import { useCreateTaskMutation, useUpdateTaskMutation, useGetTasksQuery } from '../tasksApi.js';
 import { useGetProjectsQuery } from '../projectsApi.js';
+import { useGetMilestonesQuery } from '../milestonesApi.js';
 import { useGetEmployeesQuery } from '../../employees/employeesApi.js';
+import { TaskDependencySelector } from './TaskDependencySelector.jsx';
+import { RecurringTaskConfig } from './RecurringTaskConfig.jsx';
 import { toast } from 'sonner';
 
 export const TaskModal = ({ isOpen, onClose, task = null, initialProjectId = '' }) => {
@@ -42,6 +46,10 @@ export const TaskModal = ({ isOpen, onClose, task = null, initialProjectId = '' 
     taskCode: '',
     description: '',
     projectId: '',
+    milestoneId: '',
+    dependencies: [],
+    isRecurring: false,
+    recurrence: { frequency: 'weekly', interval: 1, endDate: null },
     assigneeIds: [],
     priority: 'medium',
     status: 'todo',
@@ -52,6 +60,17 @@ export const TaskModal = ({ isOpen, onClose, task = null, initialProjectId = '' 
     subtasks: []
   });
 
+  const { data: milestonesRes } = useGetMilestonesQuery(formData.projectId, {
+    skip: !formData.projectId
+  });
+  const milestones = milestonesRes?.data || [];
+
+  const { data: projectTasksRes } = useGetTasksQuery(
+    { projectId: formData.projectId, limit: 100 },
+    { skip: !formData.projectId }
+  );
+  const projectTasks = projectTasksRes?.data || [];
+
   const [newSubtaskTitle, setNewSubtaskTitle] = useState('');
 
   useEffect(() => {
@@ -61,6 +80,13 @@ export const TaskModal = ({ isOpen, onClose, task = null, initialProjectId = '' 
         taskCode: task.taskCode || '',
         description: task.description || '',
         projectId: task.projectId?._id || task.projectId || '',
+        milestoneId: task.milestoneId?._id || task.milestoneId || '',
+        dependencies: (task.dependencies || []).map((d) => ({
+          taskId: d.taskId?._id || d.taskId || d,
+          type: d.type || 'FS'
+        })),
+        isRecurring: Boolean(task.isRecurring),
+        recurrence: task.recurrence || { frequency: 'weekly', interval: 1, endDate: null },
         assigneeIds: (task.assigneeIds || []).map((a) => a?._id || a),
         priority: task.priority || 'medium',
         status: task.status || 'todo',
@@ -81,6 +107,10 @@ export const TaskModal = ({ isOpen, onClose, task = null, initialProjectId = '' 
         taskCode: '',
         description: '',
         projectId: initialProjectId || projects[0]?._id || '',
+        milestoneId: '',
+        dependencies: [],
+        isRecurring: false,
+        recurrence: { frequency: 'weekly', interval: 1, endDate: null },
         assigneeIds: [],
         priority: 'medium',
         status: 'todo',
@@ -148,6 +178,10 @@ export const TaskModal = ({ isOpen, onClose, task = null, initialProjectId = '' 
       dueDate: formData.dueDate ? new Date(formData.dueDate).toISOString() : null,
       estimatedHours: Number(formData.estimatedHours || 0),
       requiresApproval: formData.requiresApproval,
+      milestoneId: formData.milestoneId || null,
+      dependencies: formData.dependencies,
+      isRecurring: formData.isRecurring,
+      recurrence: formData.isRecurring ? formData.recurrence : undefined,
       subtasks: formData.subtasks.map((s) => ({
         ...(s._id ? { _id: s._id } : {}),
         title: s.title,
@@ -202,8 +236,8 @@ export const TaskModal = ({ isOpen, onClose, task = null, initialProjectId = '' 
 
         {/* Scrollable Form Body */}
         <form onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto flex-1">
-          {/* Project & Task Code */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {/* Project, Milestone & Task Code */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div>
               <label className="block text-xs font-medium text-foreground mb-1.5">
                 Target Project <span className="text-destructive">*</span>
@@ -218,6 +252,24 @@ export const TaskModal = ({ isOpen, onClose, task = null, initialProjectId = '' 
                 {projects.map((p) => (
                   <option key={p._id} value={p._id}>
                     {p.name} ({p.code})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-foreground mb-1.5">
+                Milestone (Optional)
+              </label>
+              <select
+                value={formData.milestoneId}
+                onChange={(e) => setFormData({ ...formData, milestoneId: e.target.value })}
+                className="w-full px-3 py-2 text-sm rounded-lg border border-input bg-background focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition"
+              >
+                <option value="">None (Standalone)</option>
+                {milestones.map((m) => (
+                  <option key={m._id} value={m._id}>
+                    {m.code} - {m.name} ({m.progress}%)
                   </option>
                 ))}
               </select>
@@ -403,6 +455,22 @@ export const TaskModal = ({ isOpen, onClose, task = null, initialProjectId = '' 
               <span className="text-muted-foreground">Assignee completion automatically transitions task to 'In Review' until authorized.</span>
             </label>
           </div>
+
+          {/* Task Dependencies (DAG Cycle Protected) */}
+          <TaskDependencySelector
+            dependencies={formData.dependencies}
+            onChange={(deps) => setFormData({ ...formData, dependencies: deps })}
+            availableTasks={projectTasks}
+            currentTaskId={task?._id}
+          />
+
+          {/* Recurring Schedule Config */}
+          <RecurringTaskConfig
+            isRecurring={formData.isRecurring}
+            onToggleRecurring={(val) => setFormData({ ...formData, isRecurring: val })}
+            recurrence={formData.recurrence}
+            onChangeRecurrence={(rec) => setFormData({ ...formData, recurrence: rec })}
+          />
 
           {/* Subtask Checklist Builder */}
           <div className="space-y-2 pt-2 border-t border-border">

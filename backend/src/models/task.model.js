@@ -75,6 +75,58 @@ const taskSchema = new mongoose.Schema(
       ref: 'Project',
       required: [true, 'Project reference is required']
     },
+    milestoneId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Milestone',
+      default: null,
+      index: true
+    },
+    dependencies: {
+      type: [
+        {
+          taskId: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: 'Task',
+            required: true
+          },
+          type: {
+            type: String,
+            enum: ['FS', 'SS', 'FF', 'SF'],
+            default: 'FS'
+          }
+        }
+      ],
+      default: []
+    },
+    isRecurring: {
+      type: Boolean,
+      default: false,
+      index: true
+    },
+    recurrence: {
+      frequency: {
+        type: String,
+        enum: ['daily', 'weekly', 'biweekly', 'monthly'],
+        default: null
+      },
+      interval: {
+        type: Number,
+        min: 1,
+        default: 1
+      },
+      endDate: {
+        type: Date,
+        default: null
+      },
+      lastGeneratedAt: {
+        type: Date,
+        default: null
+      },
+      nextRunDate: {
+        type: Date,
+        default: null
+      }
+    },
     assigneeIds: {
       type: [
         {
@@ -165,5 +217,7 @@ taskSchema.index({ projectId: 1, isDeleted: 1 });
 taskSchema.index({ projectId: 1, status: 1 });
 taskSchema.index({ assigneeIds: 1 });
 taskSchema.index({ reporterId: 1 });
+taskSchema.index({ milestoneId: 1, isDeleted: 1 });
+taskSchema.index({ isRecurring: 1, 'recurrence.nextRunDate': 1 });
 
 export const Task = mongoose.model('Task', taskSchema);
