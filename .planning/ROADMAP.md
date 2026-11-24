@@ -1615,7 +1615,7 @@ Plans:
 - [x] **Plan 42-02: Team Data Model, Lifecycle, Leader Scoping & Team Dashboard** (`.planning/phases/42-project-team-management-module/42-02-PLAN.md`)
 - [x] **Plan 42-03: Project Model Expansion, Assignment Workflows & Auto-Progress Engine** (`.planning/phases/42-project-team-management-module/42-03-PLAN.md`)
 - [x] **Plan 42-04: Task & Subtask Schemas, Assignees, Deadlines & Completion Workflows** (`.planning/phases/42-project-team-management-module/42-04-PLAN.md`)
-- [ ] **Plan 42-05: 4-Level Attachment Architecture, Versioning & Preview Services** (`.planning/phases/42-project-team-management-module/42-05-PLAN.md`)
+- [x] **Plan 42-05: 4-Level Attachment Architecture, Versioning & Preview Services** (`.planning/phases/42-project-team-management-module/42-05-PLAN.md`)
 - [ ] **Plan 42-06: Threaded Discussions, @Mentions & Collaboration Components** (`.planning/phases/42-project-team-management-module/42-06-PLAN.md`)
 - [ ] **Plan 42-07: Real-Time Event Dispatching, In-App Notifications & Audit Trail** (`.planning/phases/42-project-team-management-module/42-07-PLAN.md`)
 - [ ] **Plan 42-08: Global Unified Search, Filter Panels & Server-Side Pagination** (`.planning/phases/42-project-team-management-module/42-08-PLAN.md`)

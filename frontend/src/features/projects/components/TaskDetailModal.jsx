@@ -28,6 +28,7 @@ import {
   useSubmitTaskForReviewMutation
 } from '../tasksApi.js';
 import { TaskApprovalModal } from './TaskApprovalModal.jsx';
+import AttachmentList from './AttachmentList.jsx';
 import { Can } from '../../../components/common/Can.jsx';
 import { toast } from 'sonner';
 
@@ -264,6 +265,15 @@ export const TaskDetailModal = ({ isOpen, onClose, taskId, onEdit }) => {
                   </div>
                 )}
               </div>
+            </div>
+
+            {/* Task Attachments Section */}
+            <div className="pt-2 border-t border-border">
+              <AttachmentList
+                entityType="Task"
+                entityId={task._id}
+                title="Task Attachments & Evidence"
+              />
             </div>
 
             {/* Footer Action Buttons */}

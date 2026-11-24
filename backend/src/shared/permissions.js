@@ -819,6 +819,20 @@ export const PERMISSIONS_CATALOGUE = [
         defaultScope: 'team'
       },
       {
+        action: 'attachment.upload',
+        label: 'Upload Attachments',
+        description: 'Upload files and documents to teams, projects, tasks, and subtasks.',
+        allowedScopes: ['own', 'team', 'department', 'all'],
+        defaultScope: 'own'
+      },
+      {
+        action: 'attachment.manage',
+        label: 'Manage & Delete Attachments',
+        description: 'Manage, version, and delete uploaded attachments across teams, projects, and tasks.',
+        allowedScopes: ['team', 'department', 'all'],
+        defaultScope: 'team'
+      },
+      {
         action: 'timesheet.log',
         label: 'Log & Submit Timesheets',
         description: 'Log daily hours, draft weekly entries, and submit timesheets for approval.',

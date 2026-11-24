@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { useGetTeamDashboardQuery } from '../teamsApi.js';
 import { TeamMembershipModal } from '../components/TeamMembershipModal.jsx';
+import AttachmentList from '../components/AttachmentList.jsx';
 import { Can } from '../../../components/common/Can.jsx';
 import { ScreenSkeleton } from '../../../components/common/ScreenSkeleton.jsx';
 import { RefreshButton } from '../../../components/common/RefreshButton.jsx';
@@ -216,6 +217,17 @@ export const TeamDetailPage = () => {
         >
           Membership History
         </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('attachments')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+            activeTab === 'attachments'
+              ? 'bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 shadow-sm'
+              : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-300'
+          }`}
+        >
+          Team Attachments
+        </button>
       </div>
 
       {/* Tab Panels */}
@@ -347,6 +359,17 @@ export const TeamDetailPage = () => {
                 ))}
               </div>
             )}
+          </div>
+        )}
+
+        {/* TAB 4: TEAM ATTACHMENTS & ASSETS */}
+        {activeTab === 'attachments' && (
+          <div className="space-y-4">
+            <AttachmentList
+              entityType="Team"
+              entityId={team._id}
+              title="Team Charters & Assets"
+            />
           </div>
         )}
       </div>

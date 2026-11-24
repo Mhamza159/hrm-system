@@ -8,6 +8,7 @@ export * from './announcement.model.js';
 export * from './appreciation.model.js';
 export * from './asset.model.js';
 export * from './assetRequest.model.js';
+export * from './attachment.model.js';
 export * from './attendance.model.js';
 export * from './attritionScore.model.js';
 export * from './auditLog.model.js';
