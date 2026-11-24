@@ -128,6 +128,47 @@ export const projectsApi = baseApi.injectEndpoints({
       ]
     }),
 
+    assignProjectTeam: builder.mutation({
+      query: ({ id, teamId, reason }) => ({
+        url: `/projects/${id}/team`,
+        method: 'PUT',
+        body: { teamId, reason }
+      }),
+      invalidatesTags: (result, error, { id }) => [
+        { type: 'Projects', id },
+        { type: 'Projects', id: 'LIST' }
+      ]
+    }),
+
+    archiveProject: builder.mutation({
+      query: ({ id, reason }) => ({
+        url: `/projects/${id}/archive`,
+        method: 'PUT',
+        body: { reason }
+      }),
+      invalidatesTags: [{ type: 'Projects', id: 'LIST' }]
+    }),
+
+    restoreProject: builder.mutation({
+      query: ({ id, reason }) => ({
+        url: `/projects/${id}/restore`,
+        method: 'PUT',
+        body: { reason }
+      }),
+      invalidatesTags: [{ type: 'Projects', id: 'LIST' }]
+    }),
+
+    recalculateProjectProgress: builder.mutation({
+      query: (id) => ({
+        url: `/projects/${id}/recalculate-progress`,
+        method: 'POST'
+      }),
+      invalidatesTags: (result, error, id) => [
+        { type: 'Projects', id },
+        { type: 'Projects', id: 'LIST' }
+      ]
+    }),
+
     // =======================================================================
     // 22.3: Weekly Timesheet & Daily Logging Endpoints
     // =======================================================================
@@ -260,6 +301,10 @@ export const {
   useUpdateProjectMutation,
   useDeleteProjectMutation,
   useAssignProjectMembersMutation,
+  useAssignProjectTeamMutation,
+  useArchiveProjectMutation,
+  useRestoreProjectMutation,
+  useRecalculateProjectProgressMutation,
   useGetMyWeeklyTimesheetsQuery,
   useLogTimeEntryMutation,
   useUpdateTimesheetMutation,

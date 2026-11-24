@@ -18,6 +18,9 @@ import {
   createProjectSchema,
   updateProjectSchema,
   assignProjectMembersSchema,
+  assignProjectTeamSchema,
+  archiveProjectSchema,
+  restoreProjectSchema,
   logTimesheetSchema,
   updateTimesheetSchema,
   submitWeekTimesheetSchema,
@@ -104,6 +107,34 @@ projectRouter.delete(
   checkPermission('project.manage'),
   validate(paramIdSchema),
   projectController.deleteProject
+);
+
+projectRouter.put(
+  '/:id/team',
+  checkPermission('project.manage'),
+  validate(assignProjectTeamSchema),
+  projectController.assignProjectTeam
+);
+
+projectRouter.put(
+  '/:id/archive',
+  checkPermission('project.manage'),
+  validate(archiveProjectSchema),
+  projectController.archiveProject
+);
+
+projectRouter.put(
+  '/:id/restore',
+  checkPermission('project.manage'),
+  validate(restoreProjectSchema),
+  projectController.restoreProject
+);
+
+projectRouter.post(
+  '/:id/recalculate-progress',
+  checkPermission('project.manage'),
+  validate(paramIdSchema),
+  projectController.recalculateProjectProgress
 );
 
 // Row 22.2: Assign project members

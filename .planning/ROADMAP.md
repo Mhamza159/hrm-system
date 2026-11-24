@@ -1612,8 +1612,8 @@ Plans:
 
 Plans:
 - [x] **Plan 42-01: Documentation Inventory, RBAC/PBAC Compliance Matrix & System Audit** (`.planning/phases/42-project-team-management-module/AUDIT-AND-COMPLIANCE-REPORT.md`)
-- [ ] **Plan 42-02: Team Data Model, Lifecycle, Leader Scoping & Team Dashboard** (`.planning/phases/42-project-team-management-module/42-02-PLAN.md`)
-- [ ] **Plan 42-03: Project Model Expansion, Assignment Workflows & Auto-Progress Engine** (`.planning/phases/42-project-team-management-module/42-03-PLAN.md`)
+- [x] **Plan 42-02: Team Data Model, Lifecycle, Leader Scoping & Team Dashboard** (`.planning/phases/42-project-team-management-module/42-02-PLAN.md`)
+- [x] **Plan 42-03: Project Model Expansion, Assignment Workflows & Auto-Progress Engine** (`.planning/phases/42-project-team-management-module/42-03-PLAN.md`)
 - [ ] **Plan 42-04: Task & Subtask Schemas, Assignees, Deadlines & Completion Workflows** (`.planning/phases/42-project-team-management-module/42-04-PLAN.md`)
 - [ ] **Plan 42-05: 4-Level Attachment Architecture, Versioning & Preview Services** (`.planning/phases/42-project-team-management-module/42-05-PLAN.md`)
 - [ ] **Plan 42-06: Threaded Discussions, @Mentions & Collaboration Components** (`.planning/phases/42-project-team-management-module/42-06-PLAN.md`)

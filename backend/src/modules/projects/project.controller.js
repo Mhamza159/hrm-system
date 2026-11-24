@@ -167,6 +167,67 @@ export const deleteProject = asyncHandler(async (req, res) => {
   });
 });
 
+export const assignProjectTeam = asyncHandler(async (req, res) => {
+  const project = await projectService.assignProjectTeam({
+    projectId: req.params.id,
+    teamId: req.body.teamId,
+    reason: req.body.reason,
+    user: req.user,
+    ipAddress: req.ip,
+    userAgent: req.get('user-agent')
+  });
+
+  res.status(200).json({
+    success: true,
+    statusCode: 200,
+    data: project,
+    message: 'Project squad assignment updated successfully.'
+  });
+});
+
+export const archiveProject = asyncHandler(async (req, res) => {
+  const result = await projectService.archiveProject({
+    id: req.params.id,
+    reason: req.body?.reason,
+    user: req.user,
+    ipAddress: req.ip,
+    userAgent: req.get('user-agent')
+  });
+
+  res.status(200).json({
+    success: true,
+    statusCode: 200,
+    message: result.message
+  });
+});
+
+export const restoreProject = asyncHandler(async (req, res) => {
+  const result = await projectService.restoreProject({
+    id: req.params.id,
+    reason: req.body?.reason,
+    user: req.user,
+    ipAddress: req.ip,
+    userAgent: req.get('user-agent')
+  });
+
+  res.status(200).json({
+    success: true,
+    statusCode: 200,
+    message: result.message
+  });
+});
+
+export const recalculateProjectProgress = asyncHandler(async (req, res) => {
+  const result = await projectService.recalculateProjectProgress(req.params.id);
+
+  res.status(200).json({
+    success: true,
+    statusCode: 200,
+    data: result,
+    message: 'Project progress recalculated successfully.'
+  });
+});
+
 // =========================================================================
 // ROW 22.2: PROJECT MEMBERS ASSIGNMENT CONTROLLER
 // =========================================================================

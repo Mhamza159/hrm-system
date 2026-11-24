@@ -17,11 +17,13 @@ import { Project } from '../../models/project.model.js';
 import { Timesheet } from '../../models/timesheet.model.js';
 import { Employee } from '../../models/employee.model.js';
 import { Department } from '../../models/department.model.js';
+import { Team } from '../../models/team.model.js';
 import { User } from '../../models/user.model.js';
 import { SalaryStructure } from '../../models/salaryStructure.model.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { recordAuditLog } from '../../services/audit.service.js';
 import { notify } from '../../services/notify.service.js';
+import { broadcastCacheInvalidation } from '../../services/socket.service.js';
 import { assertSuperAdminIfApplicantIsHR } from '../../utils/hrApprovalGuard.js';
 
 // =========================================================================
@@ -208,11 +210,41 @@ export const deleteClient = async ({ id, user, ipAddress, userAgent }) => {
 // ROW 22.1: PROJECT SERVICES
 // =========================================================================
 
+/**
+ * Generates an auto-incremented Project Code (e.g. PRJ-2026-001).
+ */
+export const generateProjectCode = async () => {
+  const currentYear = new Date().getUTCFullYear();
+  const prefix = `PRJ-${currentYear}-`;
+  const latestProject = await Project.findOne({
+    code: new RegExp(`^${prefix}\\d{3,}$`)
+  })
+    .sort({ code: -1 })
+    .select('code')
+    .lean();
+
+  let seq = 1;
+  if (latestProject?.code) {
+    const parts = latestProject.code.split('-');
+    const num = parseInt(parts[2], 10);
+    if (!isNaN(num)) {
+      seq = num + 1;
+    }
+  }
+  return `${prefix}${String(seq).padStart(3, '0')}`;
+};
+
 export const createProject = async ({ projectData, user, ipAddress, userAgent }) => {
-  const [clientExists, departmentExists, existingCode] = await Promise.all([
+  let projectCode = projectData.code ? projectData.code.trim().toUpperCase() : '';
+  if (!projectCode) {
+    projectCode = await generateProjectCode();
+  }
+
+  const [clientExists, departmentExists, existingCode, teamExists] = await Promise.all([
     Client.findOne({ _id: projectData.clientId, isDeleted: false }),
     Department.findOne({ _id: projectData.departmentId, isDeleted: false }),
-    Project.findOne({ code: projectData.code.toUpperCase(), isDeleted: false })
+    Project.findOne({ code: projectCode, isDeleted: false }),
+    projectData.teamId ? Team.findOne({ _id: projectData.teamId, isDeleted: false }) : Promise.resolve(null)
   ]);
 
   if (!clientExists) {
@@ -221,13 +253,29 @@ export const createProject = async ({ projectData, user, ipAddress, userAgent })
   if (!departmentExists) {
     throw new ApiError(404, 'Selected department does not exist or has been deleted');
   }
+  if (projectData.teamId && !teamExists) {
+    throw new ApiError(404, 'Selected squad/team does not exist or has been deleted');
+  }
   if (existingCode) {
-    throw new ApiError(409, `Project with code "${projectData.code.toUpperCase()}" already exists`);
+    throw new ApiError(409, `Project with code "${projectCode}" already exists`);
+  }
+
+  const assignmentHistory = [];
+  if (projectData.teamId) {
+    assignmentHistory.push({
+      action: 'team_assigned',
+      teamId: projectData.teamId,
+      previousTeamId: null,
+      changedBy: user._id,
+      reason: 'Initial squad assignment upon project creation',
+      timestamp: new Date()
+    });
   }
 
   const project = await Project.create({
     ...projectData,
-    code: projectData.code.toUpperCase()
+    code: projectCode,
+    assignmentHistory
   });
 
   await recordAuditLog({
@@ -240,26 +288,48 @@ export const createProject = async ({ projectData, user, ipAddress, userAgent })
     userAgent
   });
 
+  broadcastCacheInvalidation({ entity: 'Project' });
+  if (projectData.teamId) {
+    broadcastCacheInvalidation({ entity: 'Team' });
+  }
+
   return await Project.findById(project._id)
     .populate('clientId', 'name companyName currency')
     .populate('departmentId', 'name')
+    .populate({
+      path: 'teamId',
+      select: 'name code leaderId members',
+      populate: { path: 'leaderId', select: 'name employeeCode email' }
+    })
     .populate('managerId', 'name email')
     .lean();
 };
 
 export const getProjects = async ({ query = {}, user, scope = 'all' }) => {
-  const { page = 1, limit = 20, search, status, departmentId, clientId } = query;
+  const { page = 1, limit = 20, search, status, departmentId, clientId, teamId, priority } = query;
   const filter = { isDeleted: false };
 
   // RBAC scope enforcement
-  if (scope === 'own') {
-    // Current user's linked employee ID or managerId
+  if (scope === 'own' || scope === 'team') {
     const employee = await Employee.findOne({ userId: user._id, isDeleted: false }).select('_id');
     const empId = employee?._id;
-    filter.$or = [
-      { managerId: user._id },
-      ...(empId ? [{ 'members.employeeId': empId }] : [])
-    ];
+    let teamIds = [];
+    if (empId) {
+      const userTeams = await Team.find({
+        $or: [{ leaderId: empId }, { 'members.employeeId': empId }],
+        isDeleted: false
+      }).select('_id').lean();
+      teamIds = userTeams.map((t) => t._id);
+    }
+
+    const orConditions = [{ managerId: user._id }];
+    if (empId) {
+      orConditions.push({ 'members.employeeId': empId });
+    }
+    if (teamIds.length > 0) {
+      orConditions.push({ teamId: { $in: teamIds } });
+    }
+    filter.$or = orConditions;
   } else if (scope === 'department') {
     const employee = await Employee.findOne({ userId: user._id, isDeleted: false }).select('departmentId');
     if (employee?.departmentId) {
@@ -275,6 +345,12 @@ export const getProjects = async ({ query = {}, user, scope = 'all' }) => {
   }
   if (clientId) {
     filter.clientId = clientId;
+  }
+  if (teamId) {
+    filter.teamId = teamId;
+  }
+  if (priority) {
+    filter.priority = priority;
   }
   if (search) {
     filter.$and = filter.$and || [];
@@ -292,8 +368,13 @@ export const getProjects = async ({ query = {}, user, scope = 'all' }) => {
     Project.find(filter)
       .populate('clientId', 'name companyName currency')
       .populate('departmentId', 'name')
+      .populate({
+        path: 'teamId',
+        select: 'name code leaderId members',
+        populate: { path: 'leaderId', select: 'name employeeCode email' }
+      })
       .populate('managerId', 'name email')
-      .populate('members.employeeId', 'name employeeId email designationId')
+      .populate('members.employeeId', 'name employeeCode email designationId')
       .sort({ createdAt: -1 })
       .skip(skip)
       .limit(parseInt(limit, 10))
@@ -316,11 +397,28 @@ export const getProjectById = async (id) => {
   const project = await Project.findOne({ _id: id, isDeleted: false })
     .populate('clientId', 'name companyName currency')
     .populate('departmentId', 'name')
+    .populate({
+      path: 'teamId',
+      select: 'name code leaderId members',
+      populate: { path: 'leaderId', select: 'name employeeCode email' }
+    })
     .populate('managerId', 'name email')
     .populate({
       path: 'members.employeeId',
-      select: 'name employeeId email designationId',
+      select: 'name employeeCode email designationId',
       populate: { path: 'designationId', select: 'title' }
+    })
+    .populate({
+      path: 'assignmentHistory.teamId',
+      select: 'name code'
+    })
+    .populate({
+      path: 'assignmentHistory.previousTeamId',
+      select: 'name code'
+    })
+    .populate({
+      path: 'assignmentHistory.changedBy',
+      select: 'name email'
     })
     .lean();
 
@@ -336,6 +434,17 @@ export const updateProject = async ({ id, updateData, user, ipAddress, userAgent
     throw new ApiError(404, 'Project not found');
   }
 
+  if (updateData.code && updateData.code.toUpperCase() !== project.code) {
+    const existingCode = await Project.findOne({
+      _id: { $ne: id },
+      code: updateData.code.toUpperCase(),
+      isDeleted: false
+    });
+    if (existingCode) {
+      throw new ApiError(409, `Project with code "${updateData.code.toUpperCase()}" already exists`);
+    }
+  }
+
   if (updateData.clientId) {
     const client = await Client.findOne({ _id: updateData.clientId, isDeleted: false });
     if (!client) throw new ApiError(404, 'Selected client does not exist');
@@ -345,7 +454,26 @@ export const updateProject = async ({ id, updateData, user, ipAddress, userAgent
     if (!department) throw new ApiError(404, 'Selected department does not exist');
   }
 
+  // Handle team assignment change inside generic update if teamId specified
+  if (updateData.teamId !== undefined && String(updateData.teamId || '') !== String(project.teamId || '')) {
+    const previousTeamId = project.teamId;
+    const newTeamId = updateData.teamId || null;
+    const action = newTeamId ? (previousTeamId ? 'team_transferred' : 'team_assigned') : 'team_removed';
+
+    project.assignmentHistory.push({
+      action,
+      teamId: newTeamId,
+      previousTeamId: previousTeamId || null,
+      changedBy: user._id,
+      reason: 'Team reassigned during project update',
+      timestamp: new Date()
+    });
+  }
+
   Object.assign(project, updateData);
+  if (updateData.code) {
+    project.code = updateData.code.toUpperCase();
+  }
   await project.save();
 
   await recordAuditLog({
@@ -358,12 +486,158 @@ export const updateProject = async ({ id, updateData, user, ipAddress, userAgent
     userAgent
   });
 
+  broadcastCacheInvalidation({ entity: 'Project' });
+  if (project.teamId) {
+    broadcastCacheInvalidation({ entity: 'Team' });
+  }
+
   return await Project.findById(project._id)
     .populate('clientId', 'name companyName currency')
     .populate('departmentId', 'name')
+    .populate({
+      path: 'teamId',
+      select: 'name code leaderId members',
+      populate: { path: 'leaderId', select: 'name employeeCode email' }
+    })
     .populate('managerId', 'name email')
-    .populate('members.employeeId', 'name employeeId email')
+    .populate('members.employeeId', 'name employeeCode email')
     .lean();
+};
+
+export const assignProjectTeam = async ({ projectId, teamId, reason, user, ipAddress, userAgent }) => {
+  const project = await Project.findOne({ _id: projectId, isDeleted: false });
+  if (!project) throw new ApiError(404, 'Project not found');
+
+  const previousTeamId = project.teamId;
+  let team = null;
+
+  if (teamId) {
+    team = await Team.findOne({ _id: teamId, isDeleted: false }).populate('leaderId', 'name email userId');
+    if (!team) throw new ApiError(404, 'Selected team does not exist or has been deleted');
+  }
+
+  if (String(previousTeamId || '') === String(teamId || '')) {
+    return project;
+  }
+
+  const action = teamId ? (previousTeamId ? 'team_transferred' : 'team_assigned') : 'team_removed';
+
+  project.teamId = teamId || null;
+  project.assignmentHistory.push({
+    action,
+    teamId: teamId || null,
+    previousTeamId: previousTeamId || null,
+    changedBy: user._id,
+    reason: reason || '',
+    timestamp: new Date()
+  });
+
+  await project.save();
+
+  await recordAuditLog({
+    actorId: user._id,
+    action: 'UPDATE',
+    resource: 'Project',
+    resourceId: project._id,
+    description: `${action.replace('_', ' ').toUpperCase()} on project "${project.name}" (${project.code})`,
+    ipAddress,
+    userAgent
+  });
+
+  // Notify team leader if assigned
+  if (team && team.leaderId) {
+    const leaderUserId = team.leaderId.userId || team.leaderId._id;
+    if (leaderUserId) {
+      await notify({
+        userId: leaderUserId,
+        type: 'project',
+        title: `Squad Assigned to Project: ${project.name}`,
+        message: `Your squad "${team.name}" has been assigned to project "${project.name}" (${project.code}).`,
+        link: `/projects`,
+        metadata: { projectId: project._id, teamId: team._id }
+      }).catch(() => {});
+    }
+  }
+
+  broadcastCacheInvalidation({ entity: 'Project' });
+  broadcastCacheInvalidation({ entity: 'Team' });
+
+  return await Project.findById(project._id)
+    .populate('clientId', 'name companyName currency')
+    .populate('departmentId', 'name')
+    .populate({
+      path: 'teamId',
+      select: 'name code leaderId members',
+      populate: { path: 'leaderId', select: 'name employeeCode email' }
+    })
+    .populate('managerId', 'name email')
+    .populate('members.employeeId', 'name employeeCode email')
+    .lean();
+};
+
+export const archiveProject = async ({ id, reason, user, ipAddress, userAgent }) => {
+  const project = await Project.findOne({ _id: id, isDeleted: false });
+  if (!project) throw new ApiError(404, 'Project not found');
+
+  project.status = 'archived';
+  await project.save();
+
+  await recordAuditLog({
+    actorId: user._id,
+    action: 'UPDATE',
+    resource: 'Project',
+    resourceId: project._id,
+    description: `Archived project charter "${project.name}" (${project.code}). Reason: ${reason || 'N/A'}`,
+    ipAddress,
+    userAgent
+  });
+
+  broadcastCacheInvalidation({ entity: 'Project' });
+  return { message: `Project "${project.name}" archived successfully` };
+};
+
+export const restoreProject = async ({ id, reason, user, ipAddress, userAgent }) => {
+  const project = await Project.findOne({ _id: id, isDeleted: false });
+  if (!project) throw new ApiError(404, 'Project not found');
+
+  project.status = 'active';
+  await project.save();
+
+  await recordAuditLog({
+    actorId: user._id,
+    action: 'UPDATE',
+    resource: 'Project',
+    resourceId: project._id,
+    description: `Restored archived project "${project.name}" (${project.code}). Reason: ${reason || 'N/A'}`,
+    ipAddress,
+    userAgent
+  });
+
+  broadcastCacheInvalidation({ entity: 'Project' });
+  return { message: `Project "${project.name}" restored to active status` };
+};
+
+export const recalculateProjectProgress = async (projectId) => {
+  const project = await Project.findOne({ _id: projectId, isDeleted: false });
+  if (!project) throw new ApiError(404, 'Project not found');
+
+  let totalTasks = 0;
+  let completedTasks = 0;
+
+  if (Project.db.models.Task) {
+    [totalTasks, completedTasks] = await Promise.all([
+      Project.db.models.Task.countDocuments({ projectId, isDeleted: false }),
+      Project.db.models.Task.countDocuments({ projectId, isDeleted: false, status: 'completed' })
+    ]);
+  }
+
+  // Zero-division safety: exactly 0 if totalTasks is 0
+  const calculatedProgress = totalTasks === 0 ? 0 : Math.round((completedTasks / totalTasks) * 100);
+  project.progress = calculatedProgress;
+  await project.save();
+
+  broadcastCacheInvalidation({ entity: 'Project' });
+  return { progress: calculatedProgress, totalTasks, completedTasks };
 };
 
 export const deleteProject = async ({ id, user, ipAddress, userAgent }) => {
@@ -385,6 +659,7 @@ export const deleteProject = async ({ id, user, ipAddress, userAgent }) => {
     userAgent
   });
 
+  broadcastCacheInvalidation({ entity: 'Project' });
   return { message: 'Project deleted successfully' };
 };
 

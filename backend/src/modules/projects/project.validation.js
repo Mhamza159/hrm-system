@@ -50,17 +50,22 @@ export const createProjectSchema = z.object({
     code: z
       .string()
       .trim()
-      .min(2, 'Project code must be at least 2 characters')
       .max(30)
-      .transform((val) => val.toUpperCase()),
+      .transform((val) => val.toUpperCase())
+      .optional()
+      .or(z.literal('')),
     description: z.string().trim().max(1000).optional().default(''),
     clientId: objectIdSchema,
     departmentId: objectIdSchema,
+    teamId: objectIdSchema.nullable().optional(),
     managerId: objectIdSchema,
+    priority: z.enum(['low', 'medium', 'high', 'urgent']).default('medium'),
+    progress: z.number().min(0).max(100).optional().default(0),
+    progressMode: z.enum(['auto', 'manual']).default('auto'),
     billingType: z.enum(['hourly', 'fixed', 'non_billable']).default('hourly'),
     hourlyBillingRatePaisa: z.number().int().min(0, 'Hourly billing rate in paisa cannot be negative').default(0),
     budgetPaisa: z.number().int().min(0, 'Budget in paisa cannot be negative').default(0),
-    status: z.enum(['active', 'on_hold', 'completed', 'archived']).default('active'),
+    status: z.enum(['draft', 'planning', 'active', 'in_progress', 'on_hold', 'completed', 'cancelled', 'archived']).default('active'),
     startDate: z.string().datetime().optional().nullable().or(z.date()).optional().nullable(),
     endDate: z.string().datetime().optional().nullable().or(z.date()).optional().nullable()
   })
@@ -70,17 +75,53 @@ export const updateProjectSchema = z.object({
   params: z.object({ id: objectIdSchema }),
   body: z.object({
     name: z.string().trim().min(2).max(150).optional(),
+    code: z
+      .string()
+      .trim()
+      .max(30)
+      .transform((val) => val.toUpperCase())
+      .optional(),
     description: z.string().trim().max(1000).optional(),
     clientId: objectIdSchema.optional(),
     departmentId: objectIdSchema.optional(),
+    teamId: objectIdSchema.nullable().optional(),
     managerId: objectIdSchema.optional(),
+    priority: z.enum(['low', 'medium', 'high', 'urgent']).optional(),
+    progress: z.number().min(0).max(100).optional(),
+    progressMode: z.enum(['auto', 'manual']).optional(),
     billingType: z.enum(['hourly', 'fixed', 'non_billable']).optional(),
     hourlyBillingRatePaisa: z.number().int().min(0).optional(),
     budgetPaisa: z.number().int().min(0).optional(),
-    status: z.enum(['active', 'on_hold', 'completed', 'archived']).optional(),
+    status: z.enum(['draft', 'planning', 'active', 'in_progress', 'on_hold', 'completed', 'cancelled', 'archived']).optional(),
     startDate: z.string().datetime().optional().nullable().or(z.date()).optional().nullable(),
     endDate: z.string().datetime().optional().nullable().or(z.date()).optional().nullable()
   })
+});
+
+export const assignProjectTeamSchema = z.object({
+  params: z.object({ id: objectIdSchema }),
+  body: z.object({
+    teamId: objectIdSchema.nullable().optional(),
+    reason: z.string().trim().max(500).optional().default('')
+  })
+});
+
+export const archiveProjectSchema = z.object({
+  params: z.object({ id: objectIdSchema }),
+  body: z
+    .object({
+      reason: z.string().trim().max(500).optional().default('')
+    })
+    .optional()
+});
+
+export const restoreProjectSchema = z.object({
+  params: z.object({ id: objectIdSchema }),
+  body: z
+    .object({
+      reason: z.string().trim().max(500).optional().default('')
+    })
+    .optional()
 });
 
 // =========================================================================

@@ -794,7 +794,7 @@ export const PERMISSIONS_CATALOGUE = [
         action: 'project.view',
         label: 'View Projects & Clients',
         description: 'View corporate clients and project charters according to scope.',
-        allowedScopes: ['own', 'department', 'all'],
+        allowedScopes: ['own', 'team', 'department', 'all'],
         defaultScope: 'own'
       },
       {

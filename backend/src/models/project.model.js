@@ -35,6 +35,45 @@ const projectMemberSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const projectAssignmentHistorySchema = new mongoose.Schema(
+  {
+    action: {
+      type: String,
+      enum: ['team_assigned', 'team_removed', 'team_transferred', 'member_added', 'member_removed', 'role_changed'],
+      required: [true, 'Assignment action is required']
+    },
+    teamId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Team',
+      default: null
+    },
+    previousTeamId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Team',
+      default: null
+    },
+    employeeId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Employee',
+      default: null
+    },
+    changedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: [true, 'User who made assignment change is required']
+    },
+    reason: {
+      type: String,
+      default: ''
+    },
+    timestamp: {
+      type: Date,
+      default: Date.now
+    }
+  },
+  { _id: false }
+);
+
 const projectSchema = new mongoose.Schema(
   {
     name: {
@@ -65,10 +104,31 @@ const projectSchema = new mongoose.Schema(
       ref: 'Department',
       required: [true, 'Department reference is required']
     },
+    teamId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Team',
+      default: null
+    },
     managerId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
       required: [true, 'Project manager is required']
+    },
+    priority: {
+      type: String,
+      enum: ['low', 'medium', 'high', 'urgent'],
+      default: 'medium'
+    },
+    progress: {
+      type: Number,
+      min: [0, 'Progress cannot be negative'],
+      max: [100, 'Progress cannot exceed 100 percent'],
+      default: 0
+    },
+    progressMode: {
+      type: String,
+      enum: ['auto', 'manual'],
+      default: 'auto'
     },
     billingType: {
       type: String,
@@ -87,7 +147,7 @@ const projectSchema = new mongoose.Schema(
     },
     status: {
       type: String,
-      enum: ['active', 'on_hold', 'completed', 'archived'],
+      enum: ['draft', 'planning', 'active', 'in_progress', 'on_hold', 'completed', 'cancelled', 'archived'],
       default: 'active',
       index: true
     },
@@ -101,6 +161,10 @@ const projectSchema = new mongoose.Schema(
     },
     members: {
       type: [projectMemberSchema],
+      default: []
+    },
+    assignmentHistory: {
+      type: [projectAssignmentHistorySchema],
       default: []
     },
     isDeleted: {
@@ -117,8 +181,10 @@ const projectSchema = new mongoose.Schema(
 // Compound unique index: code must be unique among active projects
 projectSchema.index({ code: 1, isDeleted: 1 }, { unique: true });
 projectSchema.index({ departmentId: 1, isDeleted: 1 });
+projectSchema.index({ teamId: 1, isDeleted: 1 });
 projectSchema.index({ clientId: 1, isDeleted: 1 });
 projectSchema.index({ managerId: 1, isDeleted: 1 });
+projectSchema.index({ priority: 1 });
 projectSchema.index({ 'members.employeeId': 1 });
 
 export const Project = mongoose.model('Project', projectSchema);

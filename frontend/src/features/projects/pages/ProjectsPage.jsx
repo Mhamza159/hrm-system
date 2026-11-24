@@ -1,10 +1,11 @@
 /**
  * @file ProjectsPage.jsx
- * @description Main Projects & Clients portfolio management page.
+ * @description Main Projects & Clients portfolio management page with full Squad integration and lifecycle.
  * 
  * SPECIFICATION:
- * - Module: M22 Projects & Timesheets (BUILD-GUIDE Section 23 · Rows 22.1, 22.2)
+ * - Module: M22 Project & Team Management (BUILD-GUIDE Section 23 · Phase 42 Plan 42-03)
  * - Layer: Feature Page Component
+ * - Capabilities: Active & Archive tabs, Squad attribution, Progress engine, Priority badges, Zero UI leakage.
  */
 
 import React, { useState } from 'react';
@@ -23,7 +24,11 @@ import {
   Clock,
   CheckCircle2,
   AlertTriangle,
-  FolderKanban
+  FolderKanban,
+  Archive,
+  RotateCcw,
+  Shield,
+  Layers
 } from 'lucide-react';
 import {
   useGetProjectsQuery,
@@ -34,13 +39,16 @@ import {
 import { ProjectModal } from '../components/ProjectModal.jsx';
 import { ClientModal } from '../components/ClientModal.jsx';
 import { ProjectMembersModal } from '../components/ProjectMembersModal.jsx';
+import { ProjectTeamModal } from '../components/ProjectTeamModal.jsx';
+import { ProjectArchiveModal } from '../components/ProjectArchiveModal.jsx';
+import { ProjectRestoreModal } from '../components/ProjectRestoreModal.jsx';
 import { Can } from '../../../components/common/Can.jsx';
 import { ScreenSkeleton } from '../../../components/common/ScreenSkeleton.jsx';
 import { RefreshButton } from '../../../components/common/RefreshButton.jsx';
 import { toast } from 'sonner';
 
 export const ProjectsPage = () => {
-  const [activeTab, setActiveTab] = useState('projects'); // 'projects' | 'clients'
+  const [activeTab, setActiveTab] = useState('projects'); // 'projects' | 'archived' | 'clients'
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
 
@@ -48,25 +56,34 @@ export const ProjectsPage = () => {
   const [isProjectModalOpen, setIsProjectModalOpen] = useState(false);
   const [isClientModalOpen, setIsClientModalOpen] = useState(false);
   const [isMembersModalOpen, setIsMembersModalOpen] = useState(false);
+  const [isTeamModalOpen, setIsTeamModalOpen] = useState(false);
+  const [isArchiveModalOpen, setIsArchiveModalOpen] = useState(false);
+  const [isRestoreModalOpen, setIsRestoreModalOpen] = useState(false);
   const [selectedProject, setSelectedProject] = useState(null);
   const [selectedClient, setSelectedClient] = useState(null);
 
   // Queries & Mutations
   const { data: projectsRes, isLoading: isProjectsLoading, isFetching: isProjectsFetching, refetch: refetchProjects } = useGetProjectsQuery({
     search: search.trim() || undefined,
-    status: statusFilter || undefined,
-    limit: 50
+    status: activeTab === 'archived' ? 'archived' : (statusFilter || undefined),
+    limit: 100
   });
 
   const { data: clientsRes, isLoading: isClientsLoading, isFetching: isClientsFetching, refetch: refetchClients } = useGetClientsQuery({
     search: search.trim() || undefined,
-    limit: 50
+    limit: 100
   });
 
   const [deleteProject] = useDeleteProjectMutation();
   const [deleteClient] = useDeleteClientMutation();
 
-  const projects = projectsRes?.data || [];
+  const allProjects = projectsRes?.data || [];
+  // Split into active and archived if no explicit status filter
+  const activeProjects = allProjects.filter((p) => p.status !== 'archived');
+  const archivedProjects = allProjects.filter((p) => p.status === 'archived');
+  const displayedProjects = activeTab === 'archived' ? archivedProjects : (statusFilter ? allProjects : activeProjects);
+
+  const clients = clientsRes?.data || [];
 
   if ((isProjectsLoading || isClientsLoading) && !projectsRes) {
     return (
@@ -75,10 +92,9 @@ export const ProjectsPage = () => {
       </div>
     );
   }
-  const clients = clientsRes?.data || [];
 
-  const activeProjectsCount = projects.filter((p) => p.status === 'active').length;
-  const totalAllocatedMembers = projects.reduce((sum, p) => sum + (p.members?.length || 0), 0);
+  const activeDeliveriesCount = activeProjects.filter((p) => p.status === 'active' || p.status === 'in_progress').length;
+  const totalAllocatedMembers = activeProjects.reduce((sum, p) => sum + (p.members?.length || 0), 0);
 
   const handleDeleteProject = async (proj) => {
     if (!window.confirm(`Are you sure you want to delete project "${proj.name}" (${proj.code})?`)) return;
@@ -100,6 +116,40 @@ export const ProjectsPage = () => {
     }
   };
 
+  const getPriorityBadge = (priority) => {
+    switch (priority) {
+      case 'urgent':
+        return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20">Urgent</span>;
+      case 'high':
+        return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">High</span>;
+      case 'low':
+        return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-500/10 text-slate-600 dark:text-slate-400 border border-slate-500/20">Low</span>;
+      default:
+        return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20">Medium</span>;
+    }
+  };
+
+  const getStatusBadge = (status) => {
+    switch (status) {
+      case 'active':
+      case 'in_progress':
+        return <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 capitalize">{status.replace('_', ' ')}</span>;
+      case 'planning':
+      case 'draft':
+        return <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20 capitalize">{status}</span>;
+      case 'on_hold':
+        return <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 capitalize">On Hold</span>;
+      case 'completed':
+        return <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-sky-500/10 text-sky-600 dark:text-sky-400 border border-sky-500/20 capitalize">Completed</span>;
+      case 'cancelled':
+        return <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20 capitalize">Cancelled</span>;
+      case 'archived':
+        return <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-zinc-500/10 text-zinc-600 dark:text-zinc-400 border border-zinc-500/20 capitalize">Archived</span>;
+      default:
+        return <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-muted text-muted-foreground capitalize">{status}</span>;
+    }
+  };
+
   return (
     <div className="space-y-6 animate-in fade-in duration-200">
       {/* Top Header */}
@@ -110,7 +160,7 @@ export const ProjectsPage = () => {
             Projects & Client Portfolio
           </h1>
           <p className="text-sm text-muted-foreground">
-            Manage corporate client accounts, project charters, budgets, and team allocations.
+            Manage corporate accounts, project charters, squad assignments, budgets, and automated progress.
           </p>
         </div>
 
@@ -132,7 +182,7 @@ export const ProjectsPage = () => {
                 setSelectedProject(null);
                 setIsProjectModalOpen(true);
               }}
-              className="flex items-center gap-1.5 px-4 py-2 text-sm font-medium rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 shadow-sm transition"
+              className="flex items-center gap-1.5 px-4 py-2 text-sm font-medium rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 shadow-sm transition"
             >
               <Plus className="h-4 w-4" />
               New Project
@@ -148,18 +198,18 @@ export const ProjectsPage = () => {
             <Briefcase className="h-6 w-6" />
           </div>
           <div>
-            <p className="text-xs text-muted-foreground font-medium">Total Projects</p>
-            <p className="text-xl font-bold text-foreground">{projects.length}</p>
+            <p className="text-xs text-muted-foreground font-medium">Active Charters</p>
+            <p className="text-xl font-bold text-foreground">{activeProjects.length}</p>
           </div>
         </div>
 
         <div className="p-4 rounded-xl border border-border bg-card shadow-sm flex items-center gap-4">
-          <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-600">
+          <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
             <CheckCircle2 className="h-6 w-6" />
           </div>
           <div>
             <p className="text-xs text-muted-foreground font-medium">Active Deliveries</p>
-            <p className="text-xl font-bold text-foreground">{activeProjectsCount}</p>
+            <p className="text-xl font-bold text-foreground">{activeDeliveriesCount}</p>
           </div>
         </div>
 
@@ -178,7 +228,7 @@ export const ProjectsPage = () => {
             <Users className="h-6 w-6" />
           </div>
           <div>
-            <p className="text-xs text-muted-foreground font-medium">Team Allocations</p>
+            <p className="text-xs text-muted-foreground font-medium">Allocated Roster</p>
             <p className="text-xl font-bold text-foreground">{totalAllocatedMembers}</p>
           </div>
         </div>
@@ -197,7 +247,18 @@ export const ProjectsPage = () => {
                   : 'text-muted-foreground hover:bg-muted hover:text-foreground'
               }`}
             >
-              Projects ({projects.length})
+              Active Projects ({activeProjects.length})
+            </button>
+            <button
+              onClick={() => setActiveTab('archived')}
+              className={`flex items-center gap-1.5 px-4 py-2 text-sm font-medium rounded-lg transition ${
+                activeTab === 'archived'
+                  ? 'bg-primary text-primary-foreground shadow-sm'
+                  : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+              }`}
+            >
+              <Archive className="h-4 w-4" />
+              Archived ({archivedProjects.length})
             </button>
             <button
               onClick={() => setActiveTab('clients')}
@@ -216,7 +277,7 @@ export const ProjectsPage = () => {
               <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
               <input
                 type="text"
-                placeholder={activeTab === 'projects' ? 'Search project name, code...' : 'Search company, email...'}
+                placeholder={activeTab === 'clients' ? 'Search company, email...' : 'Search project name, code...'}
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 className="w-56 md:w-64 pl-9 pr-3 py-1.5 text-sm rounded-lg border border-input bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition"
@@ -231,59 +292,104 @@ export const ProjectsPage = () => {
               >
                 <option value="">All Statuses</option>
                 <option value="active">Active</option>
+                <option value="in_progress">In Progress</option>
+                <option value="planning">Planning</option>
+                <option value="draft">Draft</option>
                 <option value="on_hold">On Hold</option>
                 <option value="completed">Completed</option>
-                <option value="archived">Archived</option>
+                <option value="cancelled">Cancelled</option>
               </select>
             )}
           </div>
         </div>
 
-        {/* Tab 1: Projects Table */}
-        {activeTab === 'projects' && (
+        {/* Tab 1 & Tab 2: Projects Table (Active or Archived) */}
+        {(activeTab === 'projects' || activeTab === 'archived') && (
           <div className="overflow-x-auto">
             {isProjectsLoading ? (
               <div className="p-8 text-center text-sm text-muted-foreground">Loading projects portfolio...</div>
-            ) : projects.length === 0 ? (
+            ) : displayedProjects.length === 0 ? (
               <div className="p-12 text-center">
                 <Briefcase className="h-10 w-10 text-muted-foreground mx-auto mb-3 opacity-40" />
-                <h3 className="text-sm font-medium text-foreground">No projects found</h3>
-                <p className="text-xs text-muted-foreground mt-1">Get started by creating a new project charter.</p>
+                <h3 className="text-sm font-medium text-foreground">
+                  {activeTab === 'archived' ? 'No archived projects found' : 'No active projects found'}
+                </h3>
+                <p className="text-xs text-muted-foreground mt-1">
+                  {activeTab === 'archived' ? 'Archived project records will appear here.' : 'Get started by creating a new project charter.'}
+                </p>
               </div>
             ) : (
               <table className="w-full text-left text-sm">
                 <thead className="bg-muted/50 text-xs font-semibold uppercase tracking-wider text-muted-foreground border-b border-border">
                   <tr>
-                    <th className="px-6 py-3">Project & Code</th>
-                    <th className="px-6 py-3">Client</th>
-                    <th className="px-6 py-3">Department</th>
-                    <th className="px-6 py-3">Manager</th>
-                    <th className="px-6 py-3">Billing & Budget</th>
-                    <th className="px-6 py-3">Team</th>
-                    <th className="px-6 py-3">Status</th>
-                    <th className="px-6 py-3 text-right">Actions</th>
+                    <th className="px-5 py-3">Project & Code</th>
+                    <th className="px-5 py-3">Client</th>
+                    <th className="px-5 py-3">Squad / Team</th>
+                    <th className="px-5 py-3">Priority</th>
+                    <th className="px-5 py-3">Progress</th>
+                    <th className="px-5 py-3">Budget & Billing</th>
+                    <th className="px-5 py-3">Status</th>
+                    <th className="px-5 py-3 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
-                  {projects.map((proj) => (
+                  {displayedProjects.map((proj) => (
                     <tr key={proj._id} className="hover:bg-muted/40 transition-colors">
-                      <td className="px-6 py-4">
+                      {/* Name & Code */}
+                      <td className="px-5 py-4">
                         <div className="font-medium text-foreground">{proj.name}</div>
-                        <div className="text-xs font-mono text-primary font-semibold">{proj.code}</div>
+                        <div className="text-xs font-mono text-emerald-600 dark:text-emerald-400 font-semibold">{proj.code}</div>
                       </td>
-                      <td className="px-6 py-4">
+
+                      {/* Client & Dept */}
+                      <td className="px-5 py-4">
                         <div className="font-medium text-foreground">{proj.clientId?.companyName || 'N/A'}</div>
-                        <div className="text-xs text-muted-foreground">{proj.clientId?.currency || 'PKR'}</div>
+                        <div className="text-xs text-muted-foreground">{proj.departmentId?.name || 'Unassigned'}</div>
                       </td>
-                      <td className="px-6 py-4 text-muted-foreground">
-                        {proj.departmentId?.name || 'Unassigned'}
+
+                      {/* Squad / Team */}
+                      <td className="px-5 py-4">
+                        {proj.teamId ? (
+                          <div className="space-y-0.5">
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-xs font-medium bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
+                              <Shield className="h-3 w-3 text-emerald-500" />
+                              {proj.teamId.name} ({proj.teamId.code})
+                            </span>
+                            {proj.teamId.leaderId && (
+                              <div className="text-[11px] text-muted-foreground">
+                                Lead: <span className="text-foreground">{proj.teamId.leaderId.name}</span>
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-xs text-muted-foreground italic">None (Individual roster)</span>
+                        )}
                       </td>
-                      <td className="px-6 py-4">
-                        <div className="text-foreground">{proj.managerId?.name || 'Unassigned'}</div>
-                        <div className="text-xs text-muted-foreground">{proj.managerId?.email}</div>
+
+                      {/* Priority */}
+                      <td className="px-5 py-4">
+                        {getPriorityBadge(proj.priority)}
                       </td>
-                      <td className="px-6 py-4">
-                        <div className="font-medium text-foreground capitalize">
+
+                      {/* Progress */}
+                      <td className="px-5 py-4 min-w-[130px]">
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="font-semibold text-foreground">{proj.progress || 0}%</span>
+                            <span className="text-[10px] text-muted-foreground uppercase">{proj.progressMode || 'auto'}</span>
+                          </div>
+                          <div className="h-1.5 w-full bg-muted rounded-full overflow-hidden">
+                            <div
+                              className="h-full bg-emerald-500 transition-all duration-300 rounded-full"
+                              style={{ width: `${Math.min(100, Math.max(0, proj.progress || 0))}%` }}
+                            />
+                          </div>
+                        </div>
+                      </td>
+
+                      {/* Budget & Billing */}
+                      <td className="px-5 py-4">
+                        <div className="font-medium text-foreground capitalize text-xs">
                           {proj.billingType === 'hourly'
                             ? `PKR ${(proj.hourlyBillingRatePaisa / 100).toLocaleString()}/hr`
                             : proj.billingType === 'fixed'
@@ -291,39 +397,36 @@ export const ProjectsPage = () => {
                             : 'Internal Non-Billable'}
                         </div>
                         {proj.budgetPaisa > 0 && (
-                          <div className="text-xs text-muted-foreground">
+                          <div className="text-[11px] text-muted-foreground">
                             Budget: PKR {(proj.budgetPaisa / 100).toLocaleString()}
                           </div>
                         )}
                       </td>
-                      <td className="px-6 py-4">
-                        <div className="flex items-center gap-1.5">
-                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-purple-500/10 text-purple-700 dark:text-purple-300">
-                            <Users className="h-3 w-3" />
-                            {proj.members?.length || 0}
-                          </span>
-                        </div>
+
+                      {/* Status */}
+                      <td className="px-5 py-4">
+                        {getStatusBadge(proj.status)}
                       </td>
-                      <td className="px-6 py-4">
-                        <span
-                          className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${
-                            proj.status === 'active'
-                              ? 'bg-emerald-500/10 text-emerald-600'
-                              : proj.status === 'on_hold'
-                              ? 'bg-amber-500/10 text-amber-600'
-                              : proj.status === 'completed'
-                              ? 'bg-blue-500/10 text-blue-600'
-                              : 'bg-muted text-muted-foreground'
-                          }`}
-                        >
-                          {proj.status}
-                        </span>
-                      </td>
-                      <td className="px-6 py-4 text-right">
+
+                      {/* Actions */}
+                      <td className="px-5 py-4 text-right">
                         <div className="flex items-center justify-end gap-1">
                           <Can I="project.manage">
+                            {/* Assign Squad / Team */}
                             <button
-                              title="Assign Team Members"
+                              title="Assign Squad / Functional Team"
+                              onClick={() => {
+                                setSelectedProject(proj);
+                                setIsTeamModalOpen(true);
+                              }}
+                              className="p-1.5 text-muted-foreground hover:bg-emerald-500/10 hover:text-emerald-500 rounded-lg transition"
+                            >
+                              <Users className="h-4 w-4" />
+                            </button>
+
+                            {/* Assign Individual Members */}
+                            <button
+                              title="Assign Project Members"
                               onClick={() => {
                                 setSelectedProject(proj);
                                 setIsMembersModalOpen(true);
@@ -332,8 +435,10 @@ export const ProjectsPage = () => {
                             >
                               <UserPlus className="h-4 w-4 text-primary" />
                             </button>
+
+                            {/* Edit Project */}
                             <button
-                              title="Edit Project"
+                              title="Edit Project Charter"
                               onClick={() => {
                                 setSelectedProject(proj);
                                 setIsProjectModalOpen(true);
@@ -342,6 +447,33 @@ export const ProjectsPage = () => {
                             >
                               <Edit className="h-4 w-4" />
                             </button>
+
+                            {/* Archive (for active) or Restore (for archived) */}
+                            {proj.status === 'archived' ? (
+                              <button
+                                title="Restore Project"
+                                onClick={() => {
+                                  setSelectedProject(proj);
+                                  setIsRestoreModalOpen(true);
+                                }}
+                                className="p-1.5 text-muted-foreground hover:bg-emerald-500/10 hover:text-emerald-500 rounded-lg transition"
+                              >
+                                <RotateCcw className="h-4 w-4" />
+                              </button>
+                            ) : (
+                              <button
+                                title="Archive Project"
+                                onClick={() => {
+                                  setSelectedProject(proj);
+                                  setIsArchiveModalOpen(true);
+                                }}
+                                className="p-1.5 text-muted-foreground hover:bg-amber-500/10 hover:text-amber-500 rounded-lg transition"
+                              >
+                                <Archive className="h-4 w-4" />
+                              </button>
+                            )}
+
+                            {/* Delete (Soft) */}
                             <button
                               title="Delete Project"
                               onClick={() => handleDeleteProject(proj)}
@@ -360,7 +492,7 @@ export const ProjectsPage = () => {
           </div>
         )}
 
-        {/* Tab 2: Clients Table */}
+        {/* Tab 3: Clients Table */}
         {activeTab === 'clients' && (
           <div className="overflow-x-auto">
             {isClientsLoading ? (
@@ -448,6 +580,21 @@ export const ProjectsPage = () => {
       <ProjectMembersModal
         isOpen={isMembersModalOpen}
         onClose={() => setIsMembersModalOpen(false)}
+        project={selectedProject}
+      />
+      <ProjectTeamModal
+        isOpen={isTeamModalOpen}
+        onClose={() => setIsTeamModalOpen(false)}
+        project={selectedProject}
+      />
+      <ProjectArchiveModal
+        isOpen={isArchiveModalOpen}
+        onClose={() => setIsArchiveModalOpen(false)}
+        project={selectedProject}
+      />
+      <ProjectRestoreModal
+        isOpen={isRestoreModalOpen}
+        onClose={() => setIsRestoreModalOpen(false)}
         project={selectedProject}
       />
     </div>
