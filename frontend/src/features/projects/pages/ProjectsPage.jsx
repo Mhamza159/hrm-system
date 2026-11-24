@@ -9,6 +9,7 @@
  */
 
 import React, { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Briefcase,
   Building2,
@@ -29,7 +30,8 @@ import {
   RotateCcw,
   Shield,
   Layers,
-  Flag
+  Flag,
+  BookmarkPlus
 } from 'lucide-react';
 import {
   useGetProjectsQuery,
@@ -44,6 +46,7 @@ import { ProjectTeamModal } from '../components/ProjectTeamModal.jsx';
 import { ProjectArchiveModal } from '../components/ProjectArchiveModal.jsx';
 import { ProjectRestoreModal } from '../components/ProjectRestoreModal.jsx';
 import { ProjectMilestonesModal } from '../components/ProjectMilestonesModal.jsx';
+import { SaveAsTemplateModal } from '../components/SaveAsTemplateModal.jsx';
 import { ProjectFilterToolbar } from '../components/ProjectFilterToolbar.jsx';
 import { GlobalSearchModal } from '../components/GlobalSearchModal.jsx';
 import { Can } from '../../../components/common/Can.jsx';
@@ -52,6 +55,7 @@ import { RefreshButton } from '../../../components/common/RefreshButton.jsx';
 import { toast } from 'sonner';
 
 export const ProjectsPage = () => {
+  const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState('projects'); // 'projects' | 'archived' | 'clients'
   const [filters, setFilters] = useState({ search: '', status: '', priority: '', overdue: false });
   const [isGlobalSearchOpen, setIsGlobalSearchOpen] = useState(false);
@@ -64,6 +68,7 @@ export const ProjectsPage = () => {
   const [isArchiveModalOpen, setIsArchiveModalOpen] = useState(false);
   const [isRestoreModalOpen, setIsRestoreModalOpen] = useState(false);
   const [isMilestonesModalOpen, setIsMilestonesModalOpen] = useState(false);
+  const [isSaveTemplateOpen, setIsSaveTemplateOpen] = useState(false);
   const [selectedProject, setSelectedProject] = useState(null);
   const [selectedClient, setSelectedClient] = useState(null);
 
@@ -173,6 +178,14 @@ export const ProjectsPage = () => {
 
         <div className="flex items-center gap-2">
           <RefreshButton onRefresh={() => { refetchProjects(); refetchClients(); }} isFetching={isProjectsFetching || isClientsFetching} />
+          <button
+            onClick={() => navigate('/projects/templates')}
+            className="flex items-center gap-1.5 px-3 py-2 text-sm font-medium rounded-lg border border-input bg-background hover:bg-muted transition"
+            title="Standard Project & Task Templates"
+          >
+            <Layers className="h-4 w-4 text-emerald-500" />
+            Templates
+          </button>
           <Can I="project.manage">
             <button
               onClick={() => {
@@ -440,6 +453,18 @@ export const ProjectsPage = () => {
                               <Flag className="h-4 w-4 text-emerald-500" />
                             </button>
 
+                            {/* Save as Template */}
+                            <button
+                              title="Save as Reusable Template"
+                              onClick={() => {
+                                setSelectedProject(proj);
+                                setIsSaveTemplateOpen(true);
+                              }}
+                              className="p-1.5 text-muted-foreground hover:bg-emerald-500/10 hover:text-emerald-500 rounded-lg transition"
+                            >
+                              <BookmarkPlus className="h-4 w-4 text-emerald-400" />
+                            </button>
+
                             {/* Assign Squad / Team */}
                             <button
                               title="Assign Squad / Functional Team"
@@ -629,6 +654,13 @@ export const ProjectsPage = () => {
         isOpen={isMilestonesModalOpen}
         onClose={() => setIsMilestonesModalOpen(false)}
         project={selectedProject}
+      />
+      <SaveAsTemplateModal
+        isOpen={isSaveTemplateOpen}
+        onClose={() => setIsSaveTemplateOpen(false)}
+        targetType="project"
+        targetId={selectedProject?._id}
+        defaultName={selectedProject?.name}
       />
       <GlobalSearchModal
         isOpen={isGlobalSearchOpen}

@@ -80,6 +80,7 @@ import { ProjectsPage } from './features/projects/pages/ProjectsPage.jsx';
 import { TeamsPage } from './features/projects/pages/TeamsPage.jsx';
 import { TeamDetailPage } from './features/projects/pages/TeamDetailPage.jsx';
 import { TasksPage } from './features/projects/pages/TasksPage.jsx';
+import { TemplatesPage } from './features/projects/pages/TemplatesPage.jsx';
 import { MyTimesheetPage } from './features/projects/pages/MyTimesheetPage.jsx';
 import { TimesheetApprovalsPage } from './features/projects/pages/TimesheetApprovalsPage.jsx';
 import { TimesheetCompliancePage } from './features/projects/pages/TimesheetCompliancePage.jsx';
@@ -799,6 +800,15 @@ export default function App() {
             element={
               <ProtectedRoute requiredPermission="task.view">
                 <TasksPage />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="projects/templates"
+            element={
+              <ProtectedRoute requiredPermission="project.view">
+                <TemplatesPage />
               </ProtectedRoute>
             }
           />

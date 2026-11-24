@@ -28,6 +28,7 @@ import { useGetMilestonesQuery } from '../milestonesApi.js';
 import { useGetEmployeesQuery } from '../../employees/employeesApi.js';
 import { TaskDependencySelector } from './TaskDependencySelector.jsx';
 import { RecurringTaskConfig } from './RecurringTaskConfig.jsx';
+import { useGetTemplatesQuery } from '../templatesApi.js';
 import { toast } from 'sonner';
 
 export const TaskModal = ({ isOpen, onClose, task = null, initialProjectId = '' }) => {
@@ -71,7 +72,28 @@ export const TaskModal = ({ isOpen, onClose, task = null, initialProjectId = '' 
   );
   const projectTasks = projectTasksRes?.data || [];
 
+  const { data: taskTemplatesRes } = useGetTemplatesQuery({ type: 'task' }, { skip: !isOpen });
+  const taskTemplates = taskTemplatesRes?.data || [];
+
   const [newSubtaskTitle, setNewSubtaskTitle] = useState('');
+
+  const handleApplyTaskTemplate = (tplId) => {
+    if (!tplId) return;
+    const tpl = taskTemplates.find((t) => t._id === tplId);
+    if (!tpl) return;
+    const items = tpl.taskData?.checklist || (tpl.taskData?.subtasks || []).map((s) => s.title) || [];
+    if (items.length === 0) return;
+    const newItems = items.map((title) => ({
+      title,
+      isCompleted: false,
+      dueDate: formData.dueDate || ''
+    }));
+    setFormData((prev) => ({
+      ...prev,
+      subtasks: [...prev.subtasks, ...newItems]
+    }));
+    toast.success(`Applied ${items.length} checklist items from "${tpl.name}"`);
+  };
 
   useEffect(() => {
     if (task) {
@@ -474,9 +496,31 @@ export const TaskModal = ({ isOpen, onClose, task = null, initialProjectId = '' 
 
           {/* Subtask Checklist Builder */}
           <div className="space-y-2 pt-2 border-t border-border">
-            <label className="block text-xs font-medium text-foreground">
-              Subtask Checklist ({formData.subtasks.length} items)
-            </label>
+            <div className="flex items-center justify-between">
+              <label className="block text-xs font-medium text-foreground">
+                Subtask Checklist ({formData.subtasks.length} items)
+              </label>
+              {taskTemplates.length > 0 && (
+                <div className="flex items-center gap-1.5 text-xs">
+                  <span className="text-[11px] text-muted-foreground">Template:</span>
+                  <select
+                    defaultValue=""
+                    onChange={(e) => {
+                      handleApplyTaskTemplate(e.target.value);
+                      e.target.value = '';
+                    }}
+                    className="px-2 py-0.5 text-[11px] rounded bg-muted/40 border border-border text-foreground focus:outline-none"
+                  >
+                    <option value="" disabled>Apply Checklist...</option>
+                    {taskTemplates.map((t) => (
+                      <option key={t._id} value={t._id}>
+                        {t.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
 
             <div className="flex items-center gap-2">
               <input
