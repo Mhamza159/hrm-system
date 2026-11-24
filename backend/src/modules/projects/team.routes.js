@@ -12,6 +12,8 @@ import { authenticate } from '../../middlewares/authenticate.js';
 import { checkPermission } from '../../middlewares/checkPermission.js';
 import { validate } from '../../middlewares/validate.js';
 import * as teamController from './team.controller.js';
+import * as activityController from './activity.controller.js';
+import { queryActivitySchema } from './activity.validation.js';
 import {
   createTeamSchema,
   updateTeamSchema,
@@ -77,6 +79,13 @@ teamRouter.get(
   checkPermission('team.view'),
   validate(paramIdSchema),
   teamController.getTeamDashboard
+);
+
+teamRouter.get(
+  '/:id/activities',
+  checkPermission('team.view'),
+  validate(queryActivitySchema),
+  activityController.getTeamActivities
 );
 
 export default teamRouter;

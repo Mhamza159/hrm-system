@@ -150,6 +150,31 @@ export const initSocketIO = (httpServer) => {
       }
     });
 
+    // Project & Team room subscription events
+    socket.on('project:join', (projectId) => {
+      if (projectId && typeof projectId === 'string') {
+        socket.join(`project:${projectId}`);
+      }
+    });
+
+    socket.on('project:leave', (projectId) => {
+      if (projectId && typeof projectId === 'string') {
+        socket.leave(`project:${projectId}`);
+      }
+    });
+
+    socket.on('team:join', (teamId) => {
+      if (teamId && typeof teamId === 'string') {
+        socket.join(`team:${teamId}`);
+      }
+    });
+
+    socket.on('team:leave', (teamId) => {
+      if (teamId && typeof teamId === 'string') {
+        socket.leave(`team:${teamId}`);
+      }
+    });
+
     // Real-time typing indicators with room membership enforcement
     socket.on('chat:typing', ({ conversationId, isTyping }) => {
       if (conversationId && socket.rooms.has(`conversation:${conversationId}`)) {
@@ -252,6 +277,38 @@ export const emitToConversation = (conversationId, event, data) => {
     return false;
   }
   const targetRoom = `conversation:${String(conversationId)}`;
+  ioInstance.to(targetRoom).emit(event, data);
+  return true;
+};
+
+/**
+ * Emit a project-scoped real-time event to all subscribers in the project room
+ * @param {string|import('mongoose').Types.ObjectId} projectId - Target project ID
+ * @param {string} event - Event name (e.g. 'project:activity', 'task:status_changed')
+ * @param {Object} data - Payload data
+ * @returns {boolean} Whether emission was dispatched
+ */
+export const emitToProject = (projectId, event, data) => {
+  if (!ioInstance || !projectId) {
+    return false;
+  }
+  const targetRoom = `project:${String(projectId)}`;
+  ioInstance.to(targetRoom).emit(event, data);
+  return true;
+};
+
+/**
+ * Emit a squad/team-scoped real-time event to all subscribers in the team room
+ * @param {string|import('mongoose').Types.ObjectId} teamId - Target team ID
+ * @param {string} event - Event name (e.g. 'team:activity')
+ * @param {Object} data - Payload data
+ * @returns {boolean} Whether emission was dispatched
+ */
+export const emitToTeam = (teamId, event, data) => {
+  if (!ioInstance || !teamId) {
+    return false;
+  }
+  const targetRoom = `team:${String(teamId)}`;
   ioInstance.to(targetRoom).emit(event, data);
   return true;
 };

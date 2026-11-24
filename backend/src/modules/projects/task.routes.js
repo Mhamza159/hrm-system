@@ -12,6 +12,8 @@ import { authenticate } from '../../middlewares/authenticate.js';
 import { checkPermission } from '../../middlewares/checkPermission.js';
 import { validate } from '../../middlewares/validate.js';
 import * as taskController from './task.controller.js';
+import * as activityController from './activity.controller.js';
+import { queryActivitySchema } from './activity.validation.js';
 import {
   createTaskSchema,
   updateTaskSchema,
@@ -90,4 +92,12 @@ taskRouter.put(
   checkPermission('task.manage'),
   validate(approveTaskSchema),
   taskController.approveTask
+);
+
+// Task activity timeline
+taskRouter.get(
+  '/:id/activities',
+  checkPermission('task.view'),
+  validate(queryActivitySchema),
+  activityController.getTaskActivities
 );

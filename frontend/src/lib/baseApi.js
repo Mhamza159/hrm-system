@@ -264,7 +264,10 @@ export const baseApi = createApi({
     'Conversation',
     'Message',
     'AuditLog',
-    'Report'
+    'Report',
+    'Activities',
+    'Attachments',
+    'Comments'
   ],
   endpoints: () => ({})
 });

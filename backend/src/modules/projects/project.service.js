@@ -25,6 +25,7 @@ import { recordAuditLog } from '../../services/audit.service.js';
 import { notify } from '../../services/notify.service.js';
 import { broadcastCacheInvalidation } from '../../services/socket.service.js';
 import { assertSuperAdminIfApplicantIsHR } from '../../utils/hrApprovalGuard.js';
+import { notifyProjectMembersAssigned } from './projectNotification.service.js';
 
 // =========================================================================
 // DATE & ISO WEEK UTILITIES
@@ -697,6 +698,12 @@ export const assignProjectMembers = async ({ projectId, members, user, ipAddress
 
   project.members = Array.from(uniqueMemberMap.values());
   await project.save();
+
+  notifyProjectMembersAssigned({
+    project,
+    memberEmployeeIds: employeeIds,
+    actorUser: user
+  }).catch(() => {});
 
   await recordAuditLog({
     actorId: user._id,

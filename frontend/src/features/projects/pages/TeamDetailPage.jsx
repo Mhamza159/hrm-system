@@ -26,6 +26,7 @@ import {
 import { useGetTeamDashboardQuery } from '../teamsApi.js';
 import { TeamMembershipModal } from '../components/TeamMembershipModal.jsx';
 import AttachmentList from '../components/AttachmentList.jsx';
+import ActivityTimeline from '../components/ActivityTimeline.jsx';
 import { Can } from '../../../components/common/Can.jsx';
 import { ScreenSkeleton } from '../../../components/common/ScreenSkeleton.jsx';
 import { RefreshButton } from '../../../components/common/RefreshButton.jsx';
@@ -228,6 +229,17 @@ export const TeamDetailPage = () => {
         >
           Team Attachments
         </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('activity')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+            activeTab === 'activity'
+              ? 'bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 shadow-sm'
+              : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-300'
+          }`}
+        >
+          Activity Trail
+        </button>
       </div>
 
       {/* Tab Panels */}
@@ -369,6 +381,17 @@ export const TeamDetailPage = () => {
               entityType="Team"
               entityId={team._id}
               title="Team Charters & Assets"
+            />
+          </div>
+        )}
+
+        {/* TAB 5: TEAM ACTIVITY TRAIL */}
+        {activeTab === 'activity' && (
+          <div className="space-y-4">
+            <ActivityTimeline
+              targetType="team"
+              targetId={team._id}
+              title="Team Activity & Audit Trail"
             />
           </div>
         )}

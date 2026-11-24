@@ -19,9 +19,13 @@ import { Employee } from '../../models/employee.model.js';
 import { Team } from '../../models/team.model.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { recordAuditLog } from '../../services/audit.service.js';
-import { notify } from '../../services/notify.service.js';
 import { broadcastCacheInvalidation } from '../../services/socket.service.js';
 import { recalculateProjectProgress } from './project.service.js';
+import {
+  notifyTaskAssigned,
+  notifyTaskReviewRequested,
+  notifyTaskApprovalDecision
+} from './projectNotification.service.js';
 
 /**
  * Computes completion progress percentage for a task.
@@ -129,19 +133,12 @@ export const createTask = async ({ taskData, user, ipAddress, userAgent }) => {
 
   // Notify assignees
   if (task.assigneeIds && task.assigneeIds.length > 0) {
-    const employees = await Employee.find({ _id: { $in: task.assigneeIds } }).select('userId');
-    for (const emp of employees) {
-      if (emp.userId && String(emp.userId) !== String(user._id)) {
-        notify({
-          userId: emp.userId,
-          type: 'project',
-          title: `New Task Assigned: ${task.title}`,
-          message: `You were assigned to task "${task.title}" (${task.taskCode}) on project "${project.name}".`,
-          link: `/projects`,
-          metadata: { taskId: task._id, projectId: project._id }
-        }).catch(() => {});
-      }
-    }
+    await notifyTaskAssigned({
+      task,
+      project,
+      assigneeEmployeeIds: task.assigneeIds,
+      actorUser: user
+    });
   }
 
   // Recalculate project progress
@@ -449,16 +446,11 @@ export const submitTaskForReview = async ({ id, notes, user, ipAddress, userAgen
   });
 
   // Notify project manager
-  if (task.projectId?.managerId) {
-    notify({
-      userId: task.projectId.managerId,
-      type: 'project',
-      title: `Task Ready for Review: ${task.title}`,
-      message: `Task "${task.title}" (${task.taskCode}) was submitted for completion review.`,
-      link: `/projects`,
-      metadata: { taskId: task._id, projectId: task.projectId._id }
-    }).catch(() => {});
-  }
+  await notifyTaskReviewRequested({
+    task,
+    project: task.projectId,
+    actorUser: user
+  });
 
   broadcastCacheInvalidation({ entity: 'Task' });
 
@@ -498,6 +490,14 @@ export const approveTask = async ({ id, approved, notes, user, ipAddress, userAg
   });
 
   await recalculateProjectProgress(task.projectId);
+
+  // Notify assignees and reporter of approval decision
+  await notifyTaskApprovalDecision({
+    task,
+    isApproved: approved,
+    actorUser: user,
+    notes
+  });
 
   broadcastCacheInvalidation({ entity: 'Task' });
   broadcastCacheInvalidation({ entity: 'Project' });

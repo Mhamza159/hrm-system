@@ -12,6 +12,8 @@ import { authenticate } from '../../middlewares/authenticate.js';
 import { checkPermission } from '../../middlewares/checkPermission.js';
 import { validate } from '../../middlewares/validate.js';
 import * as projectController from './project.controller.js';
+import * as activityController from './activity.controller.js';
+import { queryActivitySchema } from './activity.validation.js';
 import {
   createClientSchema,
   updateClientSchema,
@@ -143,6 +145,14 @@ projectRouter.put(
   checkPermission('project.manage'),
   validate(assignProjectMembersSchema),
   projectController.assignProjectMembers
+);
+
+// Project Activity Timeline
+projectRouter.get(
+  '/:id/activities',
+  checkPermission('project.view'),
+  validate(queryActivitySchema),
+  activityController.getProjectActivities
 );
 
 // =========================================================================

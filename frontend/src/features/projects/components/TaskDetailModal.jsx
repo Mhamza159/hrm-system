@@ -30,6 +30,7 @@ import {
 import { TaskApprovalModal } from './TaskApprovalModal.jsx';
 import AttachmentList from './AttachmentList.jsx';
 import CommentThread from './CommentThread.jsx';
+import ActivityTimeline from './ActivityTimeline.jsx';
 import { Can } from '../../../components/common/Can.jsx';
 import { toast } from 'sonner';
 
@@ -283,6 +284,15 @@ export const TaskDetailModal = ({ isOpen, onClose, taskId, onEdit }) => {
                 entityType="Task"
                 entityId={task._id}
                 title="Discussions & Collaboration"
+              />
+            </div>
+
+            {/* Task Activity & Audit Trail */}
+            <div className="pt-2 border-t border-border">
+              <ActivityTimeline
+                targetType="task"
+                targetId={task._id}
+                title="Task Activity & Audit Trail"
               />
             </div>
 

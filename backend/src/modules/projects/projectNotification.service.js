@@ -1,0 +1,187 @@
+/**
+ * @file projectNotification.service.js
+ * @description Standardized In-App & Multi-Channel Notification Dispatcher for Projects, Tasks, and Squads.
+ * 
+ * SPECIFICATION & GOVERNANCE:
+ * - Module: M22 Projects & Teams (Plan 42-07)
+ * - Single Notification Pipeline: Wraps canonical `notify(userIds, payload)` from `services/notify.service.js`.
+ * - Real-Time Broadcasts: Coordinates Socket.io real-time notifications (`notification:new`) and room updates.
+ */
+
+import { notify } from '../../services/notify.service.js';
+import { Employee } from '../../models/employee.model.js';
+import { Task } from '../../models/task.model.js';
+import { emitToProject } from '../../services/socket.service.js';
+
+/**
+ * Resolves User ObjectIds corresponding to an array of Employee ObjectIds.
+ */
+const resolveUserIdsFromEmployees = async (employeeIds = []) => {
+  if (!employeeIds || employeeIds.length === 0) return [];
+  const employees = await Employee.find({
+    _id: { $in: employeeIds },
+    isDeleted: false
+  }).select('userId');
+
+  return employees
+    .map((e) => e.userId)
+    .filter((uid) => uid !== null && uid !== undefined);
+};
+
+/**
+ * 1. Notify team members allocated to a project charter.
+ */
+export const notifyProjectMembersAssigned = async ({ project, memberEmployeeIds = [], actorUser }) => {
+  const userIds = await resolveUserIdsFromEmployees(memberEmployeeIds);
+  const actorIdStr = String(actorUser?._id || '');
+
+  for (const uid of userIds) {
+    if (String(uid) !== actorIdStr) {
+      notify({
+        userId: uid,
+        type: 'project',
+        title: `Project Allocation: ${project.name}`,
+        message: `You have been allocated to project "${project.name}" (${project.code}).`,
+        link: '/projects',
+        metadata: { projectId: project._id },
+        priority: 'normal'
+      }).catch(() => {});
+    }
+  }
+
+  emitToProject(project._id, 'project:members_assigned', {
+    projectId: project._id,
+    projectCode: project.code,
+    memberCount: memberEmployeeIds.length
+  });
+};
+
+/**
+ * 2. Notify employees assigned to a project task.
+ */
+export const notifyTaskAssigned = async ({ task, project, assigneeEmployeeIds = [], actorUser }) => {
+  const userIds = await resolveUserIdsFromEmployees(assigneeEmployeeIds);
+  const actorIdStr = String(actorUser?._id || '');
+
+  for (const uid of userIds) {
+    if (String(uid) !== actorIdStr) {
+      notify({
+        userId: uid,
+        type: 'project',
+        title: `Task Assigned: ${task.title}`,
+        message: `You were assigned to task "${task.title}" (${task.taskCode}) on project "${project?.name || 'Project'}".`,
+        link: '/projects/tasks',
+        metadata: { taskId: task._id, projectId: task.projectId },
+        priority: 'high'
+      }).catch(() => {});
+    }
+  }
+
+  emitToProject(task.projectId, 'task:assigned', {
+    taskId: task._id,
+    taskCode: task.taskCode,
+    assigneeIds: assigneeEmployeeIds
+  });
+};
+
+/**
+ * 3. Notify project manager when a task is submitted for review.
+ */
+export const notifyTaskReviewRequested = async ({ task, project, actorUser }) => {
+  const managerUserId = project?.managerId?._id || project?.managerId;
+  const actorIdStr = String(actorUser?._id || '');
+
+  if (managerUserId && String(managerUserId) !== actorIdStr) {
+    notify({
+      userId: managerUserId,
+      type: 'project',
+      title: `Task Review Requested: ${task.title}`,
+      message: `${actorUser?.name || 'A team member'} submitted task "${task.title}" (${task.taskCode}) for manager sign-off.`,
+      link: '/projects/tasks',
+      metadata: { taskId: task._id, projectId: task.projectId },
+      priority: 'high'
+    }).catch(() => {});
+  }
+
+  emitToProject(task.projectId, 'task:review_requested', {
+    taskId: task._id,
+    taskCode: task.taskCode,
+    submittedBy: actorUser?._id
+  });
+};
+
+/**
+ * 4. Notify assignees and reporter of manager approval decision.
+ */
+export const notifyTaskApprovalDecision = async ({ task, isApproved, actorUser, notes }) => {
+  const assigneeUserIds = await resolveUserIdsFromEmployees(task.assigneeIds || []);
+  const recipientUserIds = new Set(assigneeUserIds.map((u) => String(u)));
+
+  if (task.reporterId) {
+    recipientUserIds.add(String(task.reporterId._id || task.reporterId));
+  }
+
+  const actorIdStr = String(actorUser?._id || '');
+  recipientUserIds.delete(actorIdStr);
+
+  const title = isApproved
+    ? `Task Approved: ${task.title}`
+    : `Changes Requested: ${task.title}`;
+
+  const message = isApproved
+    ? `Task "${task.title}" (${task.taskCode}) was approved and marked complete.`
+    : `Changes were requested on task "${task.title}" (${task.taskCode}): ${notes || 'Please review required updates.'}`;
+
+  for (const uid of recipientUserIds) {
+    notify({
+      userId: uid,
+      type: 'project',
+      title,
+      message,
+      link: '/projects/tasks',
+      metadata: { taskId: task._id, projectId: task.projectId, isApproved },
+      priority: isApproved ? 'normal' : 'high'
+    }).catch(() => {});
+  }
+
+  emitToProject(task.projectId, 'task:approval_decision', {
+    taskId: task._id,
+    taskCode: task.taskCode,
+    isApproved,
+    decidedBy: actorUser?._id
+  });
+};
+
+/**
+ * 5. Scans and alerts assignees of tasks with approaching due dates (<= 24 hours).
+ */
+export const notifyUpcomingDeadlines = async () => {
+  const now = new Date();
+  const next24h = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+
+  const upcomingTasks = await Task.find({
+    isDeleted: false,
+    status: { $nin: ['completed', 'cancelled'] },
+    dueDate: { $gte: now, $lte: next24h },
+    assigneeIds: { $exists: true, $not: { $size: 0 } }
+  }).populate('projectId', 'name');
+
+  let alertCount = 0;
+  for (const task of upcomingTasks) {
+    const userIds = await resolveUserIdsFromEmployees(task.assigneeIds);
+    for (const uid of userIds) {
+      notify({
+        userId: uid,
+        type: 'project',
+        title: `Upcoming Deadline: ${task.title}`,
+        message: `Task "${task.title}" (${task.taskCode}) is due in less than 24 hours.`,
+        link: '/projects/tasks',
+        metadata: { taskId: task._id, projectId: task.projectId?._id, dueDate: task.dueDate },
+        priority: 'urgent'
+      }).catch(() => {});
+      alertCount++;
+    }
+  }
+
+  return { taskCount: upcomingTasks.length, alertCount };
+};
