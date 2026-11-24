@@ -1,30 +1,23 @@
 /**
  * @file TasksPage.jsx
- * @description Master Task & Checklist management console with subtask meters, filters, and approval workflows.
+ * @description Master Task & Checklist management console with interactive multi-dimensional views:
+ * Table, Kanban Board, Calendar, and Gantt Chart.
  * 
  * SPECIFICATION:
- * - Module: M22 Project & Team Management (BUILD-GUIDE Section 23 · Phase 42 Plan 42-04)
+ * - Module: M22 Project & Team Management (BUILD-GUIDE Section 23 · Phase 42 Plan 42-09)
  */
 
 import React, { useState } from 'react';
 import {
   CheckSquare,
   Plus,
-  Search,
-  Filter,
-  Users,
-  Calendar,
   Clock,
-  AlertCircle,
-  FolderKanban,
   CheckCircle2,
-  AlertTriangle,
-  RotateCcw,
   ShieldCheck,
-  Eye,
-  Edit,
-  Trash2,
-  CheckCheck
+  Table,
+  Kanban,
+  Calendar,
+  GanttChart
 } from 'lucide-react';
 import {
   useGetTasksQuery,
@@ -35,6 +28,10 @@ import { TaskModal } from '../components/TaskModal.jsx';
 import { TaskDetailModal } from '../components/TaskDetailModal.jsx';
 import { TaskApprovalModal } from '../components/TaskApprovalModal.jsx';
 import { TaskFilterToolbar } from '../components/TaskFilterToolbar.jsx';
+import { TaskTableView } from '../components/TaskTableView.jsx';
+import { TaskKanbanView } from '../components/TaskKanbanView.jsx';
+import { TaskCalendarView } from '../components/TaskCalendarView.jsx';
+import { TaskGanttView } from '../components/TaskGanttView.jsx';
 import { GlobalSearchModal } from '../components/GlobalSearchModal.jsx';
 import { Can } from '../../../components/common/Can.jsx';
 import { ScreenSkeleton } from '../../../components/common/ScreenSkeleton.jsx';
@@ -45,6 +42,7 @@ import { toast } from 'sonner';
 export const TasksPage = () => {
   const { user } = useAuth();
   const [activeTab, setActiveTab] = useState('all'); // 'all' | 'my' | 'review'
+  const [viewMode, setViewMode] = useState('table'); // 'table' | 'kanban' | 'calendar' | 'gantt'
   const [filters, setFilters] = useState({ search: '', status: '', priority: '', overdue: false });
   const [isGlobalSearchOpen, setIsGlobalSearchOpen] = useState(false);
   const [projectFilter, setProjectFilter] = useState('');
@@ -103,34 +101,19 @@ export const TasksPage = () => {
     }
   };
 
-  const getPriorityBadge = (priority) => {
-    switch (priority) {
-      case 'urgent':
-        return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20">Urgent</span>;
-      case 'high':
-        return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">High</span>;
-      case 'low':
-        return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-500/10 text-slate-600 dark:text-slate-400 border border-slate-500/20">Low</span>;
-      default:
-        return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20">Medium</span>;
-    }
+  const handleOpenDetail = (taskId) => {
+    setSelectedTaskId(taskId);
+    setIsDetailModalOpen(true);
   };
 
-  const getStatusBadge = (status) => {
-    switch (status) {
-      case 'completed':
-        return <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">Completed</span>;
-      case 'in_progress':
-        return <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20">In Progress</span>;
-      case 'in_review':
-        return <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">In Review</span>;
-      case 'blocked':
-        return <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20">Blocked</span>;
-      case 'cancelled':
-        return <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-zinc-500/10 text-zinc-600 dark:text-zinc-400 border border-zinc-500/20">Cancelled</span>;
-      default:
-        return <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-500/10 text-slate-600 dark:text-slate-400 border border-slate-500/20">To Do</span>;
-    }
+  const handleOpenEdit = (taskItem) => {
+    setSelectedTask(taskItem);
+    setIsTaskModalOpen(true);
+  };
+
+  const handleOpenApproval = (taskItem) => {
+    setSelectedTask(taskItem);
+    setIsApprovalModalOpen(true);
   };
 
   if (isTasksLoading && !tasksRes) {
@@ -151,7 +134,7 @@ export const TasksPage = () => {
             Tasks & Checklists
           </h1>
           <p className="text-sm text-muted-foreground">
-            Actionable work items, multi-assignees, deadline validations, and completion review workflows.
+            Multi-dimensional interactive work tracking across Table, Kanban, Calendar, and Gantt views.
           </p>
         </div>
 
@@ -222,58 +205,46 @@ export const TasksPage = () => {
         onOpenGlobalSearch={() => setIsGlobalSearchOpen(true)}
       />
 
-      {/* Main Container */}
-      <div className="rounded-xl border border-border bg-card shadow-sm overflow-hidden">
-        {/* Navigation Tabs & Filters */}
-        <div className="flex flex-col md:flex-row md:items-center md:justify-between border-b border-border p-4 gap-4">
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => setActiveTab('all')}
-              className={`px-4 py-2 text-sm font-medium rounded-lg transition ${
-                activeTab === 'all'
-                  ? 'bg-primary text-primary-foreground shadow-sm'
-                  : 'text-muted-foreground hover:bg-muted hover:text-foreground'
-              }`}
-            >
-              All Tasks ({allTasks.length})
-            </button>
-            <button
-              onClick={() => setActiveTab('my')}
-              className={`px-4 py-2 text-sm font-medium rounded-lg transition ${
-                activeTab === 'my'
-                  ? 'bg-primary text-primary-foreground shadow-sm'
-                  : 'text-muted-foreground hover:bg-muted hover:text-foreground'
-              }`}
-            >
-              My Assigned
-            </button>
-            <button
-              onClick={() => setActiveTab('review')}
-              className={`flex items-center gap-1.5 px-4 py-2 text-sm font-medium rounded-lg transition ${
-                activeTab === 'review'
-                  ? 'bg-primary text-primary-foreground shadow-sm'
-                  : 'text-muted-foreground hover:bg-muted hover:text-foreground'
-              }`}
-            >
-              <ShieldCheck className="h-4 w-4" />
-              Pending Sign-off ({inReviewCount})
-            </button>
-          </div>
+      {/* View Switcher & Category Tabs Row */}
+      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 p-2 rounded-xl border border-border bg-card shadow-2xs">
+        {/* Category Tabs */}
+        <div className="flex items-center gap-1.5">
+          <button
+            onClick={() => setActiveTab('all')}
+            className={`px-3.5 py-1.5 text-xs font-medium rounded-lg transition ${
+              activeTab === 'all'
+                ? 'bg-primary text-primary-foreground shadow-xs'
+                : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+            }`}
+          >
+            All Tasks ({allTasks.length})
+          </button>
+          <button
+            onClick={() => setActiveTab('my')}
+            className={`px-3.5 py-1.5 text-xs font-medium rounded-lg transition ${
+              activeTab === 'my'
+                ? 'bg-primary text-primary-foreground shadow-xs'
+                : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+            }`}
+          >
+            My Assigned
+          </button>
+          <button
+            onClick={() => setActiveTab('review')}
+            className={`flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-lg transition ${
+              activeTab === 'review'
+                ? 'bg-primary text-primary-foreground shadow-xs'
+                : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+            }`}
+          >
+            <ShieldCheck className="h-3.5 w-3.5" />
+            Pending Sign-off ({inReviewCount})
+          </button>
+        </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            {/* Search */}
-            <div className="relative">
-              <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
-              <input
-                type="text"
-                placeholder="Search tasks, codes..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                className="w-48 sm:w-56 pl-9 pr-3 py-1.5 text-sm rounded-lg border border-input bg-background focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition"
-              />
-            </div>
-
-            {/* Project filter */}
+        {/* View Mode Segmented Controls */}
+        <div className="flex items-center self-start md:self-auto gap-2">
+          {projects.length > 0 && (
             <select
               value={projectFilter}
               onChange={(e) => setProjectFilter(e.target.value)}
@@ -282,225 +253,96 @@ export const TasksPage = () => {
               <option value="">All Projects</option>
               {projects.map((p) => (
                 <option key={p._id} value={p._id}>
-                  {p.code}
+                  {p.code} - {p.name}
                 </option>
               ))}
             </select>
+          )}
 
-            {/* Priority filter */}
-            <select
-              value={priorityFilter}
-              onChange={(e) => setPriorityFilter(e.target.value)}
-              className="px-2.5 py-1.5 text-xs rounded-lg border border-input bg-background focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition"
+          <div className="flex items-center rounded-lg border border-border bg-muted/30 p-1 gap-1">
+            <button
+              onClick={() => setViewMode('table')}
+              className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition ${
+                viewMode === 'table'
+                  ? 'bg-background text-foreground shadow-2xs font-semibold'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
             >
-              <option value="">All Priorities</option>
-              <option value="urgent">Urgent</option>
-              <option value="high">High</option>
-              <option value="medium">Medium</option>
-              <option value="low">Low</option>
-            </select>
-
-            {/* Status filter */}
-            {activeTab !== 'review' && (
-              <select
-                value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value)}
-                className="px-2.5 py-1.5 text-xs rounded-lg border border-input bg-background focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition"
-              >
-                <option value="">All Statuses</option>
-                <option value="todo">To Do</option>
-                <option value="in_progress">In Progress</option>
-                <option value="in_review">In Review</option>
-                <option value="completed">Completed</option>
-                <option value="blocked">Blocked</option>
-                <option value="cancelled">Cancelled</option>
-              </select>
-            )}
+              <Table className="h-3.5 w-3.5" />
+              <span>Table</span>
+            </button>
+            <button
+              onClick={() => setViewMode('kanban')}
+              className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition ${
+                viewMode === 'kanban'
+                  ? 'bg-background text-foreground shadow-2xs font-semibold'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <Kanban className="h-3.5 w-3.5" />
+              <span>Kanban</span>
+            </button>
+            <button
+              onClick={() => setViewMode('calendar')}
+              className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition ${
+                viewMode === 'calendar'
+                  ? 'bg-background text-foreground shadow-2xs font-semibold'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <Calendar className="h-3.5 w-3.5" />
+              <span>Calendar</span>
+            </button>
+            <button
+              onClick={() => setViewMode('gantt')}
+              className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition ${
+                viewMode === 'gantt'
+                  ? 'bg-background text-foreground shadow-2xs font-semibold'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <GanttChart className="h-3.5 w-3.5" />
+              <span>Gantt</span>
+            </button>
           </div>
         </div>
-
-        {/* Tasks Table */}
-        <div className="overflow-x-auto">
-          {displayedTasks.length === 0 ? (
-            <div className="p-12 text-center">
-              <CheckSquare className="h-10 w-10 text-muted-foreground mx-auto mb-3 opacity-40" />
-              <h3 className="text-sm font-medium text-foreground">No tasks found</h3>
-              <p className="text-xs text-muted-foreground mt-1">
-                {activeTab === 'review'
-                  ? 'No tasks are currently waiting for manager sign-off.'
-                  : 'Get started by creating a new task.'}
-              </p>
-            </div>
-          ) : (
-            <table className="w-full text-left text-sm">
-              <thead className="bg-muted/50 text-xs font-semibold uppercase tracking-wider text-muted-foreground border-b border-border">
-                <tr>
-                  <th className="px-5 py-3">Task & Code</th>
-                  <th className="px-5 py-3">Project</th>
-                  <th className="px-5 py-3">Priority</th>
-                  <th className="px-5 py-3">Checklist Progress</th>
-                  <th className="px-5 py-3">Assignees</th>
-                  <th className="px-5 py-3">Due Date</th>
-                  <th className="px-5 py-3">Status</th>
-                  <th className="px-5 py-3 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {displayedTasks.map((t) => {
-                  const completedSubtasksCount = (t.subtasks || []).filter((s) => s.isCompleted).length;
-                  const totalSubtasksCount = (t.subtasks || []).length;
-                  const isOverdue = t.dueDate && new Date(t.dueDate) < new Date() && t.status !== 'completed';
-
-                  return (
-                    <tr
-                      key={t._id}
-                      onClick={() => {
-                        setSelectedTaskId(t._id);
-                        setIsDetailModalOpen(true);
-                      }}
-                      className="hover:bg-muted/40 transition-colors cursor-pointer"
-                    >
-                      {/* Title & Code */}
-                      <td className="px-5 py-4">
-                        <div className="font-medium text-foreground max-w-xs truncate">{t.title}</div>
-                        <div className="text-xs font-mono text-emerald-600 dark:text-emerald-400 font-semibold">{t.taskCode}</div>
-                      </td>
-
-                      {/* Project */}
-                      <td className="px-5 py-4">
-                        <div className="font-medium text-foreground">{t.projectId?.name || 'Unassigned'}</div>
-                        <div className="text-xs text-muted-foreground font-mono">{t.projectId?.code}</div>
-                      </td>
-
-                      {/* Priority */}
-                      <td className="px-5 py-4">
-                        {getPriorityBadge(t.priority)}
-                      </td>
-
-                      {/* Subtask Checklist Progress */}
-                      <td className="px-5 py-4 min-w-[130px]">
-                        <div className="space-y-1">
-                          <div className="flex items-center justify-between text-xs">
-                            <span className="font-semibold text-foreground">{t.progress || 0}%</span>
-                            <span className="text-[10px] text-muted-foreground">
-                              {totalSubtasksCount > 0 ? `${completedSubtasksCount}/${totalSubtasksCount}` : 'No checklist'}
-                            </span>
-                          </div>
-                          <div className="h-1.5 w-full bg-muted rounded-full overflow-hidden">
-                            <div
-                              className="h-full bg-emerald-500 transition-all duration-300 rounded-full"
-                              style={{ width: `${Math.min(100, Math.max(0, t.progress || 0))}%` }}
-                            />
-                          </div>
-                        </div>
-                      </td>
-
-                      {/* Assignees */}
-                      <td className="px-5 py-4">
-                        <div className="flex items-center gap-1">
-                          {t.assigneeIds && t.assigneeIds.length > 0 ? (
-                            <div className="flex -space-x-1.5 overflow-hidden">
-                              {t.assigneeIds.slice(0, 3).map((a) => (
-                                <div
-                                  key={a._id}
-                                  title={a.name}
-                                  className="h-6 w-6 rounded-full bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border border-card flex items-center justify-center text-[10px] font-semibold"
-                                >
-                                  {a.name?.charAt(0)}
-                                </div>
-                              ))}
-                              {t.assigneeIds.length > 3 && (
-                                <div className="h-6 w-6 rounded-full bg-muted text-muted-foreground border border-card flex items-center justify-center text-[10px] font-semibold">
-                                  +{t.assigneeIds.length - 3}
-                                </div>
-                              )}
-                            </div>
-                          ) : (
-                            <span className="text-xs text-muted-foreground italic">Unassigned</span>
-                          )}
-                        </div>
-                      </td>
-
-                      {/* Due Date */}
-                      <td className="px-5 py-4">
-                        {t.dueDate ? (
-                          <div className={`text-xs ${isOverdue ? 'text-rose-600 dark:text-rose-400 font-semibold flex items-center gap-1' : 'text-foreground'}`}>
-                            {isOverdue && <AlertCircle className="h-3.5 w-3.5" />}
-                            {new Date(t.dueDate).toLocaleDateString()}
-                          </div>
-                        ) : (
-                          <span className="text-xs text-muted-foreground">—</span>
-                        )}
-                      </td>
-
-                      {/* Status */}
-                      <td className="px-5 py-4">
-                        {getStatusBadge(t.status)}
-                      </td>
-
-                      {/* Actions */}
-                      <td className="px-5 py-4 text-right" onClick={(e) => e.stopPropagation()}>
-                        <div className="flex items-center justify-end gap-1">
-                          {/* Inspect Detail */}
-                          <button
-                            title="Inspect Task Details"
-                            onClick={() => {
-                              setSelectedTaskId(t._id);
-                              setIsDetailModalOpen(true);
-                            }}
-                            className="p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground rounded-lg transition"
-                          >
-                            <Eye className="h-4 w-4" />
-                          </button>
-
-                          {/* Decide Review */}
-                          {t.status === 'in_review' && (
-                            <Can I="task.manage">
-                              <button
-                                title="Review & Sign-off"
-                                onClick={() => {
-                                  setSelectedTask(t);
-                                  setIsApprovalModalOpen(true);
-                                }}
-                                className="p-1.5 text-amber-500 hover:bg-amber-500/10 rounded-lg transition"
-                              >
-                                <ShieldCheck className="h-4 w-4" />
-                              </button>
-                            </Can>
-                          )}
-
-                          {/* Edit */}
-                          <Can I="task.manage">
-                            <button
-                              title="Edit Task"
-                              onClick={() => {
-                                setSelectedTask(t);
-                                setIsTaskModalOpen(true);
-                              }}
-                              className="p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground rounded-lg transition"
-                            >
-                              <Edit className="h-4 w-4" />
-                            </button>
-
-                            {/* Delete */}
-                            <button
-                              title="Delete Task"
-                              onClick={() => handleDeleteTask(t)}
-                              className="p-1.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive rounded-lg transition"
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </button>
-                          </Can>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          )}
-        </div>
       </div>
+
+      {/* Render Active View */}
+      {viewMode === 'table' && (
+        <TaskTableView
+          tasks={displayedTasks}
+          onSelectTask={handleOpenDetail}
+          onEditTask={handleOpenEdit}
+          onDeleteTask={handleDeleteTask}
+          onApproveTask={handleOpenApproval}
+        />
+      )}
+
+      {viewMode === 'kanban' && (
+        <TaskKanbanView
+          tasks={displayedTasks}
+          onSelectTask={handleOpenDetail}
+          onCreateTask={() => {
+            setSelectedTask(null);
+            setIsTaskModalOpen(true);
+          }}
+        />
+      )}
+
+      {viewMode === 'calendar' && (
+        <TaskCalendarView
+          tasks={displayedTasks}
+          onSelectTask={handleOpenDetail}
+        />
+      )}
+
+      {viewMode === 'gantt' && (
+        <TaskGanttView
+          tasks={displayedTasks}
+          onSelectTask={handleOpenDetail}
+        />
+      )}
 
       {/* Modals */}
       <TaskModal
@@ -529,3 +371,5 @@ export const TasksPage = () => {
     </div>
   );
 };
+
+export default TasksPage;
