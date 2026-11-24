@@ -307,7 +307,23 @@ export const createProject = async ({ projectData, user, ipAddress, userAgent })
 };
 
 export const getProjects = async ({ query = {}, user, scope = 'all' }) => {
-  const { page = 1, limit = 20, search, status, departmentId, clientId, teamId, priority } = query;
+  const {
+    page = 1,
+    limit = 20,
+    search,
+    status,
+    departmentId,
+    clientId,
+    teamId,
+    priority,
+    overdue,
+    startDateFrom,
+    startDateTo,
+    endDateFrom,
+    endDateTo,
+    progressMin,
+    progressMax
+  } = query;
   const filter = { isDeleted: false };
 
   // RBAC scope enforcement
@@ -353,6 +369,29 @@ export const getProjects = async ({ query = {}, user, scope = 'all' }) => {
   if (priority) {
     filter.priority = priority;
   }
+  if (overdue === true || overdue === 'true') {
+    filter.endDate = { $lt: new Date() };
+    filter.status = { $nin: ['completed', 'cancelled'] };
+  }
+  if (startDateFrom || startDateTo) {
+    filter.startDate = filter.startDate || {};
+    if (startDateFrom) filter.startDate.$gte = new Date(startDateFrom);
+    if (startDateTo) filter.startDate.$lte = new Date(startDateTo);
+  }
+  if (endDateFrom || endDateTo) {
+    filter.endDate = filter.endDate || {};
+    if (endDateFrom) filter.endDate.$gte = new Date(endDateFrom);
+    if (endDateTo) filter.endDate.$lte = new Date(endDateTo);
+  }
+  if (progressMin !== undefined && progressMin !== '') {
+    filter.progress = filter.progress || {};
+    filter.progress.$gte = Number(progressMin);
+  }
+  if (progressMax !== undefined && progressMax !== '') {
+    filter.progress = filter.progress || {};
+    filter.progress.$lte = Number(progressMax);
+  }
+
   if (search) {
     filter.$and = filter.$and || [];
     filter.$and.push({
@@ -364,7 +403,9 @@ export const getProjects = async ({ query = {}, user, scope = 'all' }) => {
     });
   }
 
-  const skip = (Math.max(1, parseInt(page, 10)) - 1) * parseInt(limit, 10);
+  const parsedLimit = Math.min(100, Math.max(1, parseInt(limit, 10)));
+  const parsedPage = Math.max(1, parseInt(page, 10));
+  const skip = (parsedPage - 1) * parsedLimit;
   const [data, total] = await Promise.all([
     Project.find(filter)
       .populate('clientId', 'name companyName currency')
@@ -378,7 +419,7 @@ export const getProjects = async ({ query = {}, user, scope = 'all' }) => {
       .populate('members.employeeId', 'name employeeCode email designationId')
       .sort({ createdAt: -1 })
       .skip(skip)
-      .limit(parseInt(limit, 10))
+      .limit(parsedLimit)
       .lean(),
     Project.countDocuments(filter)
   ]);
@@ -387,9 +428,9 @@ export const getProjects = async ({ query = {}, user, scope = 'all' }) => {
     data,
     meta: {
       total,
-      page: parseInt(page, 10),
-      limit: parseInt(limit, 10),
-      pages: Math.ceil(total / parseInt(limit, 10)) || 1
+      page: parsedPage,
+      limit: parsedLimit,
+      pages: Math.ceil(total / parsedLimit) || 1
     }
   };
 };

@@ -13,7 +13,9 @@ import { checkPermission } from '../../middlewares/checkPermission.js';
 import { validate } from '../../middlewares/validate.js';
 import * as projectController from './project.controller.js';
 import * as activityController from './activity.controller.js';
+import * as globalSearchController from './globalSearch.controller.js';
 import { queryActivitySchema } from './activity.validation.js';
+import { globalSearchSchema } from './globalSearch.validation.js';
 import {
   createClientSchema,
   updateClientSchema,
@@ -81,6 +83,13 @@ projectRouter.get(
   '/',
   checkPermission('project.view'),
   projectController.getProjects
+);
+
+// Global unified cross-entity search
+projectRouter.get(
+  '/search/global',
+  validate(globalSearchSchema),
+  globalSearchController.handleGlobalSearch
 );
 
 projectRouter.post(

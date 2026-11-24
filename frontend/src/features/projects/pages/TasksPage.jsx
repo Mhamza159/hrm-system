@@ -34,6 +34,8 @@ import { useGetProjectsQuery } from '../projectsApi.js';
 import { TaskModal } from '../components/TaskModal.jsx';
 import { TaskDetailModal } from '../components/TaskDetailModal.jsx';
 import { TaskApprovalModal } from '../components/TaskApprovalModal.jsx';
+import { TaskFilterToolbar } from '../components/TaskFilterToolbar.jsx';
+import { GlobalSearchModal } from '../components/GlobalSearchModal.jsx';
 import { Can } from '../../../components/common/Can.jsx';
 import { ScreenSkeleton } from '../../../components/common/ScreenSkeleton.jsx';
 import { RefreshButton } from '../../../components/common/RefreshButton.jsx';
@@ -43,9 +45,8 @@ import { toast } from 'sonner';
 export const TasksPage = () => {
   const { user } = useAuth();
   const [activeTab, setActiveTab] = useState('all'); // 'all' | 'my' | 'review'
-  const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
-  const [priorityFilter, setPriorityFilter] = useState('');
+  const [filters, setFilters] = useState({ search: '', status: '', priority: '', overdue: false });
+  const [isGlobalSearchOpen, setIsGlobalSearchOpen] = useState(false);
   const [projectFilter, setProjectFilter] = useState('');
 
   // Modals state
@@ -57,9 +58,10 @@ export const TasksPage = () => {
 
   // Queries
   const { data: tasksRes, isLoading: isTasksLoading, isFetching: isTasksFetching, refetch } = useGetTasksQuery({
-    search: search.trim() || undefined,
-    status: activeTab === 'review' ? 'in_review' : (statusFilter || undefined),
-    priority: priorityFilter || undefined,
+    search: filters.search.trim() || undefined,
+    status: activeTab === 'review' ? 'in_review' : (filters.status || undefined),
+    priority: filters.priority || undefined,
+    overdue: filters.overdue || undefined,
     projectId: projectFilter || undefined,
     limit: 100
   });
@@ -212,6 +214,13 @@ export const TasksPage = () => {
           </div>
         </div>
       </div>
+
+      {/* Task Multi-Criteria Filter Toolbar */}
+      <TaskFilterToolbar
+        filters={filters}
+        onChange={setFilters}
+        onOpenGlobalSearch={() => setIsGlobalSearchOpen(true)}
+      />
 
       {/* Main Container */}
       <div className="rounded-xl border border-border bg-card shadow-sm overflow-hidden">
@@ -512,6 +521,10 @@ export const TasksPage = () => {
         isOpen={isApprovalModalOpen}
         onClose={() => setIsApprovalModalOpen(false)}
         task={selectedTask}
+      />
+      <GlobalSearchModal
+        isOpen={isGlobalSearchOpen}
+        onClose={() => setIsGlobalSearchOpen(false)}
       />
     </div>
   );

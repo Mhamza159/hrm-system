@@ -42,6 +42,8 @@ import { ProjectMembersModal } from '../components/ProjectMembersModal.jsx';
 import { ProjectTeamModal } from '../components/ProjectTeamModal.jsx';
 import { ProjectArchiveModal } from '../components/ProjectArchiveModal.jsx';
 import { ProjectRestoreModal } from '../components/ProjectRestoreModal.jsx';
+import { ProjectFilterToolbar } from '../components/ProjectFilterToolbar.jsx';
+import { GlobalSearchModal } from '../components/GlobalSearchModal.jsx';
 import { Can } from '../../../components/common/Can.jsx';
 import { ScreenSkeleton } from '../../../components/common/ScreenSkeleton.jsx';
 import { RefreshButton } from '../../../components/common/RefreshButton.jsx';
@@ -49,8 +51,8 @@ import { toast } from 'sonner';
 
 export const ProjectsPage = () => {
   const [activeTab, setActiveTab] = useState('projects'); // 'projects' | 'archived' | 'clients'
-  const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
+  const [filters, setFilters] = useState({ search: '', status: '', priority: '', overdue: false });
+  const [isGlobalSearchOpen, setIsGlobalSearchOpen] = useState(false);
 
   // Modals state
   const [isProjectModalOpen, setIsProjectModalOpen] = useState(false);
@@ -64,13 +66,15 @@ export const ProjectsPage = () => {
 
   // Queries & Mutations
   const { data: projectsRes, isLoading: isProjectsLoading, isFetching: isProjectsFetching, refetch: refetchProjects } = useGetProjectsQuery({
-    search: search.trim() || undefined,
-    status: activeTab === 'archived' ? 'archived' : (statusFilter || undefined),
+    search: filters.search.trim() || undefined,
+    status: activeTab === 'archived' ? 'archived' : (filters.status || undefined),
+    priority: filters.priority || undefined,
+    overdue: filters.overdue || undefined,
     limit: 100
   });
 
   const { data: clientsRes, isLoading: isClientsLoading, isFetching: isClientsFetching, refetch: refetchClients } = useGetClientsQuery({
-    search: search.trim() || undefined,
+    search: filters.search.trim() || undefined,
     limit: 100
   });
 
@@ -233,6 +237,15 @@ export const ProjectsPage = () => {
           </div>
         </div>
       </div>
+
+      {/* Project Multi-Criteria Filter Toolbar */}
+      {activeTab === 'projects' && (
+        <ProjectFilterToolbar
+          filters={filters}
+          onChange={setFilters}
+          onOpenGlobalSearch={() => setIsGlobalSearchOpen(true)}
+        />
+      )}
 
       {/* Main Container with Tab Switcher & Search */}
       <div className="rounded-xl border border-border bg-card shadow-sm overflow-hidden">
@@ -596,6 +609,10 @@ export const ProjectsPage = () => {
         isOpen={isRestoreModalOpen}
         onClose={() => setIsRestoreModalOpen(false)}
         project={selectedProject}
+      />
+      <GlobalSearchModal
+        isOpen={isGlobalSearchOpen}
+        onClose={() => setIsGlobalSearchOpen(false)}
       />
     </div>
   );

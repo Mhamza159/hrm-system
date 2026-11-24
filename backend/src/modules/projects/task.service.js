@@ -154,7 +154,21 @@ export const createTask = async ({ taskData, user, ipAddress, userAgent }) => {
 // 2. GET TASKS (WITH CASL SCOPING & FILTERS)
 // =========================================================================
 export const getTasks = async ({ query = {}, user, scope = 'all' }) => {
-  const { page = 1, limit = 50, projectId, assigneeId, status, priority, search } = query;
+  const {
+    page = 1,
+    limit = 50,
+    projectId,
+    assigneeId,
+    status,
+    priority,
+    search,
+    overdue,
+    dueDateFrom,
+    dueDateTo,
+    startDateFrom,
+    startDateTo,
+    reporterId
+  } = query;
   const filter = { isDeleted: false };
 
   // CASL Scoping
@@ -198,8 +212,25 @@ export const getTasks = async ({ query = {}, user, scope = 'all' }) => {
   // Query filters
   if (projectId) filter.projectId = projectId;
   if (assigneeId) filter.assigneeIds = assigneeId;
+  if (reporterId) filter.reporterId = reporterId;
   if (status) filter.status = status;
   if (priority) filter.priority = priority;
+
+  if (overdue === true || overdue === 'true') {
+    filter.dueDate = { $lt: new Date() };
+    filter.status = { $nin: ['completed', 'cancelled'] };
+  }
+  if (dueDateFrom || dueDateTo) {
+    filter.dueDate = filter.dueDate || {};
+    if (dueDateFrom) filter.dueDate.$gte = new Date(dueDateFrom);
+    if (dueDateTo) filter.dueDate.$lte = new Date(dueDateTo);
+  }
+  if (startDateFrom || startDateTo) {
+    filter.startDate = filter.startDate || {};
+    if (startDateFrom) filter.startDate.$gte = new Date(startDateFrom);
+    if (startDateTo) filter.startDate.$lte = new Date(startDateTo);
+  }
+
   if (search) {
     filter.$and = filter.$and || [];
     filter.$and.push({
@@ -211,7 +242,9 @@ export const getTasks = async ({ query = {}, user, scope = 'all' }) => {
     });
   }
 
-  const skip = (Math.max(1, parseInt(page, 10)) - 1) * parseInt(limit, 10);
+  const parsedLimit = Math.min(100, Math.max(1, parseInt(limit, 10)));
+  const parsedPage = Math.max(1, parseInt(page, 10));
+  const skip = (parsedPage - 1) * parsedLimit;
   const [data, total] = await Promise.all([
     Task.find(filter)
       .populate('projectId', 'name code status clientId departmentId')
@@ -221,7 +254,7 @@ export const getTasks = async ({ query = {}, user, scope = 'all' }) => {
       .populate('approvedBy', 'name email')
       .sort({ dueDate: 1, createdAt: -1 })
       .skip(skip)
-      .limit(parseInt(limit, 10))
+      .limit(parsedLimit)
       .lean(),
     Task.countDocuments(filter)
   ]);
@@ -230,9 +263,9 @@ export const getTasks = async ({ query = {}, user, scope = 'all' }) => {
     data,
     meta: {
       total,
-      page: parseInt(page, 10),
-      limit: parseInt(limit, 10),
-      pages: Math.ceil(total / parseInt(limit, 10)) || 1
+      page: parsedPage,
+      limit: parsedLimit,
+      pages: Math.ceil(total / parsedLimit) || 1
     }
   };
 };
