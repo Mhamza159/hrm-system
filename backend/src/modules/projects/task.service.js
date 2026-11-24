@@ -1,0 +1,534 @@
+/**
+ * @file task.service.js
+ * @description Domain Business Logic for Tasks, Subtasks, Multi-Assignees, and Cascading Progress.
+ * 
+ * SPECIFICATION & SECURITY:
+ * - Module: M22 Project & Team Management (BUILD-GUIDE Section 23 · Phase 42 Plan 42-04)
+ * - Layer: Service Layer (Business rules, validations, database interactions, audit logs)
+ * - Invariants:
+ *   1. Subtask deadline <= parent task deadline.
+ *   2. Subtask completions calculate task progress; task completions cascade to recalculate project progress.
+ *   3. Approval workflow strictly enforced: requiresApproval=true routes completion to 'in_review'.
+ *   4. Zero permanent delete: soft-deletion preserves audit trails.
+ */
+
+import mongoose from 'mongoose';
+import { Task } from '../../models/task.model.js';
+import { Project } from '../../models/project.model.js';
+import { Employee } from '../../models/employee.model.js';
+import { Team } from '../../models/team.model.js';
+import { ApiError } from '../../utils/ApiError.js';
+import { recordAuditLog } from '../../services/audit.service.js';
+import { notify } from '../../services/notify.service.js';
+import { broadcastCacheInvalidation } from '../../services/socket.service.js';
+import { recalculateProjectProgress } from './project.service.js';
+
+/**
+ * Computes completion progress percentage for a task.
+ */
+export const computeTaskProgress = (task) => {
+  if (task.status === 'completed') return 100;
+  if (!task.subtasks || task.subtasks.length === 0) {
+    if (task.status === 'in_review') return 90;
+    if (task.status === 'in_progress') return 50;
+    return 0;
+  }
+  const completedCount = task.subtasks.filter((s) => s.isCompleted).length;
+  return Math.round((completedCount / task.subtasks.length) * 100);
+};
+
+/**
+ * Generates an auto-incremented task code based on the project code (e.g. PRJ-2026-001-T01).
+ */
+export const generateTaskCode = async (project) => {
+  const prefix = `${project.code}-T`;
+  const count = await Task.countDocuments({ projectId: project._id });
+  let seq = count + 1;
+  let code = `${prefix}${String(seq).padStart(2, '0')}`;
+
+  while (await Task.findOne({ taskCode: code, isDeleted: false })) {
+    seq += 1;
+    code = `${prefix}${String(seq).padStart(2, '0')}`;
+  }
+  return code;
+};
+
+/**
+ * Resolves linked employee ID for a given user.
+ */
+const resolveEmployeeId = async (user) => {
+  if (user?.employeeId?._id) return user.employeeId._id;
+  if (user?.employeeId && mongoose.isValidObjectId(user.employeeId)) return user.employeeId;
+  const emp = await Employee.findOne({ userId: user._id, isDeleted: false }).select('_id');
+  return emp?._id || null;
+};
+
+// =========================================================================
+// 1. CREATE TASK
+// =========================================================================
+export const createTask = async ({ taskData, user, ipAddress, userAgent }) => {
+  const project = await Project.findOne({ _id: taskData.projectId, isDeleted: false });
+  if (!project) {
+    throw new ApiError(404, 'Selected project does not exist or has been archived');
+  }
+
+  // Validate assignees
+  if (taskData.assigneeIds && taskData.assigneeIds.length > 0) {
+    const existingEmployeesCount = await Employee.countDocuments({
+      _id: { $in: taskData.assigneeIds },
+      isDeleted: false
+    });
+    if (existingEmployeesCount !== taskData.assigneeIds.length) {
+      throw new ApiError(400, 'One or more assigned employees do not exist or are inactive');
+    }
+  }
+
+  // Validate subtask deadlines against parent task deadline
+  if (taskData.dueDate && taskData.subtasks && taskData.subtasks.length > 0) {
+    const taskDue = new Date(taskData.dueDate);
+    for (const sub of taskData.subtasks) {
+      if (sub.dueDate && new Date(sub.dueDate) > taskDue) {
+        throw new ApiError(400, `Subtask "${sub.title}" deadline cannot exceed parent task deadline`);
+      }
+    }
+  }
+
+  // Auto-generate task code if not explicitly provided
+  let taskCode = taskData.taskCode ? taskData.taskCode.trim().toUpperCase() : '';
+  if (!taskCode) {
+    taskCode = await generateTaskCode(project);
+  } else {
+    const existingCode = await Task.findOne({ taskCode, isDeleted: false });
+    if (existingCode) {
+      throw new ApiError(409, `Task with code "${taskCode}" already exists`);
+    }
+  }
+
+  const initialProgress = computeTaskProgress({
+    status: taskData.status || 'todo',
+    subtasks: taskData.subtasks || []
+  });
+
+  const task = await Task.create({
+    ...taskData,
+    taskCode,
+    reporterId: user._id,
+    progress: initialProgress
+  });
+
+  // Audit log
+  await recordAuditLog({
+    actorId: user._id,
+    action: 'CREATE',
+    resource: 'Task',
+    resourceId: task._id,
+    description: `Created task "${task.title}" (${task.taskCode}) under project "${project.name}"`,
+    ipAddress,
+    userAgent
+  });
+
+  // Notify assignees
+  if (task.assigneeIds && task.assigneeIds.length > 0) {
+    const employees = await Employee.find({ _id: { $in: task.assigneeIds } }).select('userId');
+    for (const emp of employees) {
+      if (emp.userId && String(emp.userId) !== String(user._id)) {
+        notify({
+          userId: emp.userId,
+          type: 'project',
+          title: `New Task Assigned: ${task.title}`,
+          message: `You were assigned to task "${task.title}" (${task.taskCode}) on project "${project.name}".`,
+          link: `/projects`,
+          metadata: { taskId: task._id, projectId: project._id }
+        }).catch(() => {});
+      }
+    }
+  }
+
+  // Recalculate project progress
+  await recalculateProjectProgress(project._id);
+
+  broadcastCacheInvalidation({ entity: 'Task' });
+  broadcastCacheInvalidation({ entity: 'Project' });
+
+  return await getTaskById(task._id);
+};
+
+// =========================================================================
+// 2. GET TASKS (WITH CASL SCOPING & FILTERS)
+// =========================================================================
+export const getTasks = async ({ query = {}, user, scope = 'all' }) => {
+  const { page = 1, limit = 50, projectId, assigneeId, status, priority, search } = query;
+  const filter = { isDeleted: false };
+
+  // CASL Scoping
+  if (scope === 'own') {
+    const empId = await resolveEmployeeId(user);
+    const orConditions = [{ reporterId: user._id }];
+    if (empId) {
+      orConditions.push({ assigneeIds: empId });
+      orConditions.push({ 'subtasks.assigneeId': empId });
+    }
+    filter.$or = orConditions;
+  } else if (scope === 'team') {
+    const empId = await resolveEmployeeId(user);
+    let teamIds = [];
+    if (empId) {
+      const userTeams = await Team.find({
+        $or: [{ leaderId: empId }, { 'members.employeeId': empId }],
+        isDeleted: false
+      }).select('_id').lean();
+      teamIds = userTeams.map((t) => t._id);
+    }
+    const teamProjects = await Project.find({ teamId: { $in: teamIds }, isDeleted: false }).select('_id').lean();
+    const projectIds = teamProjects.map((p) => p._id);
+
+    const orConditions = [{ reporterId: user._id }];
+    if (empId) {
+      orConditions.push({ assigneeIds: empId });
+    }
+    if (projectIds.length > 0) {
+      orConditions.push({ projectId: { $in: projectIds } });
+    }
+    filter.$or = orConditions;
+  } else if (scope === 'department') {
+    const emp = await Employee.findOne({ userId: user._id, isDeleted: false }).select('departmentId');
+    if (emp?.departmentId) {
+      const deptProjects = await Project.find({ departmentId: emp.departmentId, isDeleted: false }).select('_id').lean();
+      filter.projectId = { $in: deptProjects.map((p) => p._id) };
+    }
+  }
+
+  // Query filters
+  if (projectId) filter.projectId = projectId;
+  if (assigneeId) filter.assigneeIds = assigneeId;
+  if (status) filter.status = status;
+  if (priority) filter.priority = priority;
+  if (search) {
+    filter.$and = filter.$and || [];
+    filter.$and.push({
+      $or: [
+        { title: { $regex: search, $options: 'i' } },
+        { taskCode: { $regex: search, $options: 'i' } },
+        { description: { $regex: search, $options: 'i' } }
+      ]
+    });
+  }
+
+  const skip = (Math.max(1, parseInt(page, 10)) - 1) * parseInt(limit, 10);
+  const [data, total] = await Promise.all([
+    Task.find(filter)
+      .populate('projectId', 'name code status clientId departmentId')
+      .populate('assigneeIds', 'name employeeCode email')
+      .populate('subtasks.assigneeId', 'name employeeCode')
+      .populate('reporterId', 'name email')
+      .populate('approvedBy', 'name email')
+      .sort({ dueDate: 1, createdAt: -1 })
+      .skip(skip)
+      .limit(parseInt(limit, 10))
+      .lean(),
+    Task.countDocuments(filter)
+  ]);
+
+  return {
+    data,
+    meta: {
+      total,
+      page: parseInt(page, 10),
+      limit: parseInt(limit, 10),
+      pages: Math.ceil(total / parseInt(limit, 10)) || 1
+    }
+  };
+};
+
+// =========================================================================
+// 3. GET TASK BY ID
+// =========================================================================
+export const getTaskById = async (id) => {
+  const task = await Task.findOne({ _id: id, isDeleted: false })
+    .populate({
+      path: 'projectId',
+      select: 'name code status clientId departmentId teamId managerId',
+      populate: [
+        { path: 'clientId', select: 'name companyName' },
+        { path: 'departmentId', select: 'name' },
+        { path: 'managerId', select: 'name email' }
+      ]
+    })
+    .populate('assigneeIds', 'name employeeCode email designationId')
+    .populate('subtasks.assigneeId', 'name employeeCode')
+    .populate('subtasks.completedBy', 'name employeeCode')
+    .populate('reporterId', 'name email')
+    .populate('approvedBy', 'name email')
+    .lean();
+
+  if (!task) {
+    throw new ApiError(404, 'Task not found or has been deleted');
+  }
+  return task;
+};
+
+// =========================================================================
+// 4. UPDATE TASK
+// =========================================================================
+export const updateTask = async ({ id, updateData, user, ipAddress, userAgent }) => {
+  const task = await Task.findOne({ _id: id, isDeleted: false });
+  if (!task) throw new ApiError(404, 'Task not found');
+
+  if (updateData.taskCode && updateData.taskCode.toUpperCase() !== task.taskCode) {
+    const existing = await Task.findOne({
+      _id: { $ne: id },
+      taskCode: updateData.taskCode.toUpperCase(),
+      isDeleted: false
+    });
+    if (existing) {
+      throw new ApiError(409, `Task code "${updateData.taskCode.toUpperCase()}" already in use`);
+    }
+  }
+
+  // Validate subtask deadlines against parent task due date
+  const finalDueDate = updateData.dueDate ? new Date(updateData.dueDate) : task.dueDate;
+  if (finalDueDate && updateData.subtasks) {
+    for (const sub of updateData.subtasks) {
+      if (sub.dueDate && new Date(sub.dueDate) > finalDueDate) {
+        throw new ApiError(400, `Subtask "${sub.title}" deadline cannot exceed parent task deadline`);
+      }
+    }
+  }
+
+  // Handle requiresApproval gate if transitioning to completed
+  if (updateData.status === 'completed' && task.requiresApproval) {
+    // If not approved yet, put into 'in_review'
+    if (!task.approvedAt) {
+      updateData.status = 'in_review';
+    }
+  }
+
+  Object.assign(task, updateData);
+  if (updateData.taskCode) task.taskCode = updateData.taskCode.toUpperCase();
+  task.progress = computeTaskProgress(task);
+
+  await task.save();
+
+  await recordAuditLog({
+    actorId: user._id,
+    action: 'UPDATE',
+    resource: 'Task',
+    resourceId: task._id,
+    description: `Updated task "${task.title}" (${task.taskCode})`,
+    ipAddress,
+    userAgent
+  });
+
+  await recalculateProjectProgress(task.projectId);
+
+  broadcastCacheInvalidation({ entity: 'Task' });
+  broadcastCacheInvalidation({ entity: 'Project' });
+
+  return await getTaskById(task._id);
+};
+
+// =========================================================================
+// 5. TOGGLE SUBTASK COMPLETION
+// =========================================================================
+export const toggleSubtask = async ({ id, subtaskId, isCompleted, user, ipAddress, userAgent }) => {
+  const task = await Task.findOne({ _id: id, isDeleted: false });
+  if (!task) throw new ApiError(404, 'Task not found');
+
+  const subtask = task.subtasks.id(subtaskId);
+  if (!subtask) throw new ApiError(404, 'Subtask not found in checklist');
+
+  const targetState = isCompleted !== undefined ? isCompleted : !subtask.isCompleted;
+  subtask.isCompleted = targetState;
+  subtask.completedAt = targetState ? new Date() : null;
+
+  if (targetState) {
+    subtask.completedBy = await resolveEmployeeId(user);
+  } else {
+    subtask.completedBy = null;
+  }
+
+  const allSubtasksDone = task.subtasks.every((s) => s.isCompleted);
+  if (!allSubtasksDone && (task.status === 'completed' || task.status === 'in_review')) {
+    task.status = 'in_progress';
+  }
+
+  task.progress = computeTaskProgress(task);
+
+  // Auto-transition task if all subtasks complete
+  if (allSubtasksDone && task.subtasks.length > 0 && task.status !== 'completed') {
+    if (task.requiresApproval) {
+      task.status = 'in_review';
+    } else {
+      task.status = 'completed';
+    }
+    task.progress = 100;
+  }
+
+  await task.save();
+
+  await recordAuditLog({
+    actorId: user._id,
+    action: 'UPDATE',
+    resource: 'Task',
+    resourceId: task._id,
+    description: `${targetState ? 'Completed' : 'Reopened'} subtask "${subtask.title}" on task "${task.taskCode}"`,
+    ipAddress,
+    userAgent
+  });
+
+  await recalculateProjectProgress(task.projectId);
+
+  broadcastCacheInvalidation({ entity: 'Task' });
+  broadcastCacheInvalidation({ entity: 'Project' });
+
+  return await getTaskById(task._id);
+};
+
+// =========================================================================
+// 6. MANAGE SUBTASKS (REPLACE / BULK UPDATE)
+// =========================================================================
+export const manageSubtasks = async ({ id, subtasks, user, ipAddress, userAgent }) => {
+  const task = await Task.findOne({ _id: id, isDeleted: false });
+  if (!task) throw new ApiError(404, 'Task not found');
+
+  if (task.dueDate) {
+    const parentDue = new Date(task.dueDate);
+    for (const sub of subtasks) {
+      if (sub.dueDate && new Date(sub.dueDate) > parentDue) {
+        throw new ApiError(400, `Subtask "${sub.title}" deadline cannot exceed parent task deadline`);
+      }
+    }
+  }
+
+  task.subtasks = subtasks;
+  const allSubtasksDone = task.subtasks.every((s) => s.isCompleted);
+  if (!allSubtasksDone && (task.status === 'completed' || task.status === 'in_review')) {
+    task.status = 'in_progress';
+  }
+  task.progress = computeTaskProgress(task);
+  await task.save();
+
+  await recordAuditLog({
+    actorId: user._id,
+    action: 'UPDATE',
+    resource: 'Task',
+    resourceId: task._id,
+    description: `Updated subtask checklist (${subtasks.length} items) for task "${task.taskCode}"`,
+    ipAddress,
+    userAgent
+  });
+
+  await recalculateProjectProgress(task.projectId);
+
+  broadcastCacheInvalidation({ entity: 'Task' });
+  broadcastCacheInvalidation({ entity: 'Project' });
+
+  return await getTaskById(task._id);
+};
+
+// =========================================================================
+// 7. SUBMIT TASK FOR REVIEW
+// =========================================================================
+export const submitTaskForReview = async ({ id, notes, user, ipAddress, userAgent }) => {
+  const task = await Task.findOne({ _id: id, isDeleted: false }).populate('projectId');
+  if (!task) throw new ApiError(404, 'Task not found');
+
+  task.status = 'in_review';
+  if (notes) task.approvalNotes = notes;
+  task.progress = Math.max(90, task.progress);
+  await task.save();
+
+  await recordAuditLog({
+    actorId: user._id,
+    action: 'UPDATE',
+    resource: 'Task',
+    resourceId: task._id,
+    description: `Submitted task "${task.title}" (${task.taskCode}) for manager review`,
+    ipAddress,
+    userAgent
+  });
+
+  // Notify project manager
+  if (task.projectId?.managerId) {
+    notify({
+      userId: task.projectId.managerId,
+      type: 'project',
+      title: `Task Ready for Review: ${task.title}`,
+      message: `Task "${task.title}" (${task.taskCode}) was submitted for completion review.`,
+      link: `/projects`,
+      metadata: { taskId: task._id, projectId: task.projectId._id }
+    }).catch(() => {});
+  }
+
+  broadcastCacheInvalidation({ entity: 'Task' });
+
+  return await getTaskById(task._id);
+};
+
+// =========================================================================
+// 8. APPROVE OR REJECT TASK
+// =========================================================================
+export const approveTask = async ({ id, approved, notes, user, ipAddress, userAgent }) => {
+  const task = await Task.findOne({ _id: id, isDeleted: false });
+  if (!task) throw new ApiError(404, 'Task not found');
+
+  if (approved) {
+    task.status = 'completed';
+    task.approvedBy = user._id;
+    task.approvedAt = new Date();
+    task.approvalNotes = notes || 'Approved';
+    task.progress = 100;
+  } else {
+    task.status = 'in_progress';
+    task.approvalNotes = notes || 'Changes requested';
+    task.approvedBy = null;
+    task.approvedAt = null;
+  }
+
+  await task.save();
+
+  await recordAuditLog({
+    actorId: user._id,
+    action: 'UPDATE',
+    resource: 'Task',
+    resourceId: task._id,
+    description: `${approved ? 'Approved' : 'Rejected'} completion of task "${task.title}" (${task.taskCode})`,
+    ipAddress,
+    userAgent
+  });
+
+  await recalculateProjectProgress(task.projectId);
+
+  broadcastCacheInvalidation({ entity: 'Task' });
+  broadcastCacheInvalidation({ entity: 'Project' });
+
+  return await getTaskById(task._id);
+};
+
+// =========================================================================
+// 9. DELETE TASK (SOFT-DELETE)
+// =========================================================================
+export const deleteTask = async ({ id, user, ipAddress, userAgent }) => {
+  const task = await Task.findOne({ _id: id, isDeleted: false });
+  if (!task) throw new ApiError(404, 'Task not found');
+
+  task.isDeleted = true;
+  await task.save();
+
+  await recordAuditLog({
+    actorId: user._id,
+    action: 'DELETE',
+    resource: 'Task',
+    resourceId: task._id,
+    description: `Soft-deleted task "${task.title}" (${task.taskCode})`,
+    ipAddress,
+    userAgent
+  });
+
+  await recalculateProjectProgress(task.projectId);
+
+  broadcastCacheInvalidation({ entity: 'Task' });
+  broadcastCacheInvalidation({ entity: 'Project' });
+
+  return { message: 'Task deleted successfully' };
+};

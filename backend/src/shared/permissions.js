@@ -805,6 +805,20 @@ export const PERMISSIONS_CATALOGUE = [
         defaultScope: 'department'
       },
       {
+        action: 'task.view',
+        label: 'View Tasks & Subtasks',
+        description: 'View project tasks, checklists, and assignees according to scope.',
+        allowedScopes: ['own', 'team', 'department', 'all'],
+        defaultScope: 'own'
+      },
+      {
+        action: 'task.manage',
+        label: 'Manage Tasks, Subtasks & Assignments',
+        description: 'Create, edit, reassign, approve, and delete tasks and subtask checklists.',
+        allowedScopes: ['team', 'department', 'all'],
+        defaultScope: 'team'
+      },
+      {
         action: 'timesheet.log',
         label: 'Log & Submit Timesheets',
         description: 'Log daily hours, draft weekly entries, and submit timesheets for approval.',

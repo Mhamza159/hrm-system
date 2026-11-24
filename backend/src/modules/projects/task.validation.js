@@ -1,0 +1,116 @@
+/**
+ * @file task.validation.js
+ * @description Zod Validation Schemas for Tasks, Subtasks, and Approval Workflows.
+ * 
+ * SPECIFICATION:
+ * - Module: M22 Project & Team Management (BUILD-GUIDE Section 23 · Phase 42 Plan 42-04)
+ */
+
+import { z } from 'zod';
+
+export const objectIdSchema = z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid ObjectId format');
+
+export const paramIdSchema = z.object({
+  params: z.object({
+    id: objectIdSchema
+  })
+});
+
+export const subtaskItemSchema = z.object({
+  _id: objectIdSchema.optional(),
+  title: z.string().trim().min(2, 'Subtask title must be at least 2 characters').max(200),
+  isCompleted: z.boolean().optional().default(false),
+  assigneeId: objectIdSchema.nullable().optional(),
+  dueDate: z.string().datetime().optional().nullable().or(z.date()).optional().nullable()
+});
+
+export const createTaskSchema = z.object({
+  body: z.object({
+    title: z.string().trim().min(2, 'Task title must be at least 2 characters').max(200),
+    taskCode: z
+      .string()
+      .trim()
+      .max(30)
+      .transform((v) => v.toUpperCase())
+      .optional()
+      .or(z.literal('')),
+    description: z.string().trim().max(5000).optional().default(''),
+    projectId: objectIdSchema,
+    assigneeIds: z.array(objectIdSchema).optional().default([]),
+    priority: z.enum(['low', 'medium', 'high', 'urgent']).default('medium'),
+    status: z.enum(['todo', 'in_progress', 'in_review', 'completed', 'blocked', 'cancelled']).default('todo'),
+    startDate: z.string().datetime().optional().nullable().or(z.date()).optional().nullable(),
+    dueDate: z.string().datetime().optional().nullable().or(z.date()).optional().nullable(),
+    estimatedHours: z.number().min(0).optional().default(0),
+    requiresApproval: z.boolean().optional().default(false),
+    subtasks: z.array(subtaskItemSchema).optional().default([])
+  })
+});
+
+export const updateTaskSchema = z.object({
+  params: z.object({
+    id: objectIdSchema
+  }),
+  body: z.object({
+    title: z.string().trim().min(2).max(200).optional(),
+    taskCode: z
+      .string()
+      .trim()
+      .max(30)
+      .transform((v) => v.toUpperCase())
+      .optional(),
+    description: z.string().trim().max(5000).optional(),
+    projectId: objectIdSchema.optional(),
+    assigneeIds: z.array(objectIdSchema).optional(),
+    priority: z.enum(['low', 'medium', 'high', 'urgent']).optional(),
+    status: z.enum(['todo', 'in_progress', 'in_review', 'completed', 'blocked', 'cancelled']).optional(),
+    startDate: z.string().datetime().optional().nullable().or(z.date()).optional().nullable(),
+    dueDate: z.string().datetime().optional().nullable().or(z.date()).optional().nullable(),
+    estimatedHours: z.number().min(0).optional(),
+    actualHours: z.number().min(0).optional(),
+    requiresApproval: z.boolean().optional(),
+    subtasks: z.array(subtaskItemSchema).optional()
+  })
+});
+
+export const toggleSubtaskSchema = z.object({
+  params: z.object({
+    id: objectIdSchema,
+    subtaskId: objectIdSchema
+  }),
+  body: z
+    .object({
+      isCompleted: z.boolean().optional()
+    })
+    .optional()
+});
+
+export const manageSubtasksSchema = z.object({
+  params: z.object({
+    id: objectIdSchema
+  }),
+  body: z.object({
+    subtasks: z.array(subtaskItemSchema)
+  })
+});
+
+export const submitReviewSchema = z.object({
+  params: z.object({
+    id: objectIdSchema
+  }),
+  body: z
+    .object({
+      notes: z.string().trim().max(1000).optional().default('')
+    })
+    .optional()
+});
+
+export const approveTaskSchema = z.object({
+  params: z.object({
+    id: objectIdSchema
+  }),
+  body: z.object({
+    approved: z.boolean(),
+    notes: z.string().trim().max(1000).optional().default('')
+  })
+});

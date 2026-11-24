@@ -52,6 +52,7 @@ import auditRoutes from './modules/audit/audit.routes.js';
 import fileRoutes from './modules/files/file.routes.js';
 import { clientRouter, projectRouter, timesheetRouter, projectReportsRouter } from './modules/projects/project.routes.js';
 import teamRouter from './modules/projects/team.routes.js';
+import { taskRouter } from './modules/projects/task.routes.js';
 import recruitmentRoutes from './modules/recruitment/recruitment.routes.js';
 import chatbotRoutes from './modules/chatbot/chatbot.routes.js';
 import attritionRoutes from './modules/attrition/attrition.routes.js';
@@ -175,6 +176,7 @@ app.get('/api/v1/reports/leaves', authenticate, checkPermission('report.export',
 app.use('/api/v1/clients', clientRouter);
 app.use('/api/v1/projects', projectRouter);
 app.use('/api/v1/teams', teamRouter);
+app.use('/api/v1/tasks', taskRouter);
 app.use('/api/v1/recruitment', recruitmentRoutes);
 app.use('/api/v1/chatbot', chatbotRoutes);
 app.use('/api/v1/attrition', attritionRoutes);

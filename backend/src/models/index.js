@@ -64,6 +64,7 @@ export * from './shift.model.js';
 export { default as Survey } from './survey.model.js';
 export { default as SurveyResponse } from './surveyResponse.model.js';
 export * from './team.model.js';
+export * from './task.model.js';
 export * from './timesheet.model.js';
 export * from './unanswered.model.js';
 export * from './user.model.js';
