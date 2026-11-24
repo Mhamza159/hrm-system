@@ -385,6 +385,30 @@ export const createHoliday = async (data, actor) => {
     }).catch(err => console.error('[AuditLog Error]', err.message));
   }
 
+  // Phase 42 / Spec 34: Notify active staff about new public holiday
+  try {
+    const activeUsers = await User.find({ isActive: true, isDeleted: { $ne: true } }, '_id').lean();
+    if (activeUsers.length > 0) {
+      const recipientIds = activeUsers.map((u) => u._id);
+      const formattedDate = new Date(holiday.date).toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric'
+      });
+      await notify(recipientIds, {
+        type: 'holiday',
+        title: `New Public Holiday: ${holiday.name}`,
+        message: `${holiday.name} has been announced for ${formattedDate} (${holiday.type || 'public'} holiday).`,
+        link: '/leaves/holidays'
+      });
+    }
+  } catch (err) {
+    console.error('[Notification Error - Holiday Creation]', err.message);
+  }
+
+  // Phase 42 / Spec 34: Real-time socket cache invalidation
+  broadcastCacheInvalidation(['Holiday'], { company: true });
+
   return holiday;
 };
 
@@ -410,6 +434,8 @@ export const restoreHoliday = async (id, actor) => {
     }).catch(err => console.error('[AuditLog Error]', err.message));
   }
 
+  broadcastCacheInvalidation(['Holiday'], { company: true });
+
   return holiday;
 };
 
@@ -434,20 +460,30 @@ export const permanentDeleteHoliday = async (id, actor) => {
     }).catch(err => console.error('[AuditLog Error]', err.message));
   }
 
+  broadcastCacheInvalidation(['Holiday'], { company: true });
+
   return { _id: id, deleted: true, name: holiday.name };
 };
 
 /**
  * 6.11: Get all holidays (filtered by year or month)
  * @param {Object} filter - Query parameters
+ * @param {Object} [user] - Authenticated user context for RBAC
  * @returns {Promise<Array>} List of holidays sorted by date
  */
-export const getHolidays = async (filter = {}) => {
+export const getHolidays = async (filter = {}, user = null) => {
   const query = {};
   if (filter.year) {
     query.year = Number(filter.year);
   }
-  if (filter.isActive !== undefined) {
+
+  // Phase 42 / Spec 34: Non-admin/HR users or users without leave.settings should only retrieve active holidays
+  const isSuperAdmin = user?.roles?.some((r) => r === 'Super Admin' || r?.name === 'Super Admin') || user?.role === 'Super Admin';
+  const hasSettingsPerm = isSuperAdmin || isUserAdminOrHR(user) || userHasPermission(user, 'leave.settings', ['all']);
+
+  if (!hasSettingsPerm) {
+    query.isActive = true;
+  } else if (filter.isActive !== undefined) {
     query.isActive = filter.isActive === 'true' || filter.isActive === true;
   }
   return Holiday.find(query).sort({ date: 1 });
@@ -528,6 +564,8 @@ export const deleteHoliday = async (id, actor) => {
       meta: { name: holiday.name, date: holiday.date }
     }).catch(err => console.error('[AuditLog Error]', err.message));
   }
+
+  broadcastCacheInvalidation(['Holiday'], { company: true });
 
   return holiday;
 };
@@ -1736,6 +1774,45 @@ export const cancelLeave = async (leaveId, cancellationReason, user) => {
       restoredDays: leave.days
     }
   }).catch((err) => console.error('[Audit Error]', err.message));
+
+  // Phase 42 / Spec 34: Dispatch cancellation notifications to manager and HR approvers
+  try {
+    const applicant = await Employee.findById(leave.employeeId).lean();
+    const applicantName = applicant ? (applicant.name || `${applicant.firstName || ''} ${applicant.lastName || ''}`.trim() || 'Employee') : 'Employee';
+    const dateRangeStr = `${new Date(leave.startDate).toISOString().split('T')[0]} to ${new Date(leave.endDate).toISOString().split('T')[0]}`;
+
+    // 1. Notify direct reporting manager if configured
+    const managerId = applicant?.managerId || applicant?.reportsTo;
+    if (managerId) {
+      const managerEmp = await Employee.findById(managerId).lean();
+      let managerUserId = managerEmp?.userId;
+      if (!managerUserId) {
+        const mUser = await User.findOne({ employeeId: managerId, isActive: true, isDeleted: { $ne: true } }, '_id').lean();
+        managerUserId = mUser?._id;
+      }
+      if (managerUserId) {
+        await notify(managerUserId, {
+          type: 'leave',
+          title: 'Leave Application Cancelled',
+          message: `${applicantName} has cancelled their leave request (${dateRangeStr}, ${leave.days} day(s)). Reason: ${leave.cancellationReason}`,
+          link: '/leaves/history'
+        }).catch((err) => console.error('[Notification Error - Manager Leave Cancel]', err.message));
+      }
+    }
+
+    // 2. Notify HR approvers
+    await notifyHRApprovers({
+      type: 'leave',
+      title: 'Leave Application Cancelled',
+      message: `${applicantName} has cancelled their leave request (${dateRangeStr}, ${leave.days} day(s)). Reason: ${leave.cancellationReason}`,
+      link: '/leaves/approvals'
+    }).catch((err) => console.error('[Notification Error - HR Leave Cancel]', err.message));
+  } catch (notifErr) {
+    console.error('[Notification Error - Leave Cancel Pipeline]', notifErr.message);
+  }
+
+  // Phase 42 / Spec 34: Real-time socket cache invalidation
+  broadcastCacheInvalidation(['Leave', 'LeaveBalance', 'Attendance'], { company: true });
 
   return leave;
 };

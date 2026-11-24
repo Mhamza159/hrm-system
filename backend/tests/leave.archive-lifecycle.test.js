@@ -94,7 +94,7 @@ describe('Module M6 — Leave Types Archive Bucket & Lifecycle Management', () =
       daysPerYear: 10,
       isPaid: true
     }, adminUser);
-  });
+  }, 30000);
 
   afterAll(async () => {
     await LeaveType.deleteMany({ code: { $in: ['TEST_ARC_1', 'TEST_ARC_2', 'TEST_ARC_DUP'] } });

@@ -230,7 +230,29 @@ export const issueOfferLetter = asyncHandler(async (req, res) => {
 
 export const downloadOfferLetterPdf = asyncHandler(async (req, res) => {
   const { candidate } = await recruitmentService.getCandidateById(req.params.id, req.user, req.permissionScope);
-  if (!candidate?.offerDetails || candidate.offerDetails.status !== 'Issued') {
+  const isPreview = String(req.query.preview) === 'true';
+  let offerDetails = candidate?.offerDetails;
+
+  if (isPreview) {
+    // Generate draft preview without requiring 'Issued' status
+    const draftBaseSalaryPaisa = req.query.salaryPkr
+      ? Math.round(Number(req.query.salaryPkr) * 100)
+      : (offerDetails?.baseSalaryPaisa || 0);
+    const draftJoiningDate = req.query.joiningDate
+      ? new Date(req.query.joiningDate)
+      : (offerDetails?.joiningDate || new Date());
+    const draftProbation = req.query.probation
+      ? Number(req.query.probation)
+      : (offerDetails?.probationMonths || 3);
+
+    offerDetails = {
+      baseSalaryPaisa: isNaN(draftBaseSalaryPaisa) ? 0 : draftBaseSalaryPaisa,
+      joiningDate: draftJoiningDate,
+      probationMonths: isNaN(draftProbation) ? 3 : draftProbation,
+      allowances: offerDetails?.allowances || [],
+      status: 'Draft'
+    };
+  } else if (!offerDetails || offerDetails.status !== 'Issued') {
     throw new ApiError(404, 'No offer letter has been issued for this candidate yet.');
   }
 
@@ -244,8 +266,8 @@ export const downloadOfferLetterPdf = asyncHandler(async (req, res) => {
 
   streamOfferLetterPdf(res, {
     candidate,
-    job: candidate.jobId,
-    offerDetails: candidate.offerDetails,
+    job: candidate.jobId || {},
+    offerDetails,
     companyName
   });
 });

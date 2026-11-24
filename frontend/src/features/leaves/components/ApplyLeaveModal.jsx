@@ -115,6 +115,25 @@ export function ApplyLeaveModal({ isOpen, onClose }) {
     }
   };
 
+  // Lock background scroll and handle Escape key
+  useEffect(() => {
+    if (isOpen) {
+      document.body.style.overflow = 'hidden';
+      const handleKeyDown = (e) => {
+        if (e.key === 'Escape' && !isSubmitting) {
+          onClose();
+        }
+      };
+      window.addEventListener('keydown', handleKeyDown);
+      return () => {
+        document.body.style.overflow = '';
+        window.removeEventListener('keydown', handleKeyDown);
+      };
+    } else {
+      document.body.style.overflow = '';
+    }
+  }, [isOpen, isSubmitting, onClose]);
+
   if (!isOpen) return null;
 
   const selectedType = eligibleLeaveTypes.find((t) => t._id === leaveTypeId) || leaveTypes.find((t) => t._id === leaveTypeId);
@@ -221,12 +240,16 @@ export function ApplyLeaveModal({ isOpen, onClose }) {
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/15 backdrop-blur-xs">
-      <div className="relative w-full max-w-lg rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-2xl animate-in fade-in zoom-in-95 duration-200">
-        {/* Header */}
-        <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-800">
+    <div
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in duration-150"
+    >
+      <div className="relative w-full max-w-lg max-h-[calc(100vh-2rem)] flex flex-col rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden animate-in zoom-in-95 duration-200">
+        {/* Pinned Header */}
+        <div className="flex items-center justify-between px-6 py-4.5 border-b border-slate-100 dark:border-slate-800 shrink-0 bg-white dark:bg-slate-900">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 flex items-center justify-center text-emerald-600 dark:text-emerald-400">
+            <div className="w-10 h-10 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 flex items-center justify-center text-emerald-600 dark:text-emerald-400 shrink-0">
               <Calendar className="w-5 h-5" />
             </div>
             <div>
@@ -239,8 +262,10 @@ export function ApplyLeaveModal({ isOpen, onClose }) {
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
             className="p-1.5 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-all cursor-pointer"
+            aria-label="Close dialog"
           >
             <X className="w-5 h-5" />
           </button>
@@ -248,7 +273,7 @@ export function ApplyLeaveModal({ isOpen, onClose }) {
 
         {/* Super Admin Exemption State */}
         {isSuperAdmin ? (
-          <div className="mt-5 space-y-4">
+          <div className="p-6 space-y-4">
             <div className="p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 text-xs text-slate-700 dark:text-slate-300 space-y-2">
               <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-400 font-bold text-sm">
                 <ShieldCheck className="w-4 h-4" />
@@ -269,8 +294,9 @@ export function ApplyLeaveModal({ isOpen, onClose }) {
             </div>
           </div>
         ) : (
-          /* Form Body */
-          <form onSubmit={handleSubmit} className="mt-5 space-y-4">
+          /* Form Body with Scrollable Area & Pinned Footer */
+          <form onSubmit={handleSubmit} className="flex-1 flex flex-col min-h-0 overflow-hidden">
+            <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
             {/* Leave Type Selector */}
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
@@ -432,9 +458,10 @@ export function ApplyLeaveModal({ isOpen, onClose }) {
                 />
               </div>
             )}
+            </div>
 
-            {/* Action Buttons */}
-            <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-100 dark:border-slate-800">
+            {/* Pinned Action Buttons Footer */}
+            <div className="px-6 py-4 border-t border-slate-100 dark:border-slate-800 shrink-0 bg-slate-50/50 dark:bg-slate-900/80 flex items-center justify-end gap-3">
               <button
                 type="button"
                 onClick={onClose}

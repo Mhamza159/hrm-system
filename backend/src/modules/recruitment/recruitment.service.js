@@ -786,6 +786,7 @@ export const updateCandidateStage = async (id, { stage, notes }, actor) => {
     throw new ApiError(400, `Invalid stage '${stage}'.`);
   }
 
+  const prevStage = candidate.stage;
   candidate.stage = stage;
   candidate.stageHistory.push({
     stage,
@@ -795,6 +796,11 @@ export const updateCandidateStage = async (id, { stage, notes }, actor) => {
   });
 
   await candidate.save();
+
+  if (stage === 'Hired' && prevStage !== 'Hired') {
+    const job = await Job.findById(candidate.jobId).select('title departmentId location employmentType');
+    await dispatchHiringEmail(candidate, job);
+  }
 
   await recordAuditLog({
     actor,
@@ -1091,7 +1097,7 @@ export const issueOfferLetter = async (candidateId, offerPayload, actor) => {
     action: 'recruitment.offer.manage',
     entity: 'Candidate',
     entityId: candidate._id,
-    after: candidate.offerDetails
+    after: candidate.offerDetails?.toObject ? candidate.offerDetails.toObject() : candidate.offerDetails
   });
 
   // Dispatch formal offer letter email to candidate
@@ -1116,6 +1122,57 @@ export const issueOfferLetter = async (candidateId, offerPayload, actor) => {
   }
 
   return candidate;
+};
+
+/**
+ * Dispatch automated hiring confirmation email to candidate with idempotency guard
+ */
+export const dispatchHiringEmail = async (candidate, job) => {
+  if (!candidate || !candidate.email) return;
+
+  // Prevent duplicate emails
+  if (candidate.hiringEmailSentAt) {
+    console.log(`[Hiring Email] Skipping duplicate confirmation email for candidate ${candidate._id} (sent at ${candidate.hiringEmailSentAt})`);
+    return;
+  }
+
+  try {
+    const candidateName = candidate.name || 'Candidate';
+    const jobTitle = job?.title || 'Team Member';
+    const joiningDateStr = candidate.offerDetails?.joiningDate
+      ? new Date(candidate.offerDetails.joiningDate).toLocaleDateString('en-PK', { year: 'numeric', month: 'long', day: 'numeric' })
+      : 'To be confirmed during onboarding';
+    const salaryStr = candidate.offerDetails?.baseSalaryPaisa
+      ? `PKR ${((candidate.offerDetails.baseSalaryPaisa || 0) / 100).toLocaleString('en-PK')} / month`
+      : 'As agreed in formal offer';
+
+    await emailService.sendMail({
+      to: candidate.email,
+      subject: `Welcome to the Team! Employment Confirmation - ${jobTitle}`,
+      html: `
+        <div style="font-family: Arial, sans-serif; color: #1e293b; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px; background-color: #ffffff;">
+          <h2 style="color: #00C471; margin-top: 0;">Welcome to the Team, ${candidateName}!</h2>
+          <p>We are delighted to confirm your appointment as <strong>${jobTitle}</strong> with our organization.</p>
+          <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 16px; margin: 20px 0;">
+            <p style="margin: 6px 0;"><strong>Position:</strong> ${jobTitle}</p>
+            <p style="margin: 6px 0;"><strong>Agreed Compensation:</strong> ${salaryStr}</p>
+            <p style="margin: 6px 0;"><strong>Anticipated Start Date:</strong> ${joiningDateStr}</p>
+          </div>
+          <p>Our People Operations and Talent team will contact you shortly with your workplace credentials and onboarding schedule.</p>
+          <p style="margin-top: 24px; color: #64748b; font-size: 13px;">Talent Acquisition & Global People Operations</p>
+        </div>
+      `
+    });
+
+    candidate.hiringEmailSentAt = new Date();
+    await Candidate.updateOne(
+      { _id: candidate._id },
+      { $set: { hiringEmailSentAt: candidate.hiringEmailSentAt } }
+    );
+    console.log(`📧 [Hiring Email] Sent hiring confirmation email to ${candidate.email}`);
+  } catch (emailErr) {
+    console.error('Candidate hiring confirmation email failed:', emailErr.message);
+  }
 };
 
 // =========================================================================
@@ -1206,6 +1263,9 @@ export const hireCandidate = async (candidateId, payload = {}, actor) => {
     entityId: candidate._id,
     after: { stage: 'Hired', hiredEmployeeId: newEmployee._id }
   });
+
+  // 5. Dispatch hiring confirmation email to candidate
+  await dispatchHiringEmail(candidate, candidate.jobId || job);
 
   return { candidate, employee: newEmployee };
 };

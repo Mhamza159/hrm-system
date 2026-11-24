@@ -94,6 +94,10 @@ const IssueSubSchema = new mongoose.Schema(
       ref: 'Employee',
       required: true
     },
+    assignmentId: {
+      type: mongoose.Schema.Types.ObjectId,
+      default: null
+    },
     issueType: {
       type: String,
       enum: ['hardware_failure', 'screen_damage', 'battery_problem', 'software_license', 'keyboard_trackpad', 'network_wifi', 'other'],
@@ -199,6 +203,10 @@ const AssetSchema = new mongoose.Schema(
       ref: 'Employee',
       default: null,
       index: true
+    },
+    currentAssignmentId: {
+      type: mongoose.Schema.Types.ObjectId,
+      default: null
     },
     hasOpenIssue: {
       type: Boolean,

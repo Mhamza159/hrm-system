@@ -292,14 +292,24 @@ export const MyAssetsPage = () => {
                       {/* Actions */}
                       <td className="py-3 px-4 text-right whitespace-nowrap">
                         <div className="flex items-center justify-end gap-2" onClick={(e) => e.stopPropagation()}>
-                          <button
-                            onClick={() => setSelectedAssetForIssue(asset)}
-                            title="Report defect or malfunction"
-                            className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-400 border border-rose-200 dark:border-rose-900/50 hover:bg-rose-100 transition-colors flex items-center gap-1 cursor-pointer"
-                          >
-                            <AlertTriangle className="w-3.5 h-3.5" />
-                            <span>Report Issue</span>
-                          </button>
+                          {asset.hasReportedIssueInCycle ? (
+                            <span
+                              title="Issue already logged for this assignment cycle"
+                              className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400 border border-amber-200 dark:border-amber-900/50 flex items-center gap-1 select-none"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5 text-amber-500" />
+                              <span>Issue Logged</span>
+                            </span>
+                          ) : (
+                            <button
+                              onClick={() => setSelectedAssetForIssue(asset)}
+                              title="Report defect or malfunction"
+                              className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-400 border border-rose-200 dark:border-rose-900/50 hover:bg-rose-100 transition-colors flex items-center gap-1 cursor-pointer"
+                            >
+                              <AlertTriangle className="w-3.5 h-3.5" />
+                              <span>Report Issue</span>
+                            </button>
+                          )}
                           <button
                             onClick={() => setSelectedAssetForDetail(asset)}
                             title="View full specifications"

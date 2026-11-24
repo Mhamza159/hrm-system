@@ -160,6 +160,10 @@ const candidateSchema = new mongoose.Schema(
       default: null,
       index: true
     },
+    hiringEmailSentAt: {
+      type: Date,
+      default: null
+    },
     isDeleted: {
       type: Boolean,
       default: false,

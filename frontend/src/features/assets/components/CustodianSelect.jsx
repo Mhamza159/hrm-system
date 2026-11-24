@@ -44,10 +44,17 @@ export const CustodianSelect = ({
     }
   }, [isOpen]);
 
+  const isMatch = (emp, val) => {
+    if (!emp || !val) return false;
+    const empId = String(emp._id || emp.id || emp);
+    const valId = String(val._id || val.id || val);
+    return empId === valId;
+  };
+
   // Selected employee object
   const selectedEmployee = useMemo(() => {
     if (!value) return null;
-    return employees.find((e) => (e._id || e.id) === (value._id || value.id || value));
+    return employees.find((e) => isMatch(e, value));
   }, [value, employees]);
 
   // Filtered employees
@@ -171,7 +178,7 @@ export const CustodianSelect = ({
             ) : (
               filteredEmployees.map((emp) => {
                 const id = emp._id || emp.id;
-                const isSelected = (value?._id || value?.id || value) === id;
+                const isSelected = isMatch(emp, value);
                 const name = emp.name || `${emp.firstName || ''} ${emp.lastName || ''}`.trim() || emp.employeeCode;
                 const dept = emp.departmentId?.name || emp.departmentId?.code || emp.department || null;
                 const desig = emp.designationId?.title || emp.designationId?.code || emp.designation || null;

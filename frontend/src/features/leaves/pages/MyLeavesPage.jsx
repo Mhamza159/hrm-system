@@ -46,6 +46,7 @@ import { ScreenSkeleton } from '../../../components/common/ScreenSkeleton.jsx';
 import { LeaveBalanceCards } from '../components/LeaveBalanceCards.jsx';
 import { ApplyLeaveModal } from '../components/ApplyLeaveModal.jsx';
 import { LeaveDecideModal } from '../components/LeaveDecideModal.jsx';
+import { LeaveCancellationModal } from '../components/LeaveCancellationModal.jsx';
 import {
   useGetMyLeavesQuery,
   useCancelLeaveMutation,
@@ -93,6 +94,10 @@ export function MyLeavesPage() {
   const [selectedLeaveForDecision, setSelectedLeaveForDecision] = useState(null);
   const [decisionAction, setDecisionAction] = useState('approve');
   const [isDecisionModalOpen, setIsDecisionModalOpen] = useState(false);
+
+  // Cancellation Modal State
+  const [leaveToCancel, setLeaveToCancel] = useState(null);
+  const [isCancelModalOpen, setIsCancelModalOpen] = useState(false);
 
   const availableYears = [currentYear + 1, currentYear, currentYear - 1, currentYear - 2];
   const [historyStatus, setHistoryStatus] = useState('all');
@@ -142,20 +147,21 @@ export function MyLeavesPage() {
       .sort((a, b) => new Date(a.date) - new Date(b.date))[0] || null;
   }, [companyHolidays]);
 
-  const handleCancelClick = async (leave) => {
-    const reason = window.prompt('Please enter a brief cancellation reason:', 'Personal schedule adjusted');
-    if (reason === null) return;
-    if (!reason.trim()) {
-      toast.error('Cancellation reason is required.');
-      return;
-    }
+  const handleCancelClick = (leave) => {
+    setLeaveToCancel(leave);
+    setIsCancelModalOpen(true);
+  };
 
+  const handleConfirmCancel = async (cancellationReason) => {
+    if (!leaveToCancel) return;
     try {
       await cancelLeave({
-        id: leave._id,
-        cancellationReason: reason.trim()
+        id: leaveToCancel._id,
+        cancellationReason
       }).unwrap();
       toast.success('Leave request cancelled and quota balance restored.');
+      setIsCancelModalOpen(false);
+      setLeaveToCancel(null);
       refetchMyLeaves();
     } catch (err) {
       toast.error(err?.data?.message || err?.message || 'Failed to cancel leave request.');
@@ -742,18 +748,36 @@ export function MyLeavesPage() {
       )}
 
       {/* Apply Leave Modal Component */}
-      <ApplyLeaveModal isOpen={isApplyModalOpen} onClose={() => setIsApplyModalOpen(false)} />
+      {isApplyModalOpen && (
+        <ApplyLeaveModal isOpen={isApplyModalOpen} onClose={() => setIsApplyModalOpen(false)} />
+      )}
 
       {/* Leave Decision Modal Component (For Executive & Manager Approvals) */}
-      <LeaveDecideModal
-        isOpen={isDecisionModalOpen}
-        onClose={() => {
-          setIsDecisionModalOpen(false);
-          refetchApprovals();
-        }}
-        leave={selectedLeaveForDecision}
-        initialAction={decisionAction}
-      />
+      {isDecisionModalOpen && (
+        <LeaveDecideModal
+          isOpen={isDecisionModalOpen}
+          onClose={() => {
+            setIsDecisionModalOpen(false);
+            refetchApprovals();
+          }}
+          leave={selectedLeaveForDecision}
+          initialAction={decisionAction}
+        />
+      )}
+
+      {/* Leave Cancellation Confirmation Modal */}
+      {isCancelModalOpen && (
+        <LeaveCancellationModal
+          isOpen={isCancelModalOpen}
+          onClose={() => {
+            setIsCancelModalOpen(false);
+            setLeaveToCancel(null);
+          }}
+          leave={leaveToCancel}
+          onConfirm={handleConfirmCancel}
+          isLoading={isCancelling}
+        />
+      )}
     </div>
   );
 }

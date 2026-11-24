@@ -38,6 +38,7 @@ import { StatCard } from '../../../components/common/StatCard.jsx';
 import { DataTable } from '../../../components/common/DataTable.jsx';
 import { ConfirmDialog } from '../../../components/common/ConfirmDialog.jsx';
 import { Can } from '../../../components/common/Can.jsx';
+import { usePermission } from '../../../hooks/usePermission.js';
 import {
   useGetHolidaysQuery,
   useDeleteHolidayMutation,
@@ -49,11 +50,21 @@ import { HolidayModal } from '../components/HolidayModal.jsx';
 import { cn } from '../../../lib/utils.js';
 
 export function HolidaysPage() {
+  const { can, isSuperAdmin } = usePermission();
+  const canManageSettings = isSuperAdmin || can('leave.settings', 'Leave') || can('leave.settings', 'all');
+
   const currentYear = new Date().getFullYear();
   const [selectedYear, setSelectedYear] = useState(currentYear);
   const [viewMode, setViewMode] = useState('table'); // 'table' | 'card'
   const [categoryFilter, setCategoryFilter] = useState('all'); // 'all' | 'gazetted' | 'lunar' | 'optional'
   const [searchQuery, setSearchQuery] = useState('');
+
+  // Fallback if categoryFilter is archive but user lacks settings permission
+  React.useEffect(() => {
+    if (!canManageSettings && categoryFilter === 'archive') {
+      setCategoryFilter('all');
+    }
+  }, [canManageSettings, categoryFilter]);
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectedHoliday, setSelectedHoliday] = useState(null);
@@ -518,13 +529,17 @@ export function HolidaysPage() {
                 activeCls: 'bg-amber-500 text-white shadow-xs shadow-amber-500/20',
                 inactiveIcon: Sparkles
               },
-              {
-                id: 'archive',
-                label: 'Archive',
-                count: archivedCount,
-                activeCls: 'bg-slate-700 dark:bg-slate-600 text-white shadow-xs',
-                inactiveIcon: Archive
-              }
+              ...(canManageSettings
+                ? [
+                    {
+                      id: 'archive',
+                      label: 'Archive',
+                      count: archivedCount,
+                      activeCls: 'bg-slate-700 dark:bg-slate-600 text-white shadow-xs',
+                      inactiveIcon: Archive
+                    }
+                  ]
+                : [])
             ].map((st) => (
               <button
                 key={st.id}
@@ -775,11 +790,16 @@ export function HolidaysPage() {
       )}
 
       {/* 6. Create / Edit Modal */}
-      <HolidayModal
-        isOpen={isModalOpen}
-        onClose={() => setIsModalOpen(false)}
-        holiday={selectedHoliday}
-      />
+      {isModalOpen && (
+        <HolidayModal
+          isOpen={isModalOpen}
+          onClose={() => {
+            setIsModalOpen(false);
+            setSelectedHoliday(null);
+          }}
+          holiday={selectedHoliday}
+        />
+      )}
 
       {/* 7. Archive / Deactivate Confirmation Dialog */}
       <ConfirmDialog
@@ -811,9 +831,14 @@ export function HolidaysPage() {
         isOpen={Boolean(permanentDeleteTarget)}
         onCancel={() => setPermanentDeleteTarget(null)}
         onConfirm={handlePermanentDeleteConfirm}
-        title="Permanently Delete Holiday?"
-        message={`Are you sure you want to permanently delete '${permanentDeleteTarget?.name}' from the database? This action is completely irreversible and cannot be undone.`}
-        confirmText={isPermanentDeleting ? 'Deleting Forever...' : 'Permanently Delete'}
+        title="Permanently Delete Public Holiday?"
+        message={
+          permanentDeleteTarget
+            ? `You are about to permanently delete '${permanentDeleteTarget.name}'. This action cannot be undone. Please make sure you understand the consequences before proceeding.`
+            : 'You are about to permanently delete this public holiday. This action cannot be undone. Please make sure you understand the consequences before proceeding.'
+        }
+        confirmText={isPermanentDeleting ? 'Deleting...' : 'Permanently Delete'}
+        cancelText="Cancel"
         isDestructive={true}
         confirmVariant="danger"
         isLoading={isPermanentDeleting}

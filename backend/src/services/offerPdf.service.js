@@ -12,8 +12,9 @@ import PDFDocument from 'pdfkit';
 /**
  * Streams formal offer letter PDF to an Express response or write stream
  */
-export const streamOfferLetterPdf = (res, { candidate, job, offerDetails, companyName = 'HRM Enterprise Suite' }) => {
-  const filename = `Offer_Letter_${candidate.name.replace(/[^a-zA-Z0-9]/g, '_')}.pdf`;
+export const streamOfferLetterPdf = (res, { candidate = {}, job = {}, offerDetails = {}, companyName = 'HRM Enterprise Suite' }) => {
+  const candidateName = candidate?.name || 'Candidate';
+  const filename = `Offer_Letter_${candidateName.replace(/[^a-zA-Z0-9]/g, '_')}.pdf`;
 
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader('Content-Disposition', `inline; filename="${filename}"`);
@@ -48,30 +49,36 @@ export const streamOfferLetterPdf = (res, { candidate, job, offerDetails, compan
     ? new Date(offerDetails.joiningDate).toLocaleDateString('en-PK', { year: 'numeric', month: 'long', day: 'numeric' })
     : 'Mutually Agreed Date';
 
+  const refCandidateId = candidate?._id ? String(candidate._id).slice(-6).toUpperCase() : 'PENDING';
+
   // Date & Reference
   doc
     .fontSize(10)
     .font('Helvetica')
     .fillColor('#334155')
     .text(`Date: ${issueDateStr}`, { align: 'right' })
-    .text(`Ref: HRM-OFFER/${new Date().getFullYear()}/${String(candidate._id).slice(-6).toUpperCase()}`)
+    .text(`Ref: HRM-OFFER/${new Date().getFullYear()}/${refCandidateId}`)
     .moveDown(1);
 
   // Candidate Address Block
   doc
     .font('Helvetica-Bold')
-    .text(`To: ${candidate.name}`)
+    .text(`To: ${candidateName}`)
     .font('Helvetica')
-    .text(`Email: ${candidate.email}`)
-    .text(`Phone: ${candidate.phone}`)
+    .text(`Email: ${candidate?.email || 'N/A'}`)
+    .text(`Phone: ${candidate?.phone || 'Not Specified'}`)
     .moveDown(1.5);
+
+  const positionTitle = job?.title || 'Selected Position';
+  const employmentType = job?.employmentType || 'Full-time';
+  const workLocation = job?.location || 'Headquarters (Islamabad, PK)';
 
   // Body Opening
   doc
     .font('Helvetica')
     .text(
-      `Dear ${candidate.name},\n\nWe are pleased to extend this formal offer of employment for the position of ` +
-      `${job.title} at ${companyName}. Based on your technical background, credentials, and performance throughout our evaluation process, we believe your skills will make a vital contribution to our engineering organization.`
+      `Dear ${candidateName},\n\nWe are pleased to extend this formal offer of employment for the position of ` +
+      `${positionTitle} at ${companyName}. Based on your technical background, credentials, and performance throughout our evaluation process, we believe your skills will make a vital contribution to our organization.`
     )
     .moveDown(1);
 
@@ -80,9 +87,9 @@ export const streamOfferLetterPdf = (res, { candidate, job, offerDetails, compan
     .font('Helvetica-Bold')
     .text('1. Position & Reporting Structure:')
     .font('Helvetica')
-    .text(`• Position Title: ${job.title}`)
-    .text(`• Employment Type: ${job.employmentType || 'Full-time'}`)
-    .text(`• Work Location: ${job.location || 'Headquarters (Islamabad, PK)'}`)
+    .text(`• Position Title: ${positionTitle}`)
+    .text(`• Employment Type: ${employmentType}`)
+    .text(`• Work Location: ${workLocation}`)
     .text(`• Anticipated Joining Date: ${joiningDateStr}`)
     .moveDown(1);
 

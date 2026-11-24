@@ -7,7 +7,7 @@
  * - Design System: Forest & Emerald (#111D17 dark surface, #1A3125 dark border, #00C471 emerald accent).
  */
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { X, UserCheck, Calendar, AlertCircle, Mail, Phone, Building2, Briefcase, Shield, CheckCircle2 } from 'lucide-react';
 import { useAssignAssetMutation } from '../assetApi.js';
 import { useGetEmployeesQuery } from '../../employees/employeesApi.js';
@@ -21,10 +21,29 @@ export const AssetAssignModal = ({ isOpen, onClose, asset }) => {
   const [notes, setNotes] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
-  const { data: employeesRes, isLoading: isLoadingEmps } = useGetEmployeesQuery({ limit: 100, status: 'Active' });
-  const employees = employeesRes?.data?.items || (Array.isArray(employeesRes?.data) ? employeesRes.data : []);
+  const { data: employeesRes, isLoading: isLoadingEmps } = useGetEmployeesQuery({ limit: 200, status: 'Active' });
+  const rawEmployees = employeesRes?.data?.items || (Array.isArray(employeesRes?.data) ? employeesRes.data : []);
+
+  // Filter out inactive, terminated, or resigned employees
+  const employees = useMemo(() => {
+    return rawEmployees.filter((emp) => {
+      const st = (emp.status || '').toLowerCase();
+      return !emp.isDeleted && st !== 'terminated' && st !== 'resigned' && st !== 'suspended';
+    });
+  }, [rawEmployees]);
 
   const [assignAsset, { isLoading }] = useAssignAssetMutation();
+
+  // Reset form whenever modal opens or target asset changes
+  useEffect(() => {
+    if (isOpen) {
+      setEmployeeId('');
+      setAssignedDate(new Date().toISOString().split('T')[0]);
+      setCondition('good');
+      setNotes('');
+      setErrorMsg('');
+    }
+  }, [isOpen, asset?._id]);
 
   if (!isOpen || !asset) return null;
 

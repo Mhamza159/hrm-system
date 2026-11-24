@@ -7,7 +7,7 @@
  * - Design System: Forest & Emerald (#111D17 dark surface, #1A3125 dark border, #00C471 emerald accent).
  */
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { X, FileText, Plus, Trash2, CheckCircle2, Download, AlertCircle, DollarSign } from 'lucide-react';
 import { useIssueOfferLetterMutation } from '../recruitmentApi.js';
 import { useSelector } from 'react-redux';
@@ -16,17 +16,39 @@ import { toast } from 'sonner';
 
 export const OfferLetterModal = ({ isOpen, onClose, candidate }) => {
   const accessToken = useSelector((state) => state.auth?.accessToken);
-  const [baseSalaryPkr, setBaseSalaryPkr] = useState('200000');
-  const [joiningDate, setJoiningDate] = useState(
-    new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString().split('T')[0]
-  );
+  const [baseSalaryPkr, setBaseSalaryPkr] = useState('');
+  const [joiningDate, setJoiningDate] = useState('');
   const [probationMonths, setProbationMonths] = useState(3);
-  const [allowances, setAllowances] = useState([
-    { name: 'Medical Allowance', amountPkr: '20000' }
-  ]);
+  const [allowances, setAllowances] = useState([]);
   const [errorMsg, setErrorMsg] = useState('');
 
   const [issueOfferLetter, { isLoading }] = useIssueOfferLetterMutation();
+
+  // Reset or initialize state cleanly whenever modal opens or candidate changes
+  useEffect(() => {
+    if (isOpen) {
+      setBaseSalaryPkr(
+        candidate?.offerDetails?.baseSalaryPaisa
+          ? String(candidate.offerDetails.baseSalaryPaisa / 100)
+          : ''
+      );
+      setJoiningDate(
+        candidate?.offerDetails?.joiningDate
+          ? new Date(candidate.offerDetails.joiningDate).toISOString().split('T')[0]
+          : ''
+      );
+      setProbationMonths(candidate?.offerDetails?.probationMonths || 3);
+      setAllowances(
+        Array.isArray(candidate?.offerDetails?.allowances) && candidate.offerDetails.allowances.length > 0
+          ? candidate.offerDetails.allowances.map((a) => ({
+              name: a.name,
+              amountPkr: String((a.amountPaisa || 0) / 100)
+            }))
+          : []
+      );
+      setErrorMsg('');
+    }
+  }, [isOpen, candidate?._id]);
 
   if (!isOpen || !candidate) return null;
 
@@ -49,8 +71,18 @@ export const OfferLetterModal = ({ isOpen, onClose, candidate }) => {
     setErrorMsg('');
 
     const baseSal = Number(baseSalaryPkr);
-    if (isNaN(baseSal) || baseSal <= 0) {
-      setErrorMsg('Please enter a valid monthly base salary in PKR.');
+    if (!baseSalaryPkr || isNaN(baseSal) || baseSal <= 0) {
+      setErrorMsg('Please enter a valid monthly base salary in PKR (must be greater than 0).');
+      return;
+    }
+
+    const todayStr = new Date().toISOString().split('T')[0];
+    if (!joiningDate) {
+      setErrorMsg('Please select a proposed joining date.');
+      return;
+    }
+    if (joiningDate < todayStr) {
+      setErrorMsg('Proposed joining date cannot be in the past.');
       return;
     }
 
@@ -116,6 +148,8 @@ export const OfferLetterModal = ({ isOpen, onClose, candidate }) => {
               </label>
               <input
                 type="number"
+                min="1"
+                placeholder="e.g. 250000"
                 value={baseSalaryPkr}
                 onChange={(e) => setBaseSalaryPkr(e.target.value)}
                 required
@@ -129,6 +163,7 @@ export const OfferLetterModal = ({ isOpen, onClose, candidate }) => {
               </label>
               <input
                 type="date"
+                min={new Date().toISOString().split('T')[0]}
                 value={joiningDate}
                 onChange={(e) => setJoiningDate(e.target.value)}
                 required
@@ -195,7 +230,7 @@ export const OfferLetterModal = ({ isOpen, onClose, candidate }) => {
 
           <div className="flex items-center justify-between pt-4 border-t border-slate-100 dark:border-[#1A3125]">
             <a
-              href={`${getApiBaseUrl()}/recruitment/candidates/${candidate._id}/offer/pdf${accessToken ? `?token=${accessToken}` : ''}`}
+              href={`${getApiBaseUrl()}/recruitment/candidates/${candidate._id}/offer/pdf?preview=true&salaryPkr=${encodeURIComponent(baseSalaryPkr || '0')}&joiningDate=${encodeURIComponent(joiningDate || '')}&probation=${encodeURIComponent(String(probationMonths || 3))}${accessToken ? `&token=${accessToken}` : ''}`}
               target="_blank"
               rel="noreferrer"
               className="text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-white flex items-center gap-1.5"

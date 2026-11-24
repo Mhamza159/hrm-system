@@ -133,7 +133,7 @@ export const createHoliday = asyncHandler(async (req, res) => {
  * GET /api/v1/holidays
  */
 export const getHolidays = asyncHandler(async (req, res) => {
-  const holidays = await leaveService.getHolidays(req.query);
+  const holidays = await leaveService.getHolidays(req.query, req.user);
   res.status(200).json({
     success: true,
     statusCode: 200,

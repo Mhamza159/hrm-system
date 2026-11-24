@@ -453,6 +453,7 @@ export const assignAsset = async ({ id, employeeId, assignedDate, notes = '', co
   }
 
   const prev = existingAsset.toObject();
+  const newAssignmentId = new mongoose.Types.ObjectId();
 
   // Atomic conditional update to guard against concurrency races
   const asset = await Asset.findOneAndUpdate(
@@ -464,10 +465,12 @@ export const assignAsset = async ({ id, employeeId, assignedDate, notes = '', co
     {
       $set: {
         assignedTo: employee._id,
+        currentAssignmentId: newAssignmentId,
         status: 'assigned'
       },
       $push: {
         history: {
+          _id: newAssignmentId,
           action: 'assigned',
           employeeId: employee._id,
           performedBy: user._id,
@@ -548,6 +551,7 @@ export const returnAsset = async ({ id, returnDate, condition = 'good', notes = 
     {
       $set: {
         assignedTo: null,
+        currentAssignmentId: null,
         status: 'available',
         hasOpenIssue: false
       },
@@ -785,7 +789,26 @@ export const getMyAssets = async ({ user }) => {
     .sort({ createdAt: -1 })
     .lean();
 
-  return assets;
+  const populatedAssets = assets.map((asset) => {
+    const activeAssignmentId = asset.currentAssignmentId ||
+      asset.history?.filter((h) => h.action === 'assigned' && String(h.employeeId) === String(employeeId)).pop()?._id;
+
+    const hasReportedIssueInCycle = Boolean(
+      asset.issues && asset.issues.some((issue) => {
+        if (issue.assignmentId && activeAssignmentId) {
+          return String(issue.assignmentId) === String(activeAssignmentId);
+        }
+        return String(issue.reportedBy) === String(employeeId);
+      })
+    );
+
+    return {
+      ...asset,
+      hasReportedIssueInCycle
+    };
+  });
+
+  return populatedAssets;
 };
 
 /**
@@ -810,10 +833,35 @@ export const reportAssetIssue = async ({ id, issueData, user, ipAddress, userAge
     throw new ApiError(403, 'You can only report issues on assets currently assigned to you');
   }
 
+  // Resolve active assignment cycle
+  let activeAssignmentId = asset.currentAssignmentId;
+  if (!activeAssignmentId && asset.history && asset.history.length > 0) {
+    const lastAssign = asset.history
+      .filter((h) => h.action === 'assigned' && h.employeeId && h.employeeId.toString() === employeeId.toString())
+      .pop();
+    if (lastAssign) {
+      activeAssignmentId = lastAssign._id;
+    }
+  }
+
+  // Prevent duplicate issue reporting for the same assignment cycle
+  const hasAlreadyReportedForCycle = asset.issues && asset.issues.some((issue) => {
+    if (issue.assignmentId && activeAssignmentId) {
+      return issue.assignmentId.toString() === activeAssignmentId.toString();
+    }
+    // Fallback: if issue recorded by same employee during active assignment
+    return issue.reportedBy && issue.reportedBy.toString() === employeeId.toString();
+  });
+
+  if (hasAlreadyReportedForCycle) {
+    throw new ApiError(400, 'An issue has already been reported for your current asset assignment cycle. You cannot report multiple issues for the same assignment.');
+  }
+
   const prev = asset.toObject();
 
   const issueRecord = {
     reportedBy: employeeId,
+    assignmentId: activeAssignmentId || null,
     issueType: issueData.issueType,
     description: issueData.description.trim(),
     severity: issueData.severity || 'medium',
