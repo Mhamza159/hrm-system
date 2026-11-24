@@ -1,0 +1,82 @@
+/**
+ * @file team.routes.js
+ * @description Express Routes for Team Management Endpoints.
+ * 
+ * SPECIFICATION & SECURITY:
+ * - Module: M22 Project & Team Management (BUILD-GUIDE Section 23 · Phase 42)
+ * - Layer: Routing Layer (authenticate -> checkPermission -> validate -> controller)
+ */
+
+import { Router } from 'express';
+import { authenticate } from '../../middlewares/authenticate.js';
+import { checkPermission } from '../../middlewares/checkPermission.js';
+import { validate } from '../../middlewares/validate.js';
+import * as teamController from './team.controller.js';
+import {
+  createTeamSchema,
+  updateTeamSchema,
+  teamMembershipSchema,
+  archiveTeamSchema,
+  paramIdSchema
+} from './team.validation.js';
+
+export const teamRouter = Router();
+
+teamRouter.use(authenticate);
+
+teamRouter.get(
+  '/',
+  checkPermission('team.view'),
+  teamController.getTeams
+);
+
+teamRouter.post(
+  '/',
+  checkPermission('team.manage'),
+  validate(createTeamSchema),
+  teamController.createTeam
+);
+
+teamRouter.get(
+  '/:id',
+  checkPermission('team.view'),
+  validate(paramIdSchema),
+  teamController.getTeamById
+);
+
+teamRouter.patch(
+  '/:id',
+  checkPermission('team.manage'),
+  validate(updateTeamSchema),
+  teamController.updateTeam
+);
+
+teamRouter.post(
+  '/:id/membership',
+  checkPermission('team.manage'),
+  validate(teamMembershipSchema),
+  teamController.manageTeamMembership
+);
+
+teamRouter.patch(
+  '/:id/archive',
+  checkPermission('team.manage'),
+  validate(archiveTeamSchema),
+  teamController.archiveTeam
+);
+
+teamRouter.patch(
+  '/:id/restore',
+  checkPermission('team.manage'),
+  validate(paramIdSchema),
+  teamController.restoreTeam
+);
+
+teamRouter.get(
+  '/:id/dashboard',
+  checkPermission('team.view'),
+  validate(paramIdSchema),
+  teamController.getTeamDashboard
+);
+
+export default teamRouter;

@@ -777,6 +777,20 @@ export const PERMISSIONS_CATALOGUE = [
     description: 'Client portfolio, project charters, member assignments, weekly timesheets, utilization, and profitability.',
     actions: [
       {
+        action: 'team.view',
+        label: 'View Teams & Rosters',
+        description: 'View functional team charters, leaders, and member rosters according to scope.',
+        allowedScopes: ['own', 'team', 'department', 'all'],
+        defaultScope: 'own'
+      },
+      {
+        action: 'team.manage',
+        label: 'Manage Teams, Leaders & Members',
+        description: 'Create, edit, archive teams, assign team leaders, and manage member rosters.',
+        allowedScopes: ['department', 'all'],
+        defaultScope: 'department'
+      },
+      {
         action: 'project.view',
         label: 'View Projects & Clients',
         description: 'View corporate clients and project charters according to scope.',

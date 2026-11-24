@@ -77,6 +77,8 @@ import ExpenseReportsPage from './features/expenses/pages/ExpenseReportsPage.jsx
 import ReportsPage from './features/reports/pages/ReportsPage.jsx';
 import AuditLogsPage from './features/audit/pages/AuditLogsPage.jsx';
 import { ProjectsPage } from './features/projects/pages/ProjectsPage.jsx';
+import { TeamsPage } from './features/projects/pages/TeamsPage.jsx';
+import { TeamDetailPage } from './features/projects/pages/TeamDetailPage.jsx';
 import { MyTimesheetPage } from './features/projects/pages/MyTimesheetPage.jsx';
 import { TimesheetApprovalsPage } from './features/projects/pages/TimesheetApprovalsPage.jsx';
 import { TimesheetCompliancePage } from './features/projects/pages/TimesheetCompliancePage.jsx';
@@ -769,6 +771,24 @@ export default function App() {
             element={
               <ProtectedRoute requiredPermission="project.view" managerOnly={true}>
                 <ProjectsPage />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="projects/teams"
+            element={
+              <ProtectedRoute requiredPermission="team.view">
+                <TeamsPage />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="projects/teams/:id"
+            element={
+              <ProtectedRoute requiredPermission="team.view">
+                <TeamDetailPage />
               </ProtectedRoute>
             }
           />
