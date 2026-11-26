@@ -44,7 +44,10 @@ export const getTasks = asyncHandler(async (req, res) => {
 });
 
 export const getTaskById = asyncHandler(async (req, res) => {
-  const task = await taskService.getTaskById(req.params.id);
+  const task = await taskService.getTaskById(req.params.id, {
+    user: req.user,
+    scope: req.permissionScope || 'all'
+  });
 
   res.status(200).json({
     success: true,

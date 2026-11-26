@@ -17,6 +17,7 @@ import { Task } from '../../models/task.model.js';
 import { Project } from '../../models/project.model.js';
 import { Employee } from '../../models/employee.model.js';
 import { Team } from '../../models/team.model.js';
+import { Timesheet } from '../../models/timesheet.model.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { recordAuditLog } from '../../services/audit.service.js';
 import { broadcastCacheInvalidation } from '../../services/socket.service.js';
@@ -304,29 +305,85 @@ export const getTasks = async ({ query = {}, user, scope = 'all' }) => {
 // =========================================================================
 // 3. GET TASK BY ID
 // =========================================================================
-export const getTaskById = async (id) => {
+export const getTaskById = async (id, { user, scope = 'all' } = {}) => {
   const task = await Task.findOne({ _id: id, isDeleted: false })
     .populate({
       path: 'projectId',
       select: 'name code status clientId departmentId teamId managerId',
       populate: [
         { path: 'clientId', select: 'name companyName' },
-        { path: 'departmentId', select: 'name' },
+        { path: 'departmentId', select: 'name code' },
         { path: 'managerId', select: 'name email' }
       ]
     })
-    .populate('milestoneId', 'name code dueDate status progress')
-    .populate('dependencies.taskId', 'title taskCode status priority dueDate')
-    .populate('assigneeIds', 'name employeeCode email designationId')
-    .populate('subtasks.assigneeId', 'name employeeCode')
-    .populate('subtasks.completedBy', 'name employeeCode')
-    .populate('reporterId', 'name email')
+    .populate('milestoneId', 'name code dueDate status progress deliverables')
+    .populate('dependencies.taskId', 'title taskCode status priority dueDate progress')
+    .populate({
+      path: 'assigneeIds',
+      select: 'name employeeCode email avatar designationId departmentId userId',
+      populate: [
+        { path: 'designationId', select: 'title code' },
+        { path: 'departmentId', select: 'name code' }
+      ]
+    })
+    .populate('subtasks.assigneeId', 'name employeeCode avatar')
+    .populate('subtasks.completedBy', 'name employeeCode avatar')
+    .populate('reporterId', 'name email avatar')
     .populate('approvedBy', 'name email')
     .lean();
 
   if (!task) {
     throw new ApiError(404, 'Task not found or has been deleted');
   }
+
+  // CASL / PBAC Record-Level Authorization
+  if (user && scope !== 'all' && !user.roles?.includes('Super Admin')) {
+    if (scope === 'own') {
+      const empId = await resolveEmployeeId(user);
+      const isAssignee = task.assigneeIds?.some((a) => (a._id || a).toString() === empId?.toString());
+      const isReporter = (task.reporterId?._id || task.reporterId)?.toString() === user._id?.toString();
+      const isSubtaskAssignee = task.subtasks?.some((s) => (s.assigneeId?._id || s.assigneeId)?.toString() === empId?.toString());
+      if (!isAssignee && !isReporter && !isSubtaskAssignee) {
+        throw new ApiError(403, 'You do not have permission to view this task');
+      }
+    } else if (scope === 'department') {
+      const emp = await Employee.findOne({ userId: user._id, isDeleted: false }).select('departmentId').lean();
+      const taskDeptId = task.projectId?.departmentId?._id || task.projectId?.departmentId;
+      if (emp?.departmentId && taskDeptId && emp.departmentId.toString() !== taskDeptId.toString()) {
+        throw new ApiError(403, 'You do not have permission to view tasks outside your department');
+      }
+    } else if (scope === 'team') {
+      const empId = await resolveEmployeeId(user);
+      let userTeamIds = [];
+      if (empId) {
+        const teams = await Team.find({
+          $or: [{ leaderId: empId }, { 'members.employeeId': empId }],
+          isDeleted: false
+        }).select('_id').lean();
+        userTeamIds = teams.map((t) => t._id.toString());
+      }
+      const taskTeamId = task.projectId?.teamId?.toString();
+      const isAssignee = task.assigneeIds?.some((a) => (a._id || a).toString() === empId?.toString());
+      if (!isAssignee && (!taskTeamId || !userTeamIds.includes(taskTeamId))) {
+        throw new ApiError(403, 'You do not have permission to view tasks outside your team');
+      }
+    }
+  }
+
+  // Populate Timesheet logs summary logged against this task
+  const timesheetEntries = await Timesheet.find({ taskId: task._id, isDeleted: { $ne: true } })
+    .populate('employeeId', 'name employeeCode avatar')
+    .sort({ date: -1 })
+    .lean();
+
+  task.timesheets = {
+    totalHours: timesheetEntries.reduce((acc, t) => acc + (t.hours || 0), 0),
+    approvedHours: timesheetEntries.filter((t) => t.status === 'approved').reduce((acc, t) => acc + (t.hours || 0), 0),
+    pendingHours: timesheetEntries.filter((t) => t.status === 'submitted').reduce((acc, t) => acc + (t.hours || 0), 0),
+    draftHours: timesheetEntries.filter((t) => t.status === 'draft').reduce((acc, t) => acc + (t.hours || 0), 0),
+    entries: timesheetEntries
+  };
+
   return task;
 };
 
