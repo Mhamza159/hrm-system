@@ -25,7 +25,8 @@ import { recalculateProjectProgress } from './project.service.js';
 import {
   notifyTaskAssigned,
   notifyTaskReviewRequested,
-  notifyTaskApprovalDecision
+  notifyTaskApprovalDecision,
+  notifyTaskStatusChanged
 } from './projectNotification.service.js';
 import {
   validateNoCircularDependency,
@@ -394,11 +395,46 @@ export const updateTask = async ({ id, updateData, user, scope = 'all', ipAddres
   const task = await Task.findOne({ _id: id, isDeleted: false });
   if (!task) throw new ApiError(404, 'Task not found');
 
-  if (scope === 'department') {
-    const project = await Project.findById(task.projectId).select('departmentId').lean();
-    const actorEmp = await Employee.findOne({ userId: user._id, isDeleted: false }).select('departmentId').lean();
-    if (!actorEmp?.departmentId || String(project?.departmentId) !== String(actorEmp.departmentId)) {
-      throw new ApiError(403, 'You can only modify tasks within your department');
+  const previousStatus = task.status;
+
+  // CASL / PBAC Record-Level Authorization
+  if (user && scope !== 'all' && !user.roles?.includes('Super Admin')) {
+    if (scope === 'own') {
+      const empId = await resolveEmployeeId(user);
+      const isAssignee = task.assigneeIds?.some((a) => (a._id || a).toString() === empId?.toString());
+      const isReporter = (task.reporterId?._id || task.reporterId)?.toString() === user._id?.toString();
+      if (!isAssignee && !isReporter) {
+        throw new ApiError(403, 'You do not have permission to modify this task');
+      }
+
+      // If actor is an assignee but not reporter, only permit status updates
+      const allowedKeys = ['status'];
+      const attemptedKeys = Object.keys(updateData);
+      const unauthorizedKeys = attemptedKeys.filter((k) => !allowedKeys.includes(k));
+      if (unauthorizedKeys.length > 0 && !isReporter) {
+        throw new ApiError(403, `Assignees can only update task status, not [${unauthorizedKeys.join(', ')}]`);
+      }
+    } else if (scope === 'department') {
+      const project = await Project.findById(task.projectId).select('departmentId').lean();
+      const actorEmp = await Employee.findOne({ userId: user._id, isDeleted: false }).select('departmentId').lean();
+      if (!actorEmp?.departmentId || String(project?.departmentId) !== String(actorEmp.departmentId)) {
+        throw new ApiError(403, 'You can only modify tasks within your department');
+      }
+    } else if (scope === 'team') {
+      const empId = await resolveEmployeeId(user);
+      let userTeamIds = [];
+      if (empId) {
+        const teams = await Team.find({
+          $or: [{ leaderId: empId }, { 'members.employeeId': empId }],
+          isDeleted: false
+        }).select('_id').lean();
+        userTeamIds = teams.map((t) => t._id.toString());
+      }
+      const project = await Project.findById(task.projectId).select('teamId').lean();
+      const isAssignee = task.assigneeIds?.some((a) => (a._id || a).toString() === empId?.toString());
+      if (!isAssignee && (!project?.teamId || !userTeamIds.includes(project.teamId.toString()))) {
+        throw new ApiError(403, 'You can only modify tasks within your team');
+      }
     }
   }
 
@@ -435,15 +471,16 @@ export const updateTask = async ({ id, updateData, user, scope = 'all', ipAddres
   }
 
   // Predecessor completion guard on status completion
-  if (updateData.status === 'completed') {
+  if (updateData.status === 'completed' && previousStatus !== 'completed') {
     await validatePredecessorsCompleted(task);
   }
 
   // Handle requiresApproval gate if transitioning to completed
+  let routedToReview = false;
   if (updateData.status === 'completed' && task.requiresApproval) {
-    // If not approved yet, put into 'in_review'
     if (!task.approvedAt) {
       updateData.status = 'in_review';
+      routedToReview = true;
     }
   }
 
@@ -457,20 +494,39 @@ export const updateTask = async ({ id, updateData, user, scope = 'all', ipAddres
     await recalculateMilestoneProgress(task.milestoneId);
   }
 
+  const statusChanged = updateData.status && updateData.status !== previousStatus;
+
+  // Dispatch notifications on status change
+  if (statusChanged) {
+    const populatedProject = await Project.findById(task.projectId).select('name code managerId').lean();
+    if (routedToReview) {
+      await notifyTaskReviewRequested({ task, project: populatedProject, actorUser: user });
+    } else {
+      await notifyTaskStatusChanged({
+        task,
+        previousStatus,
+        newStatus: task.status,
+        project: populatedProject,
+        actorUser: user
+      });
+    }
+  }
+
   await recordAuditLog({
     actorId: user._id,
-    action: 'UPDATE',
+    action: statusChanged ? 'STATUS_CHANGE' : 'UPDATE',
     resource: 'Task',
     resourceId: task._id,
-    description: `Updated task "${task.title}" (${task.taskCode})`,
+    description: statusChanged
+      ? `Moved task "${task.title}" (${task.taskCode}) from "${previousStatus}" to "${task.status}"`
+      : `Updated task "${task.title}" (${task.taskCode})`,
     ipAddress,
     userAgent
   });
 
   await recalculateProjectProgress(task.projectId);
 
-  broadcastCacheInvalidation({ entity: 'Task' });
-  broadcastCacheInvalidation({ entity: 'Project' });
+  broadcastCacheInvalidation(['Tasks', 'Projects', 'ProjectsDashboard', 'Dashboard']);
 
   return await getTaskById(task._id);
 };

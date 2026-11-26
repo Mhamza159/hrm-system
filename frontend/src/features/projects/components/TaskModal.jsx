@@ -577,7 +577,7 @@ export const TaskModal = ({ isOpen, onClose, task = null, initialProjectId = '' 
                           key={emp._id}
                           className="inline-flex items-center gap-1.5 pl-1.5 pr-2 py-1 rounded-xl bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-700/60 text-xs shadow-xs"
                         >
-                          <PersonAvatar name={emp.name} src={emp.avatar || emp.userId?.avatar} size="xs" />
+                          <PersonAvatar name={emp.name} src={emp.avatar || emp.userId?.avatar} size="xs" className="w-6 h-6 shrink-0" />
                           <span className="font-semibold text-slate-800 dark:text-white truncate max-w-[120px]">
                             {emp.name}
                           </span>

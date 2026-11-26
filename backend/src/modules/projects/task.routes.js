@@ -57,7 +57,7 @@ taskRouter.get(
 
 taskRouter.put(
   '/:id',
-  checkPermission('task.manage'),
+  checkPermission(['task.manage', 'task.view']),
   validate(updateTaskSchema),
   taskController.updateTask
 );

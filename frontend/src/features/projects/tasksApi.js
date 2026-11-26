@@ -51,7 +51,9 @@ export const tasksApi = baseApi.injectEndpoints({
       invalidatesTags: (result, error, { id }) => [
         { type: 'Tasks', id },
         { type: 'Tasks', id: 'LIST' },
-        { type: 'Projects', id: 'LIST' }
+        { type: 'Projects', id: 'LIST' },
+        { type: 'ProjectsDashboard', id: 'SUMMARY' },
+        'Dashboard'
       ]
     }),
 

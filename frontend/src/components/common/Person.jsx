@@ -10,10 +10,10 @@ import { RoleBadge } from './RoleBadge.jsx';
 import { cn } from '../../lib/utils.js';
 
 const SIZES = {
-  xs: 'h-6 w-6 text-[10px]',
-  sm: 'h-8 w-8 text-[11px]',
-  md: 'h-9 w-9 text-xs',
-  lg: 'h-11 w-11 text-sm',
+  xs: 'w-6 h-6 text-[10px]',
+  sm: 'w-8 h-8 text-[11px]',
+  md: 'w-9 h-9 text-xs',
+  lg: 'w-11 h-11 text-sm',
 };
 
 export const initialsOf = (name) =>
@@ -22,15 +22,27 @@ export const initialsOf = (name) =>
 export function PersonAvatar({ name, src, size = 'md', className }) {
   const [failed, setFailed] = useState(false);
   const sizeClass = SIZES[size] || SIZES.md;
-  const box = cn('shrink-0 rounded-full overflow-hidden inline-flex items-center justify-center', sizeClass, className);
 
   if (src && !failed) {
-    return <img src={src} alt="" onError={() => setFailed(true)} className={cn(box, 'object-cover ring-1 ring-[#EAECF0] dark:ring-[#1A3125] shrink-0')} />;
+    return (
+      <div className={cn('relative shrink-0 rounded-full overflow-hidden flex items-center justify-center', sizeClass, className)}>
+        <img
+          src={src}
+          alt={name || ''}
+          onError={() => setFailed(true)}
+          className="w-full h-full object-cover ring-1 ring-[#EAECF0] dark:ring-[#1A3125] shrink-0"
+        />
+      </div>
+    );
   }
   return (
     <span
       aria-hidden="true"
-      className={cn(box, 'flex items-center justify-center bg-emerald-50 font-semibold text-emerald-700 dark:bg-[#00C471]/15 dark:text-emerald-400')}
+      className={cn(
+        'shrink-0 rounded-full overflow-hidden inline-flex items-center justify-center bg-emerald-50 font-semibold text-emerald-700 dark:bg-[#00C471]/15 dark:text-emerald-400',
+        sizeClass,
+        className
+      )}
     >
       {initialsOf(name)}
     </span>

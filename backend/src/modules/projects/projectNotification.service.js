@@ -185,3 +185,57 @@ export const notifyUpcomingDeadlines = async () => {
 
   return { taskCount: upcomingTasks.length, alertCount };
 };
+
+/**
+ * 6. Notify assignees, reporter, and project manager when a task status changes.
+ */
+export const notifyTaskStatusChanged = async ({ task, previousStatus, newStatus, project, actorUser }) => {
+  if (previousStatus === newStatus) return;
+
+  const assigneeUserIds = await resolveUserIdsFromEmployees(task.assigneeIds || []);
+  const recipientUserIds = new Set(assigneeUserIds.map((u) => String(u)));
+
+  if (task.reporterId) {
+    recipientUserIds.add(String(task.reporterId._id || task.reporterId));
+  }
+
+  const managerUserId = project?.managerId?._id || project?.managerId;
+  if (managerUserId) {
+    recipientUserIds.add(String(managerUserId));
+  }
+
+  // Exclude the actor who moved the card
+  const actorIdStr = String(actorUser?._id || '');
+  recipientUserIds.delete(actorIdStr);
+
+  const prevLabel = previousStatus ? previousStatus.replace('_', ' ') : 'initial';
+  const newLabel = newStatus ? newStatus.replace('_', ' ') : 'updated';
+  const title = `Task Status Changed: ${task.title}`;
+  const message = `${actorUser?.name || 'A team member'} moved task "${task.title}" (${task.taskCode}) from "${prevLabel}" to "${newLabel}".`;
+
+  for (const uid of recipientUserIds) {
+    notify({
+      userId: uid,
+      type: 'project',
+      title,
+      message,
+      link: '/projects/tasks',
+      metadata: {
+        taskId: task._id,
+        projectId: task.projectId,
+        previousStatus,
+        newStatus
+      },
+      priority: newStatus === 'completed' || newStatus === 'in_review' ? 'high' : 'normal'
+    }).catch(() => {});
+  }
+
+  emitToProject(task.projectId, 'task:status_changed', {
+    taskId: task._id,
+    taskCode: task.taskCode,
+    previousStatus,
+    newStatus,
+    updatedBy: actorUser?._id
+  });
+};
+
