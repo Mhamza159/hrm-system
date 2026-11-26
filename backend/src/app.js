@@ -58,6 +58,8 @@ import { commentRouter } from './modules/projects/comment.routes.js';
 import { activityRouter } from './modules/projects/activity.routes.js';
 import { milestoneRouter } from './modules/projects/milestone.routes.js';
 import templateRouter from './modules/projects/template.routes.js';
+import analyticsRouter from './modules/projects/analytics.routes.js';
+import dataExchangeRouter from './modules/projects/dataExchange.routes.js';
 import recruitmentRoutes from './modules/recruitment/recruitment.routes.js';
 import chatbotRoutes from './modules/chatbot/chatbot.routes.js';
 import attritionRoutes from './modules/attrition/attrition.routes.js';
@@ -179,7 +181,9 @@ app.get('/api/v1/reports/eobi-compliance', authenticate, checkPermission('payrol
 app.get('/api/v1/reports/payroll-cost', authenticate, checkPermission('payroll.view', 'all'), payrollController.getDepartmentPayrollCostAnalytics);
 app.get('/api/v1/reports/leaves', authenticate, checkPermission('report.export', 'team'), leaveController.exportLeaveReport);
 app.use('/api/v1/clients', clientRouter);
+app.use('/api/v1/projects/analytics', analyticsRouter);
 app.use('/api/v1/projects/templates', templateRouter);
+app.use('/api/v1', dataExchangeRouter);
 app.use('/api/v1/projects', projectRouter);
 app.use('/api/v1/teams', teamRouter);
 app.use('/api/v1/tasks', taskRouter);

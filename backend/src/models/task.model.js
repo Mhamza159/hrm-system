@@ -172,6 +172,10 @@ const taskSchema = new mongoose.Schema(
       min: [0, 'Actual hours cannot be negative'],
       default: 0
     },
+    completedAt: {
+      type: Date,
+      default: null
+    },
     requiresApproval: {
       type: Boolean,
       default: false

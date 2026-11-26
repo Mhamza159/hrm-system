@@ -187,9 +187,11 @@ export function Sidebar({ isOpen = false, onClose }) {
       name: 'Projects & Timesheets',
       icon: FolderKanban,
       children: [
+        { name: 'Analytics & Dashboard', path: '/projects/dashboard', permission: 'project.view' },
         { name: 'Teams & Squads', path: '/projects/teams', permission: 'team.view' },
         { name: 'Tasks & Checklists', path: '/projects/tasks', permission: 'task.view' },
         { name: 'Projects Portfolio', path: '/projects', permission: 'project.view', managerOnly: true },
+        { name: 'Project Templates', path: '/projects/templates', permission: 'project.view' },
         { name: 'My Timesheet', path: '/timesheets/my', permission: 'timesheet.log', excludeSuperAdmin: true },
         { name: 'Timesheet Approvals', path: '/timesheets/approvals', permission: 'timesheet.approve' },
         { name: 'Timesheet Compliance', path: '/timesheets/compliance', permission: 'timesheet.compliance' },

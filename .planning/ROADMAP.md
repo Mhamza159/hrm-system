@@ -1622,7 +1622,7 @@ Plans:
 - [x] **Plan 42-09: Interactive Views: Kanban Board, Data Table, Calendar & Gantt Chart** (`.planning/phases/42-project-team-management-module/42-09-PLAN.md`)
 - [x] **Plan 42-10: Milestones, DAG Dependency Cycle Validation & Recurring Tasks** (`.planning/phases/42-project-team-management-module/42-10-PLAN.md`)
 - [x] **Plan 42-11: Reusable Project & Task Templates Infrastructure** (`.planning/phases/42-project-team-management-module/42-11-PLAN.md`)
-- [ ] **Plan 42-12: Executive 6-Widget Dashboard & Role-Scoped Import/Export Services** (`.planning/phases/42-project-team-management-module/42-12-PLAN.md`)
+- [x] **Plan 42-12: Executive 6-Widget Dashboard & Role-Scoped Import/Export Services** (`.planning/phases/42-project-team-management-module/42-12-PLAN.md`)
 - [ ] **Plan 42-13: Elvara Emerald UI/UX Polish, Centered Modals & Zero UI Leakage Enforcement** (`.planning/phases/42-project-team-management-module/42-13-PLAN.md`)
 - [ ] **Plan 42-14: Comprehensive Multi-Role E2E Verification Test Suite & Quality Audit** (`.planning/phases/42-project-team-management-module/42-14-PLAN.md`)
 
