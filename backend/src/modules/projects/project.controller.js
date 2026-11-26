@@ -263,6 +263,7 @@ export const logTimeEntry = asyncHandler(async (req, res) => {
   const timesheet = await projectService.logTimeEntry({
     employeeId: employee?._id || req.body.employeeId,
     projectId: req.body.projectId,
+    taskId: req.body.taskId || null,
     date: req.body.date,
     hours: req.body.hours,
     taskDescription: req.body.taskDescription,

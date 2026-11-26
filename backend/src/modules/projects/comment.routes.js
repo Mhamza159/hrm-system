@@ -26,7 +26,7 @@ export const commentRouter = Router();
 commentRouter.post(
   '/',
   authenticate,
-  checkPermission('comment.create', 'all'),
+  checkPermission('comment.create'),
   validate(createCommentSchema),
   commentController.createComment
 );
@@ -35,6 +35,7 @@ commentRouter.post(
 commentRouter.get(
   '/',
   authenticate,
+  checkPermission(['project.view', 'task.view', 'team.view']),
   validate(queryCommentsSchema),
   commentController.getComments
 );
@@ -43,6 +44,7 @@ commentRouter.get(
 commentRouter.get(
   '/:id',
   authenticate,
+  checkPermission(['project.view', 'task.view', 'team.view']),
   validate(paramIdSchema),
   commentController.getCommentById
 );
@@ -51,6 +53,7 @@ commentRouter.get(
 commentRouter.put(
   '/:id',
   authenticate,
+  checkPermission(['comment.create', 'project.manage', 'task.manage']),
   validate(updateCommentSchema),
   commentController.updateComment
 );
@@ -59,6 +62,7 @@ commentRouter.put(
 commentRouter.delete(
   '/:id',
   authenticate,
+  checkPermission(['comment.create', 'project.manage', 'task.manage', 'team.manage']),
   validate(paramIdSchema),
   commentController.deleteComment
 );

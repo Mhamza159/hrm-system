@@ -853,7 +853,7 @@ export default function App() {
           <Route
             path="reports/utilization"
             element={
-              <ProtectedRoute requiredPermission="report.utilization" managerOnly={true}>
+              <ProtectedRoute requiredPermission="report.utilization">
                 <UtilizationReportPage />
               </ProtectedRoute>
             }

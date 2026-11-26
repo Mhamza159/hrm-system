@@ -63,7 +63,7 @@ export const attachmentRouter = Router();
 attachmentRouter.post(
   '/upload',
   authenticate,
-  checkPermission('attachment.upload', 'all'),
+  checkPermission('attachment.upload'),
   upload.single('file'),
   validate(uploadAttachmentSchema),
   attachmentController.uploadAttachment
@@ -73,7 +73,7 @@ attachmentRouter.post(
 attachmentRouter.post(
   '/:id/version',
   authenticate,
-  checkPermission('attachment.upload', 'all'),
+  checkPermission('attachment.upload'),
   upload.single('file'),
   validate(newVersionSchema),
   attachmentController.uploadNewVersion
@@ -83,6 +83,7 @@ attachmentRouter.post(
 attachmentRouter.get(
   '/',
   authenticate,
+  checkPermission(['project.view', 'task.view', 'team.view']),
   validate(queryAttachmentsSchema),
   attachmentController.getAttachments
 );
@@ -91,6 +92,7 @@ attachmentRouter.get(
 attachmentRouter.get(
   '/:id',
   authenticate,
+  checkPermission(['project.view', 'task.view', 'team.view']),
   validate(paramIdSchema),
   attachmentController.getAttachmentById
 );
@@ -99,6 +101,7 @@ attachmentRouter.get(
 attachmentRouter.delete(
   '/:id',
   authenticate,
+  checkPermission(['attachment.upload', 'project.manage', 'task.manage', 'team.manage']),
   validate(paramIdSchema),
   attachmentController.deleteAttachment
 );

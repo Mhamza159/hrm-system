@@ -148,6 +148,7 @@ export const assignProjectMembersSchema = z.object({
 export const logTimesheetSchema = z.object({
   body: z.object({
     projectId: objectIdSchema,
+    taskId: objectIdSchema.nullable().optional(),
     date: z.string().refine((val) => !isNaN(Date.parse(val)), { message: 'Invalid calendar date format' }),
     hours: z
       .number()

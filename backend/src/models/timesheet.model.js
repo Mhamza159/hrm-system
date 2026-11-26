@@ -22,6 +22,12 @@ const timesheetSchema = new mongoose.Schema(
       ref: 'Project',
       required: [true, 'Project reference is required for timesheet log']
     },
+    taskId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Task',
+      default: null,
+      index: true
+    },
     date: {
       type: Date,
       required: [true, 'Work date is required']

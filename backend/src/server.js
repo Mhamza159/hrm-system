@@ -20,6 +20,7 @@ import { initAssetExpiryJob } from './jobs/assetExpiry.job.js';
 import { initDeactivationJob } from './jobs/deactivate.job.js';
 import { initAttritionJob } from './jobs/attritionScore.job.js';
 import { initCelebrationsJob } from './jobs/celebrations.job.js';
+import { initProjectAutomationJob } from './jobs/projectAutomation.job.js';
 import { seedRolesAndAdmin } from './seed/roles.seed.js';
 
 const startServer = async () => {
@@ -43,6 +44,7 @@ const startServer = async () => {
     initDeactivationJob();
     initAttritionJob();
     initCelebrationsJob();
+    initProjectAutomationJob();
 
     // 5. Start HTTP & WebSocket Listener
     httpServer.listen(env.PORT, () => {

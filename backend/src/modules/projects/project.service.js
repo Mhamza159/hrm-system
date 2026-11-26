@@ -14,6 +14,7 @@
 
 import { Client } from '../../models/client.model.js';
 import { Project } from '../../models/project.model.js';
+import { Task } from '../../models/task.model.js';
 import { Timesheet } from '../../models/timesheet.model.js';
 import { Employee } from '../../models/employee.model.js';
 import { Department } from '../../models/department.model.js';
@@ -765,7 +766,7 @@ export const assignProjectMembers = async ({ projectId, members, user, ipAddress
 // ROW 22.3: TIMESHEET ENTRY & DAILY 24H CAP SERVICES
 // =========================================================================
 
-export const logTimeEntry = async ({ employeeId, projectId, date, hours, taskDescription, isBillable = true, user, ipAddress, userAgent }) => {
+export const logTimeEntry = async ({ employeeId, projectId, taskId = null, date, hours, taskDescription, isBillable = true, user, ipAddress, userAgent }) => {
   const targetDate = normalizeToUtcMidnight(date);
 
   // Guard: Cannot log time more than 7 days in the future
@@ -782,6 +783,12 @@ export const logTimeEntry = async ({ employeeId, projectId, date, hours, taskDes
   }
   if (project.status === 'completed' || project.status === 'archived') {
     throw new ApiError(400, `Cannot log time to a ${project.status} project`);
+  }
+  if (taskId) {
+    const linkedTask = await Task.findOne({ _id: taskId, projectId, isDeleted: false }).select('_id').lean();
+    if (!linkedTask) {
+      throw new ApiError(400, 'Selected task does not belong to the specified project');
+    }
   }
 
   // 2. Invariant Check: Member Roster Isolation (Row 22.2)
@@ -828,6 +835,7 @@ export const logTimeEntry = async ({ employeeId, projectId, date, hours, taskDes
       throw new ApiError(400, 'Approved timesheets are locked and cannot be modified');
     }
     timesheet.hours = hours;
+    timesheet.taskId = taskId;
     timesheet.taskDescription = taskDescription;
     timesheet.isBillable = isBillable;
     timesheet.status = 'draft'; // reset to draft on modification
@@ -836,6 +844,7 @@ export const logTimeEntry = async ({ employeeId, projectId, date, hours, taskDes
     timesheet = await Timesheet.create({
       employeeId,
       projectId,
+      taskId,
       date: targetDate,
       weekNumber,
       weekStartDate,

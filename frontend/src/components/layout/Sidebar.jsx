@@ -195,7 +195,7 @@ export function Sidebar({ isOpen = false, onClose }) {
         { name: 'My Timesheet', path: '/timesheets/my', permission: 'timesheet.log', excludeSuperAdmin: true },
         { name: 'Timesheet Approvals', path: '/timesheets/approvals', permission: 'timesheet.approve' },
         { name: 'Timesheet Compliance', path: '/timesheets/compliance', permission: 'timesheet.compliance' },
-        { name: 'Utilization Report', path: '/reports/utilization', permission: 'report.utilization', managerOnly: true },
+        { name: 'Utilization Report', path: '/reports/utilization', permission: 'report.utilization' },
         { name: 'Project Profitability', path: '/reports/profitability', permission: 'report.profitability' }
       ]
     },
