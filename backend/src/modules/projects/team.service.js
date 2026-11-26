@@ -41,9 +41,17 @@ const resolveDepartmentId = (user) => {
 // 1. TEAM CREATION
 // =========================================================================
 
-export const createTeam = async ({ teamData, user, ipAddress, userAgent }) => {
+export const createTeam = async ({ teamData, user, scope = 'all', ipAddress, userAgent }) => {
   const code = teamData.code.trim().toUpperCase();
   const name = teamData.name.trim();
+
+  // 0. PBAC Department Scope Guard for Department Managers
+  if (scope === 'department') {
+    const actorDeptId = resolveDepartmentId(user);
+    if (!actorDeptId || actorDeptId.toString() !== teamData.departmentId?.toString()) {
+      throw new ApiError(403, 'Forbidden: You can only charter teams within your own department.');
+    }
+  }
 
   // 1. Check duplicate code or name
   const existing = await Team.findOne({
@@ -68,6 +76,9 @@ export const createTeam = async ({ teamData, user, ipAddress, userAgent }) => {
   if (!leader) {
     throw new ApiError(400, 'Selected Team Leader must be an active, valid employee.');
   }
+  if (scope === 'department' && leader.departmentId?.toString() !== teamData.departmentId?.toString()) {
+    throw new ApiError(403, 'Forbidden: Team Leader must belong to your department.');
+  }
 
   // 4. Assemble members array with de-duplication
   const memberSet = new Set();
@@ -91,26 +102,40 @@ export const createTeam = async ({ teamData, user, ipAddress, userAgent }) => {
     reason: 'Designated as Team Leader'
   });
 
-  if (Array.isArray(teamData.members)) {
+  if (Array.isArray(teamData.members) && teamData.members.length > 0) {
+    const requestedMemberIds = teamData.members.map((m) => m.employeeId).filter(Boolean);
+    const validEmployees = await Employee.find({
+      _id: { $in: requestedMemberIds },
+      isDeleted: false,
+      status: 'Active'
+    }).select('_id departmentId').lean();
+    const validEmpMap = new Map(validEmployees.map((e) => [e._id.toString(), e]));
+
     for (const m of teamData.members) {
       const empIdStr = m.employeeId?.toString();
-      if (empIdStr && !memberSet.has(empIdStr)) {
-        memberSet.add(empIdStr);
-        members.push({
-          employeeId: m.employeeId,
-          role: m.role || 'Member',
-          joinedAt: new Date(),
-          status: 'active',
-          addedBy: user._id
-        });
-        membershipHistory.push({
-          employeeId: m.employeeId,
-          action: 'added',
-          changedBy: user._id,
-          date: new Date(),
-          reason: 'Initial team assignment'
-        });
+      if (!empIdStr || memberSet.has(empIdStr)) continue;
+      const empDoc = validEmpMap.get(empIdStr);
+      if (!empDoc) {
+        throw new ApiError(400, `Employee ${empIdStr} is inactive or does not exist.`);
       }
+      if (scope === 'department' && empDoc.departmentId?.toString() !== teamData.departmentId?.toString()) {
+        throw new ApiError(403, 'Forbidden: Cannot assign cross-department employees under department scope.');
+      }
+      memberSet.add(empIdStr);
+      members.push({
+        employeeId: m.employeeId,
+        role: m.role || 'Member',
+        joinedAt: new Date(),
+        status: 'active',
+        addedBy: user._id
+      });
+      membershipHistory.push({
+        employeeId: m.employeeId,
+        action: 'added',
+        changedBy: user._id,
+        date: new Date(),
+        reason: 'Initial team assignment'
+      });
     }
   }
 

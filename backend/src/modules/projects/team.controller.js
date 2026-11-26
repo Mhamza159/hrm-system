@@ -14,6 +14,7 @@ export const createTeam = asyncHandler(async (req, res) => {
   const team = await teamService.createTeam({
     teamData: req.body,
     user: req.user,
+    scope: req.permissionScope || 'all',
     ipAddress: req.ip,
     userAgent: req.get('user-agent')
   });
