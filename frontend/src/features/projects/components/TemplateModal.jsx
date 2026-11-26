@@ -26,8 +26,10 @@ import {
   useUpdateTemplateMutation
 } from '../templatesApi.js';
 import { toast } from 'sonner';
+import { useModalDismiss } from '../../../hooks/useModalDismiss.js';
 
 export const TemplateModal = ({ isOpen, onClose, template = null }) => {
+  useModalDismiss(isOpen, onClose);
   const isEditing = !!template;
   const [createTemplate, { isLoading: isCreating }] = useCreateTemplateMutation();
   const [updateTemplate, { isLoading: isUpdating }] = useUpdateTemplateMutation();
@@ -243,8 +245,14 @@ export const TemplateModal = ({ isOpen, onClose, template = null }) => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="relative w-full max-w-3xl max-h-[90vh] flex flex-col bg-[#0F111A] border border-[#1E2235] rounded-xl shadow-2xl text-slate-100 overflow-hidden">
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-200"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="relative w-full max-w-3xl max-h-[90vh] flex flex-col bg-[#0F111A] border border-[#1E2235] rounded-xl shadow-2xl text-slate-100 overflow-hidden"
+      >
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-[#1E2235] bg-[#161926]/50">
           <div className="flex items-center gap-2.5">

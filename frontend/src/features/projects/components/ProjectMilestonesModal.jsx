@@ -9,17 +9,25 @@
 import React from 'react';
 import { X, Flag } from 'lucide-react';
 import { ProjectMilestonesTab } from './ProjectMilestonesTab.jsx';
+import { useModalDismiss } from '../../../hooks/useModalDismiss.js';
 
 export const ProjectMilestonesModal = ({
   isOpen,
   onClose,
   project
 }) => {
+  useModalDismiss(isOpen && Boolean(project), onClose);
   if (!isOpen || !project) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150">
-      <div className="relative w-full max-w-2xl rounded-2xl border border-border bg-card shadow-2xl overflow-hidden flex flex-col max-h-[85vh]">
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="relative w-full max-w-2xl rounded-2xl border border-border bg-card shadow-2xl overflow-hidden flex flex-col max-h-[85vh]"
+      >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-border/80 px-6 py-4 bg-muted/20">
           <div className="flex items-center gap-2.5">

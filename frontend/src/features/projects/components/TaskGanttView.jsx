@@ -92,7 +92,7 @@ export const TaskGanttView = ({
       case 'in_progress':
         return 'from-blue-600 to-cyan-500 border-blue-500/50';
       case 'in_review':
-        return 'from-purple-600 to-pink-500 border-purple-500/50';
+        return 'from-amber-500 to-emerald-500 border-amber-500/50';
       case 'blocked':
         return 'from-rose-600 to-red-500 border-rose-500/50';
       default:

@@ -19,8 +19,10 @@ import {
   Loader2
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { useModalDismiss } from '../../../hooks/useModalDismiss.js';
 
 export function ProjectExportModal({ isOpen, onClose }) {
+  useModalDismiss(isOpen, onClose);
   const [entity, setEntity] = useState('projects'); // 'projects' | 'tasks'
   const [format, setFormat] = useState('xlsx'); // 'xlsx' | 'csv'
   const [status, setStatus] = useState('');
@@ -84,8 +86,14 @@ export function ProjectExportModal({ isOpen, onClose }) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150">
-      <div className="relative w-full max-w-lg rounded-2xl border border-slate-200 dark:border-[#1E2235] bg-white dark:bg-[#0F111A] shadow-2xl overflow-hidden">
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="relative w-full max-w-lg rounded-2xl border border-slate-200 dark:border-[#1E2235] bg-white dark:bg-[#0F111A] shadow-2xl overflow-hidden"
+      >
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-[#1E2235]">
           <div className="flex items-center gap-2.5">

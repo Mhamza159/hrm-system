@@ -105,7 +105,7 @@ export const TeamsPage = () => {
         <div className="flex items-center gap-2.5 self-end sm:self-auto">
           <RefreshButton onRefresh={refetch} isFetching={isFetching} />
 
-          <Can action="team.manage" subject="Team">
+          <Can I="team.manage" a="Team">
             <button
               type="button"
               onClick={() => {
@@ -236,7 +236,7 @@ export const TeamsPage = () => {
               : 'There are no archived teams in the historical ledger.'}
           </p>
           {activeTab === 'active' && (
-            <Can action="team.manage" subject="Team">
+            <Can I="team.manage" a="Team">
               <button
                 type="button"
                 onClick={() => {
@@ -348,7 +348,7 @@ export const TeamsPage = () => {
                             <ExternalLink className="w-3.5 h-3.5" />
                           </button>
 
-                          <Can action="team.manage" subject="Team">
+                          <Can I="team.manage" a="Team">
                             {team.status === 'active' ? (
                               <>
                                 <button

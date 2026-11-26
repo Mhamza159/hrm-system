@@ -167,7 +167,7 @@ export default function ProjectsDashboardPage() {
           </button>
 
           {/* Bulk Import Trigger (Super Admin & HR Manager Only) */}
-          <Can action="manage" subject="Project">
+          <Can I="project.manage" a="Project">
             <button
               type="button"
               onClick={() => setIsImportOpen(true)}

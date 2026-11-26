@@ -13,6 +13,7 @@ import {
   useSaveTaskAsTemplateMutation
 } from '../templatesApi.js';
 import { toast } from 'sonner';
+import { useModalDismiss } from '../../../hooks/useModalDismiss.js';
 
 export const SaveAsTemplateModal = ({
   isOpen,
@@ -21,6 +22,7 @@ export const SaveAsTemplateModal = ({
   targetId,
   defaultName = ''
 }) => {
+  useModalDismiss(isOpen, onClose);
   const [saveProject, { isLoading: isSavingProject }] = useSaveProjectAsTemplateMutation();
   const [saveTask, { isLoading: isSavingTask }] = useSaveTaskAsTemplateMutation();
   const isSaving = isSavingProject || isSavingTask;
@@ -61,26 +63,32 @@ export const SaveAsTemplateModal = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="relative w-full max-w-md bg-[#0F111A] border border-[#1E2235] rounded-xl shadow-2xl text-slate-100 overflow-hidden">
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-200"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="relative w-full max-w-md bg-white dark:bg-[#0F111A] border border-slate-200 dark:border-[#1E2235] rounded-xl shadow-2xl text-slate-900 dark:text-slate-100 overflow-hidden"
+      >
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-[#1E2235] bg-[#161926]/50">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 dark:border-[#1E2235] bg-slate-50/70 dark:bg-[#161926]/50">
           <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-lg bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+            <div className="p-2 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
               <BookmarkPlus className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-sm font-semibold text-slate-100">
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                 Save as {targetType === 'project' ? 'Project' : 'Task'} Template
               </h2>
-              <p className="text-[11px] text-slate-400">
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
                 Turn current work into an organization-wide blueprint
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="p-1 text-slate-400 transition-colors rounded-lg hover:text-slate-100 hover:bg-[#1E2235]"
+            className="p-1 text-slate-400 transition-colors rounded-lg hover:text-slate-700 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-[#1E2235]"
           >
             <X className="w-4 h-4" />
           </button>

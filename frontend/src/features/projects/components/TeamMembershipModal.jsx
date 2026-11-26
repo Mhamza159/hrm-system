@@ -22,8 +22,10 @@ import {
 import { useManageTeamMembershipMutation, useGetTeamByIdQuery } from '../teamsApi.js';
 import { useGetEmployeesQuery } from '../../employees/employeesApi.js';
 import { toast } from 'sonner';
+import { useModalDismiss } from '../../../hooks/useModalDismiss.js';
 
 export const TeamMembershipModal = ({ isOpen, onClose, teamId }) => {
+  useModalDismiss(isOpen, onClose);
   const [activeTab, setActiveTab] = useState('roster'); // 'roster' | 'add' | 'history'
 
   // Add Member State
@@ -122,9 +124,13 @@ export const TeamMembershipModal = ({ isOpen, onClose, teamId }) => {
     <div
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150"
+      onClick={onClose}
+      className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150"
     >
-      <div className="relative w-full max-w-2xl max-h-[calc(100vh-2.5rem)] flex flex-col rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden animate-in zoom-in-95 duration-200">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="relative w-full max-w-2xl max-h-[calc(100vh-2.5rem)] flex flex-col rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden animate-in zoom-in-95 duration-200"
+      >
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4.5 border-b border-slate-100 dark:border-slate-800 shrink-0 bg-white dark:bg-slate-900">
           <div className="flex items-center gap-3">

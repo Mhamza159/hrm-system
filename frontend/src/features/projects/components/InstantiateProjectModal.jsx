@@ -27,8 +27,10 @@ import { useGetDepartmentsQuery } from '../../departments/departmentsApi.js';
 import { useGetTeamsQuery } from '../teamsApi.js';
 import { useGetUsersQuery } from '../../auth/authApi.js';
 import { toast } from 'sonner';
+import { useModalDismiss } from '../../../hooks/useModalDismiss.js';
 
 export const InstantiateProjectModal = ({ isOpen, onClose, template }) => {
+  useModalDismiss(isOpen, onClose);
   const [instantiateProject, { isLoading: isSpawning }] = useInstantiateProjectMutation();
 
   const { data: clientsData } = useGetClientsQuery({}, { skip: !isOpen });
@@ -112,8 +114,14 @@ export const InstantiateProjectModal = ({ isOpen, onClose, template }) => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="relative w-full max-w-2xl max-h-[90vh] flex flex-col bg-[#0F111A] border border-[#1E2235] rounded-xl shadow-2xl text-slate-100 overflow-hidden">
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-200"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="relative w-full max-w-2xl max-h-[90vh] flex flex-col bg-[#0F111A] border border-[#1E2235] rounded-xl shadow-2xl text-slate-100 overflow-hidden"
+      >
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-[#1E2235] bg-[#161926]/50">
           <div className="flex items-center gap-2.5">

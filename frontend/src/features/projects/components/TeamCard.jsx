@@ -94,7 +94,7 @@ export const TeamCard = ({
                     Team Dashboard
                   </button>
 
-                  <Can action="team.manage" subject="Team">
+                  <Can I="team.manage" a="Team">
                     {!isArchived ? (
                       <>
                         <button

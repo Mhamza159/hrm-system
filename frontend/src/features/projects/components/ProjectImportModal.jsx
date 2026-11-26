@@ -26,8 +26,10 @@ import {
   useImportProjectsMutation,
   useImportTasksMutation
 } from '../projectsAnalyticsApi.js';
+import { useModalDismiss } from '../../../hooks/useModalDismiss.js';
 
 export function ProjectImportModal({ isOpen, onClose }) {
+  useModalDismiss(isOpen, onClose);
   const [entity, setEntity] = useState('projects'); // 'projects' | 'tasks'
   const [file, setFile] = useState(null);
   const [isDownloadingTemplate, setIsDownloadingTemplate] = useState(false);
@@ -130,8 +132,14 @@ export function ProjectImportModal({ isOpen, onClose }) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150">
-      <div className="relative w-full max-w-2xl rounded-2xl border border-slate-200 dark:border-[#1E2235] bg-white dark:bg-[#0F111A] shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="relative w-full max-w-2xl rounded-2xl border border-slate-200 dark:border-[#1E2235] bg-white dark:bg-[#0F111A] shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
+      >
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-[#1E2235] shrink-0">
           <div className="flex items-center gap-2.5">

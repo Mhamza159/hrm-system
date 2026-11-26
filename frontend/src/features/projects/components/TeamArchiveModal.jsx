@@ -7,10 +7,12 @@ import React, { useState } from 'react';
 import { X, Archive, AlertTriangle } from 'lucide-react';
 import { useArchiveTeamMutation } from '../teamsApi.js';
 import { toast } from 'sonner';
+import { useModalDismiss } from '../../../hooks/useModalDismiss.js';
 
 export const TeamArchiveModal = ({ isOpen, onClose, team }) => {
   const [reason, setReason] = useState('');
   const [archiveTeam, { isLoading }] = useArchiveTeamMutation();
+  useModalDismiss(isOpen && Boolean(team), onClose);
 
   if (!isOpen || !team) return null;
 
@@ -29,9 +31,13 @@ export const TeamArchiveModal = ({ isOpen, onClose, team }) => {
     <div
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150"
+      onClick={onClose}
+      className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150"
     >
-      <div className="relative w-full max-w-md rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl p-6 space-y-4 animate-in zoom-in-95 duration-200">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="relative w-full max-w-md rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl p-6 space-y-4 animate-in zoom-in-95 duration-200"
+      >
         <div className="flex items-center justify-between">
           <div className="w-10 h-10 rounded-2xl bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 flex items-center justify-center">
             <Archive className="w-5 h-5" />

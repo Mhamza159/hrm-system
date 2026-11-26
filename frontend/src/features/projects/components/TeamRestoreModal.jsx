@@ -7,9 +7,11 @@ import React from 'react';
 import { X, RotateCcw } from 'lucide-react';
 import { useRestoreTeamMutation } from '../teamsApi.js';
 import { toast } from 'sonner';
+import { useModalDismiss } from '../../../hooks/useModalDismiss.js';
 
 export const TeamRestoreModal = ({ isOpen, onClose, team }) => {
   const [restoreTeam, { isLoading }] = useRestoreTeamMutation();
+  useModalDismiss(isOpen && Boolean(team), onClose);
 
   if (!isOpen || !team) return null;
 
@@ -27,9 +29,13 @@ export const TeamRestoreModal = ({ isOpen, onClose, team }) => {
     <div
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150"
+      onClick={onClose}
+      className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150"
     >
-      <div className="relative w-full max-w-md rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl p-6 space-y-4 animate-in zoom-in-95 duration-200">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="relative w-full max-w-md rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl p-6 space-y-4 animate-in zoom-in-95 duration-200"
+      >
         <div className="flex items-center justify-between">
           <div className="w-10 h-10 rounded-2xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 flex items-center justify-center">
             <RotateCcw className="w-5 h-5" />

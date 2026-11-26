@@ -113,7 +113,7 @@ export const TeamDetailPage = () => {
         <div className="flex items-center gap-2.5">
           <RefreshButton onRefresh={refetch} isFetching={isFetching} />
 
-          <Can action="team.manage" subject="Team">
+          <Can I="team.manage" a="Team">
             <button
               type="button"
               onClick={() => setIsMembershipModalOpen(true)}

@@ -11,6 +11,7 @@ import React, { useState, useEffect } from 'react';
 import { X, Flag, Calendar, Hash, FileText, CheckCircle2 } from 'lucide-react';
 import { useCreateMilestoneMutation, useUpdateMilestoneMutation } from '../milestonesApi.js';
 import { toast } from 'sonner';
+import { useModalDismiss } from '../../../hooks/useModalDismiss.js';
 
 export const MilestoneModal = ({
   isOpen,
@@ -18,6 +19,7 @@ export const MilestoneModal = ({
   projectId,
   milestone = null
 }) => {
+  useModalDismiss(isOpen, onClose);
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
   const [description, setDescription] = useState('');
@@ -96,8 +98,14 @@ export const MilestoneModal = ({
   const isSubmitting = isCreating || isUpdating;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150">
-      <div className="relative w-full max-w-lg rounded-2xl border border-border bg-card shadow-2xl overflow-hidden flex flex-col">
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="relative w-full max-w-lg rounded-2xl border border-border bg-card shadow-2xl overflow-hidden flex flex-col"
+      >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-border/80 px-6 py-4 bg-muted/20">
           <div className="flex items-center gap-2.5">

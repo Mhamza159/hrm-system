@@ -16,6 +16,7 @@ import {
   Clock,
   ArrowRight
 } from 'lucide-react';
+import { useModalDismiss } from '../../../hooks/useModalDismiss.js';
 
 export const TaskCalendarDayModal = ({
   isOpen,
@@ -24,6 +25,7 @@ export const TaskCalendarDayModal = ({
   tasks = [],
   onSelectTask
 }) => {
+  useModalDismiss(isOpen && Boolean(date), onClose);
   if (!isOpen || !date) return null;
 
   const formattedDate = new Date(date).toLocaleDateString(undefined, {
@@ -69,8 +71,14 @@ export const TaskCalendarDayModal = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150">
-      <div className="relative w-full max-w-lg rounded-2xl border border-border bg-card shadow-2xl overflow-hidden flex flex-col max-h-[85vh]">
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="relative w-full max-w-lg rounded-2xl border border-border bg-card shadow-2xl overflow-hidden flex flex-col max-h-[85vh]"
+      >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-border/80 px-6 py-4 bg-muted/20">
           <div className="flex items-center gap-2.5">
