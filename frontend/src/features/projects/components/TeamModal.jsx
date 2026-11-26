@@ -18,7 +18,8 @@ import {
   AlertCircle,
   RefreshCw,
   UserMinus,
-  ShieldCheck
+  ShieldCheck,
+  Crown
 } from 'lucide-react';
 import { useCreateTeamMutation, useUpdateTeamMutation } from '../teamsApi.js';
 import { useGetDepartmentsQuery } from '../../departments/departmentsApi.js';
@@ -68,7 +69,10 @@ export const TeamModal = ({ isOpen, onClose, team = null }) => {
     },
     { skip: !isOpen }
   );
-  const eligibleEmployees = extractArray(empRes);
+  const eligibleEmployees = useMemo(() => {
+    const arr = extractArray(empRes);
+    return Array.isArray(arr) ? arr : [];
+  }, [empRes]);
 
   const [createTeam, { isLoading: isCreating }] = useCreateTeamMutation();
   const [updateTeam, { isLoading: isUpdating }] = useUpdateTeamMutation();

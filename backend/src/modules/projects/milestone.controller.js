@@ -15,6 +15,7 @@ export const createMilestone = asyncHandler(async (req, res) => {
     projectId: req.params.projectId,
     milestoneData: req.body,
     user: req.user,
+    scope: req.permissionScope || 'all',
     ipAddress: req.ip,
     userAgent: req.get('user-agent')
   });
@@ -29,7 +30,9 @@ export const createMilestone = asyncHandler(async (req, res) => {
 
 export const getMilestones = asyncHandler(async (req, res) => {
   const milestones = await milestoneService.getMilestones({
-    projectId: req.params.projectId
+    projectId: req.params.projectId,
+    user: req.user,
+    scope: req.permissionScope || 'all'
   });
 
   res.status(200).json({
@@ -56,6 +59,7 @@ export const updateMilestone = asyncHandler(async (req, res) => {
     id: req.params.id,
     updateData: req.body,
     user: req.user,
+    scope: req.permissionScope || 'all',
     ipAddress: req.ip,
     userAgent: req.get('user-agent')
   });
@@ -72,6 +76,7 @@ export const deleteMilestone = asyncHandler(async (req, res) => {
   const result = await milestoneService.deleteMilestone({
     id: req.params.id,
     user: req.user,
+    scope: req.permissionScope || 'all',
     ipAddress: req.ip,
     userAgent: req.get('user-agent')
   });

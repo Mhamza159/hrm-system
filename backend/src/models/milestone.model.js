@@ -39,9 +39,25 @@ const milestoneSchema = new mongoose.Schema(
       required: [true, 'Project reference is required'],
       index: true
     },
+    ownerId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Employee',
+      default: null,
+      index: true
+    },
+    startDate: {
+      type: Date,
+      default: null
+    },
     dueDate: {
       type: Date,
       required: [true, 'Target due date is required'],
+      index: true
+    },
+    priority: {
+      type: String,
+      enum: ['low', 'medium', 'high', 'urgent'],
+      default: 'medium',
       index: true
     },
     status: {
@@ -63,6 +79,35 @@ const milestoneSchema = new mongoose.Schema(
       min: [0, 'Progress cannot be negative'],
       max: [100, 'Progress cannot exceed 100 percent'],
       default: 0
+    },
+    deliverables: {
+      type: [
+        {
+          title: {
+            type: String,
+            required: [true, 'Deliverable title is required'],
+            trim: true
+          },
+          isCompleted: {
+            type: Boolean,
+            default: false
+          },
+          completedAt: {
+            type: Date,
+            default: null
+          }
+        }
+      ],
+      default: []
+    },
+    dependencies: {
+      type: [
+        {
+          type: mongoose.Schema.Types.ObjectId,
+          ref: 'Milestone'
+        }
+      ],
+      default: []
     },
     isDeleted: {
       type: Boolean,
