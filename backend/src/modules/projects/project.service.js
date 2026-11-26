@@ -236,17 +236,30 @@ export const generateProjectCode = async () => {
   return `${prefix}${String(seq).padStart(3, '0')}`;
 };
 
-export const createProject = async ({ projectData, user, ipAddress, userAgent }) => {
+export const createProject = async ({ projectData, user, scope = 'all', ipAddress, userAgent }) => {
   let projectCode = projectData.code ? projectData.code.trim().toUpperCase() : '';
   if (!projectCode) {
     projectCode = await generateProjectCode();
   }
 
-  const [clientExists, departmentExists, existingCode, teamExists] = await Promise.all([
+  let actorDepartmentId = null;
+  if (scope === 'department') {
+    const actorEmp = await Employee.findOne({ userId: user._id, isDeleted: false }).select('departmentId').lean();
+    if (!actorEmp?.departmentId) {
+      throw new ApiError(403, 'Department-scoped user has no assigned department');
+    }
+    actorDepartmentId = String(actorEmp.departmentId);
+    if (String(projectData.departmentId) !== actorDepartmentId) {
+      throw new ApiError(403, 'You can only create projects within your own department');
+    }
+  }
+
+  const [clientExists, departmentExists, existingCode, teamExists, managerExists] = await Promise.all([
     Client.findOne({ _id: projectData.clientId, isDeleted: false }),
     Department.findOne({ _id: projectData.departmentId, isDeleted: false }),
     Project.findOne({ code: projectCode, isDeleted: false }),
-    projectData.teamId ? Team.findOne({ _id: projectData.teamId, isDeleted: false }) : Promise.resolve(null)
+    projectData.teamId ? Team.findOne({ _id: projectData.teamId, isDeleted: false }) : Promise.resolve(null),
+    User.findOne({ _id: projectData.managerId, isDeleted: { $ne: true } }).select('_id isActive').lean()
   ]);
 
   if (!clientExists) {
@@ -258,8 +271,52 @@ export const createProject = async ({ projectData, user, ipAddress, userAgent })
   if (projectData.teamId && !teamExists) {
     throw new ApiError(404, 'Selected squad/team does not exist or has been deleted');
   }
+  if (scope === 'department' && teamExists && String(teamExists.departmentId) !== actorDepartmentId) {
+    throw new ApiError(403, 'Cannot assign a team from another department');
+  }
+  if (!managerExists || managerExists.isActive === false) {
+    throw new ApiError(400, 'Selected project manager does not exist or is inactive');
+  }
   if (existingCode) {
     throw new ApiError(409, `Project with code "${projectCode}" already exists`);
+  }
+
+  const normalizedStart = projectData.startDate ? normalizeToUtcMidnight(projectData.startDate) : null;
+  const normalizedEnd = projectData.endDate ? normalizeToUtcMidnight(projectData.endDate) : null;
+  if (normalizedStart && normalizedEnd && normalizedEnd < normalizedStart) {
+    throw new ApiError(400, 'End date cannot be earlier than start date');
+  }
+
+  // Validate & deduplicate initial project members if provided
+  let initialMembers = [];
+  if (Array.isArray(projectData.members) && projectData.members.length > 0) {
+    const memberIds = projectData.members.map((m) => m.employeeId);
+    const activeEmployees = await Employee.find({
+      _id: { $in: memberIds },
+      status: 'Active',
+      isDeleted: false
+    }).select('_id departmentId').lean();
+
+    if (activeEmployees.length !== new Set(memberIds.map(String)).size) {
+      throw new ApiError(400, 'One or more assigned employees do not exist or are not active');
+    }
+    if (scope === 'department') {
+      const crossDept = activeEmployees.some((e) => String(e.departmentId) !== actorDepartmentId);
+      if (crossDept) {
+        throw new ApiError(403, 'Cannot assign employees from another department');
+      }
+    }
+
+    const uniqueMemberMap = new Map();
+    for (const m of projectData.members) {
+      uniqueMemberMap.set(String(m.employeeId), {
+        employeeId: m.employeeId,
+        projectRole: m.projectRole || 'Developer',
+        customHourlyRatePaisa: m.customHourlyRatePaisa || 0,
+        joinedAt: new Date()
+      });
+    }
+    initialMembers = Array.from(uniqueMemberMap.values());
   }
 
   const assignmentHistory = [];
@@ -277,8 +334,20 @@ export const createProject = async ({ projectData, user, ipAddress, userAgent })
   const project = await Project.create({
     ...projectData,
     code: projectCode,
+    currency: projectData.currency || clientExists.currency || 'PKR',
+    startDate: normalizedStart,
+    endDate: normalizedEnd,
+    members: initialMembers,
     assignmentHistory
   });
+
+  if (initialMembers.length > 0) {
+    notifyProjectMembersAssigned({
+      project,
+      memberEmployeeIds: initialMembers.map((m) => m.employeeId),
+      actorUser: user
+    }).catch(() => {});
+  }
 
   await recordAuditLog({
     actorId: user._id,
@@ -471,10 +540,20 @@ export const getProjectById = async (id) => {
   return project;
 };
 
-export const updateProject = async ({ id, updateData, user, ipAddress, userAgent }) => {
+export const updateProject = async ({ id, updateData, user, scope = 'all', ipAddress, userAgent }) => {
   const project = await Project.findOne({ _id: id, isDeleted: false });
   if (!project) {
     throw new ApiError(404, 'Project not found');
+  }
+
+  if (scope === 'department') {
+    const actorEmp = await Employee.findOne({ userId: user._id, isDeleted: false }).select('departmentId').lean();
+    if (!actorEmp?.departmentId || String(project.departmentId) !== String(actorEmp.departmentId)) {
+      throw new ApiError(403, 'You can only update projects within your own department');
+    }
+    if (updateData.departmentId && String(updateData.departmentId) !== String(actorEmp.departmentId)) {
+      throw new ApiError(403, 'Cannot move a project to another department');
+    }
   }
 
   if (updateData.code && updateData.code.toUpperCase() !== project.code) {
@@ -496,6 +575,24 @@ export const updateProject = async ({ id, updateData, user, ipAddress, userAgent
     const department = await Department.findOne({ _id: updateData.departmentId, isDeleted: false });
     if (!department) throw new ApiError(404, 'Selected department does not exist');
   }
+  if (updateData.managerId) {
+    const manager = await User.findOne({ _id: updateData.managerId, isDeleted: { $ne: true } }).select('_id isActive').lean();
+    if (!manager || manager.isActive === false) {
+      throw new ApiError(400, 'Selected project manager does not exist or is inactive');
+    }
+  }
+
+  const nextStart = updateData.startDate !== undefined
+    ? (updateData.startDate ? normalizeToUtcMidnight(updateData.startDate) : null)
+    : project.startDate;
+  const nextEnd = updateData.endDate !== undefined
+    ? (updateData.endDate ? normalizeToUtcMidnight(updateData.endDate) : null)
+    : project.endDate;
+  if (nextStart && nextEnd && nextEnd < nextStart) {
+    throw new ApiError(400, 'End date cannot be earlier than start date');
+  }
+  if (updateData.startDate !== undefined) updateData.startDate = nextStart;
+  if (updateData.endDate !== undefined) updateData.endDate = nextEnd;
 
   // Handle team assignment change inside generic update if teamId specified
   if (updateData.teamId !== undefined && String(updateData.teamId || '') !== String(project.teamId || '')) {

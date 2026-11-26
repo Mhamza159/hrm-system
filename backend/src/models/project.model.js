@@ -135,6 +135,11 @@ const projectSchema = new mongoose.Schema(
       enum: ['hourly', 'fixed', 'non_billable'],
       default: 'hourly'
     },
+    currency: {
+      type: String,
+      enum: ['PKR', 'USD', 'EUR', 'GBP', 'AED'],
+      default: 'PKR'
+    },
     hourlyBillingRatePaisa: {
       type: Number,
       min: [0, 'Hourly billing rate cannot be negative'],

@@ -44,6 +44,23 @@ export const updateClientSchema = z.object({
   })
 });
 
+export const projectMemberItemSchema = z.object({
+  employeeId: objectIdSchema,
+  projectRole: z.enum(['Developer', 'Lead', 'QA', 'Designer', 'DevOps', 'Consultant']).default('Developer'),
+  customHourlyRatePaisa: z.number().int().min(0).default(0)
+});
+
+const validateDateRange = (data) => {
+  if (data.startDate && data.endDate) {
+    const start = new Date(data.startDate);
+    const end = new Date(data.endDate);
+    if (!isNaN(start.getTime()) && !isNaN(end.getTime())) {
+      return end >= start;
+    }
+  }
+  return true;
+};
+
 export const createProjectSchema = z.object({
   body: z.object({
     name: z.string().trim().min(2, 'Project name must be at least 2 characters').max(150),
@@ -63,11 +80,16 @@ export const createProjectSchema = z.object({
     progress: z.number().min(0).max(100).optional().default(0),
     progressMode: z.enum(['auto', 'manual']).default('auto'),
     billingType: z.enum(['hourly', 'fixed', 'non_billable']).default('hourly'),
+    currency: z.enum(['PKR', 'USD', 'EUR', 'GBP', 'AED']).default('PKR'),
     hourlyBillingRatePaisa: z.number().int().min(0, 'Hourly billing rate in paisa cannot be negative').default(0),
     budgetPaisa: z.number().int().min(0, 'Budget in paisa cannot be negative').default(0),
     status: z.enum(['draft', 'planning', 'active', 'in_progress', 'on_hold', 'completed', 'cancelled', 'archived']).default('active'),
     startDate: z.string().datetime().optional().nullable().or(z.date()).optional().nullable(),
-    endDate: z.string().datetime().optional().nullable().or(z.date()).optional().nullable()
+    endDate: z.string().datetime().optional().nullable().or(z.date()).optional().nullable(),
+    members: z.array(projectMemberItemSchema).optional().default([])
+  }).refine(validateDateRange, {
+    message: 'End date cannot be earlier than start date',
+    path: ['endDate']
   })
 });
 
@@ -90,11 +112,15 @@ export const updateProjectSchema = z.object({
     progress: z.number().min(0).max(100).optional(),
     progressMode: z.enum(['auto', 'manual']).optional(),
     billingType: z.enum(['hourly', 'fixed', 'non_billable']).optional(),
+    currency: z.enum(['PKR', 'USD', 'EUR', 'GBP', 'AED']).optional(),
     hourlyBillingRatePaisa: z.number().int().min(0).optional(),
     budgetPaisa: z.number().int().min(0).optional(),
     status: z.enum(['draft', 'planning', 'active', 'in_progress', 'on_hold', 'completed', 'cancelled', 'archived']).optional(),
     startDate: z.string().datetime().optional().nullable().or(z.date()).optional().nullable(),
     endDate: z.string().datetime().optional().nullable().or(z.date()).optional().nullable()
+  }).refine(validateDateRange, {
+    message: 'End date cannot be earlier than start date',
+    path: ['endDate']
   })
 });
 
@@ -127,12 +153,6 @@ export const restoreProjectSchema = z.object({
 // =========================================================================
 // ROW 22.2: PROJECT MEMBERS ASSIGNMENT SCHEMA
 // =========================================================================
-
-export const projectMemberItemSchema = z.object({
-  employeeId: objectIdSchema,
-  projectRole: z.enum(['Developer', 'Lead', 'QA', 'Designer', 'DevOps', 'Consultant']).default('Developer'),
-  customHourlyRatePaisa: z.number().int().min(0).default(0)
-});
 
 export const assignProjectMembersSchema = z.object({
   params: z.object({ id: objectIdSchema }),

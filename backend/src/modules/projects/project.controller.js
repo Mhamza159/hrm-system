@@ -96,6 +96,7 @@ export const createProject = asyncHandler(async (req, res) => {
   const project = await projectService.createProject({
     projectData: req.body,
     user: req.user,
+    scope: req.permissionScope || 'all',
     ipAddress: req.ip,
     userAgent: req.get('user-agent')
   });
@@ -140,6 +141,7 @@ export const updateProject = asyncHandler(async (req, res) => {
     id: req.params.id,
     updateData: req.body,
     user: req.user,
+    scope: req.permissionScope || 'all',
     ipAddress: req.ip,
     userAgent: req.get('user-agent')
   });
