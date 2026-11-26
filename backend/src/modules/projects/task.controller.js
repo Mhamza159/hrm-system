@@ -14,6 +14,7 @@ export const createTask = asyncHandler(async (req, res) => {
   const task = await taskService.createTask({
     taskData: req.body,
     user: req.user,
+    scope: req.permissionScope || 'all',
     ipAddress: req.ip,
     userAgent: req.get('user-agent')
   });
@@ -58,6 +59,7 @@ export const updateTask = asyncHandler(async (req, res) => {
     id: req.params.id,
     updateData: req.body,
     user: req.user,
+    scope: req.permissionScope || 'all',
     ipAddress: req.ip,
     userAgent: req.get('user-agent')
   });

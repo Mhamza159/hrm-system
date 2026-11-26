@@ -76,10 +76,23 @@ const resolveEmployeeId = async (user) => {
 // =========================================================================
 // 1. CREATE TASK
 // =========================================================================
-export const createTask = async ({ taskData, user, ipAddress, userAgent }) => {
+export const createTask = async ({ taskData, user, scope = 'all', ipAddress, userAgent }) => {
   const project = await Project.findOne({ _id: taskData.projectId, isDeleted: false });
   if (!project) {
     throw new ApiError(404, 'Selected project does not exist or has been archived');
+  }
+
+  // PBAC Scope Check
+  if (scope === 'department') {
+    const actorEmp = await Employee.findOne({ userId: user._id, isDeleted: false }).select('departmentId').lean();
+    if (!actorEmp?.departmentId || String(project.departmentId) !== String(actorEmp.departmentId)) {
+      throw new ApiError(403, 'You can only create tasks for projects within your department');
+    }
+  }
+
+  // Date range check
+  if (taskData.startDate && taskData.dueDate && new Date(taskData.dueDate) < new Date(taskData.startDate)) {
+    throw new ApiError(400, 'Due date cannot be earlier than start date');
   }
 
   // Validate assignees
@@ -320,9 +333,23 @@ export const getTaskById = async (id) => {
 // =========================================================================
 // 4. UPDATE TASK
 // =========================================================================
-export const updateTask = async ({ id, updateData, user, ipAddress, userAgent }) => {
+export const updateTask = async ({ id, updateData, user, scope = 'all', ipAddress, userAgent }) => {
   const task = await Task.findOne({ _id: id, isDeleted: false });
   if (!task) throw new ApiError(404, 'Task not found');
+
+  if (scope === 'department') {
+    const project = await Project.findById(task.projectId).select('departmentId').lean();
+    const actorEmp = await Employee.findOne({ userId: user._id, isDeleted: false }).select('departmentId').lean();
+    if (!actorEmp?.departmentId || String(project?.departmentId) !== String(actorEmp.departmentId)) {
+      throw new ApiError(403, 'You can only modify tasks within your department');
+    }
+  }
+
+  const finalStartDate = updateData.startDate ? new Date(updateData.startDate) : task.startDate;
+  const finalDueDate = updateData.dueDate ? new Date(updateData.dueDate) : task.dueDate;
+  if (finalStartDate && finalDueDate && finalDueDate < finalStartDate) {
+    throw new ApiError(400, 'Due date cannot be earlier than start date');
+  }
 
   if (updateData.taskCode && updateData.taskCode.toUpperCase() !== task.taskCode) {
     const existing = await Task.findOne({
@@ -336,7 +363,6 @@ export const updateTask = async ({ id, updateData, user, ipAddress, userAgent })
   }
 
   // Validate subtask deadlines against parent task due date
-  const finalDueDate = updateData.dueDate ? new Date(updateData.dueDate) : task.dueDate;
   if (finalDueDate && updateData.subtasks) {
     for (const sub of updateData.subtasks) {
       if (sub.dueDate && new Date(sub.dueDate) > finalDueDate) {

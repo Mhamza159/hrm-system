@@ -63,6 +63,14 @@ export const createTaskSchema = z.object({
       })
       .optional(),
     subtasks: z.array(subtaskItemSchema).optional().default([])
+  }).refine((data) => {
+    if (data.startDate && data.dueDate) {
+      return new Date(data.dueDate) >= new Date(data.startDate);
+    }
+    return true;
+  }, {
+    message: 'Due date cannot be earlier than start date',
+    path: ['dueDate']
   })
 });
 
@@ -107,6 +115,14 @@ export const updateTaskSchema = z.object({
     actualHours: z.number().min(0).optional(),
     requiresApproval: z.boolean().optional(),
     subtasks: z.array(subtaskItemSchema).optional()
+  }).refine((data) => {
+    if (data.startDate && data.dueDate) {
+      return new Date(data.dueDate) >= new Date(data.startDate);
+    }
+    return true;
+  }, {
+    message: 'Due date cannot be earlier than start date',
+    path: ['dueDate']
   })
 });
 
