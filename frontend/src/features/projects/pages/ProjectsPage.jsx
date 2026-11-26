@@ -93,7 +93,7 @@ export const ProjectsPage = () => {
   // Split into active and archived if no explicit status filter
   const activeProjects = allProjects.filter((p) => p.status !== 'archived');
   const archivedProjects = allProjects.filter((p) => p.status === 'archived');
-  const displayedProjects = activeTab === 'archived' ? archivedProjects : (statusFilter ? allProjects : activeProjects);
+  const displayedProjects = activeTab === 'archived' ? archivedProjects : (filters.status ? allProjects : activeProjects);
 
   const clients = clientsRes?.data || [];
 
@@ -307,16 +307,16 @@ export const ProjectsPage = () => {
               <input
                 type="text"
                 placeholder={activeTab === 'clients' ? 'Search company, email...' : 'Search project name, code...'}
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
+                value={filters.search}
+                onChange={(e) => setFilters((prev) => ({ ...prev, search: e.target.value }))}
                 className="w-56 md:w-64 pl-9 pr-3 py-1.5 text-sm rounded-lg border border-input bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition"
               />
             </div>
 
             {activeTab === 'projects' && (
               <select
-                value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value)}
+                value={filters.status}
+                onChange={(e) => setFilters((prev) => ({ ...prev, status: e.target.value }))}
                 className="px-3 py-1.5 text-sm rounded-lg border border-input bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition"
               >
                 <option value="">All Statuses</option>
