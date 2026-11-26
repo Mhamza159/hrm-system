@@ -10,6 +10,7 @@ import { RoleBadge } from './RoleBadge.jsx';
 import { cn } from '../../lib/utils.js';
 
 const SIZES = {
+  xs: 'h-6 w-6 text-[10px]',
   sm: 'h-8 w-8 text-[11px]',
   md: 'h-9 w-9 text-xs',
   lg: 'h-11 w-11 text-sm',
@@ -20,10 +21,11 @@ export const initialsOf = (name) =>
 
 export function PersonAvatar({ name, src, size = 'md', className }) {
   const [failed, setFailed] = useState(false);
-  const box = cn('shrink-0 rounded-full', SIZES[size], className);
+  const sizeClass = SIZES[size] || SIZES.md;
+  const box = cn('shrink-0 rounded-full overflow-hidden inline-flex items-center justify-center', sizeClass, className);
 
   if (src && !failed) {
-    return <img src={src} alt="" onError={() => setFailed(true)} className={cn(box, 'object-cover ring-1 ring-[#EAECF0] dark:ring-[#1A3125]')} />;
+    return <img src={src} alt="" onError={() => setFailed(true)} className={cn(box, 'object-cover ring-1 ring-[#EAECF0] dark:ring-[#1A3125] shrink-0')} />;
   }
   return (
     <span
