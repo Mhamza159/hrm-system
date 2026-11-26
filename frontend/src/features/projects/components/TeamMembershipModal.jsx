@@ -23,6 +23,7 @@ import { useManageTeamMembershipMutation, useGetTeamByIdQuery } from '../teamsAp
 import { useGetEmployeesQuery } from '../../employees/employeesApi.js';
 import { toast } from 'sonner';
 import { useModalDismiss } from '../../../hooks/useModalDismiss.js';
+import { extractArray } from '../../../lib/utils.js';
 
 export const TeamMembershipModal = ({ isOpen, onClose, teamId }) => {
   useModalDismiss(isOpen, onClose);
@@ -41,7 +42,7 @@ export const TeamMembershipModal = ({ isOpen, onClose, teamId }) => {
     { departmentId, status: 'Active', limit: 200 },
     { skip: !departmentId || !isOpen }
   );
-  const departmentEmployees = empRes?.data || [];
+  const departmentEmployees = extractArray(empRes);
 
   const [manageMembership, { isLoading: isMutating }] = useManageTeamMembershipMutation();
 

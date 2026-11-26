@@ -14,6 +14,7 @@ import { useGetDepartmentsQuery } from '../../departments/departmentsApi.js';
 import { useGetEmployeesQuery } from '../../employees/employeesApi.js';
 import { toast } from 'sonner';
 import { useModalDismiss } from '../../../hooks/useModalDismiss.js';
+import { extractArray } from '../../../lib/utils.js';
 
 export const TeamModal = ({ isOpen, onClose, team = null }) => {
   useModalDismiss(isOpen, onClose);
@@ -34,7 +35,7 @@ export const TeamModal = ({ isOpen, onClose, team = null }) => {
     status: 'Active',
     limit: 200
   });
-  const eligibleEmployees = empRes?.data || [];
+  const eligibleEmployees = extractArray(empRes);
 
   const [createTeam, { isLoading: isCreating }] = useCreateTeamMutation();
   const [updateTeam, { isLoading: isUpdating }] = useUpdateTeamMutation();

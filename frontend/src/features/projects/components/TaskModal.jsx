@@ -30,6 +30,7 @@ import { TaskDependencySelector } from './TaskDependencySelector.jsx';
 import { RecurringTaskConfig } from './RecurringTaskConfig.jsx';
 import { useGetTemplatesQuery } from '../templatesApi.js';
 import { toast } from 'sonner';
+import { extractArray } from '../../../lib/utils.js';
 
 export const TaskModal = ({ isOpen, onClose, task = null, initialProjectId = '' }) => {
   const [createTask, { isLoading: isCreating }] = useCreateTaskMutation();
@@ -39,8 +40,8 @@ export const TaskModal = ({ isOpen, onClose, task = null, initialProjectId = '' 
   const { data: projectsRes } = useGetProjectsQuery({ limit: 100 });
   const { data: employeesRes } = useGetEmployeesQuery({ limit: 100 });
 
-  const projects = (projectsRes?.data || []).filter((p) => p.status !== 'archived');
-  const employees = employeesRes?.data || [];
+  const projects = extractArray(projectsRes).filter((p) => p.status !== 'archived');
+  const employees = extractArray(employeesRes);
 
   const [formData, setFormData] = useState({
     title: '',
