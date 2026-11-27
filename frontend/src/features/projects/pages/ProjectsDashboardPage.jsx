@@ -17,11 +17,9 @@
  */
 
 import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard,
   Table as TableIcon,
-  Download,
   Upload,
   Clock,
   AlertTriangle,
@@ -31,22 +29,18 @@ import {
   Layers,
   Zap,
   RefreshCw,
-  Building2,
-  ExternalLink
+  Building2
 } from 'lucide-react';
 import { ScreenSkeleton } from '../../../components/common/ScreenSkeleton.jsx';
 import { Can } from '../../../components/common/Can.jsx';
 import { useGetProjectsDashboardQuery } from '../projectsAnalyticsApi.js';
 import { useGetDepartmentsQuery } from '../../departments/departmentsApi.js';
-import { ProjectExportModal } from '../components/ProjectExportModal.jsx';
 import { ProjectImportModal } from '../components/ProjectImportModal.jsx';
 
 export default function ProjectsDashboardPage() {
-  const navigate = useNavigate();
   const [timeframe, setTimeframe] = useState('30d');
   const [selectedDepartment, setSelectedDepartment] = useState('');
   const [activeView, setActiveView] = useState('bento'); // 'bento' | 'table'
-  const [isExportOpen, setIsExportOpen] = useState(false);
   const [isImportOpen, setIsImportOpen] = useState(false);
 
   // Departments for optional executive filtering
@@ -177,16 +171,6 @@ export default function ProjectsDashboardPage() {
             <RefreshCw className={`w-3.5 h-3.5 ${isFetching ? 'animate-spin text-emerald-500' : ''}`} />
           </button>
 
-          {/* Export Trigger */}
-          <button
-            type="button"
-            onClick={() => setIsExportOpen(true)}
-            className="h-9 px-3.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-500 hover:bg-emerald-500 hover:text-white transition flex items-center gap-1.5 text-xs font-semibold cursor-pointer shadow-xs"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>Export Data</span>
-          </button>
-
           {/* Bulk Import Trigger (Super Admin & HR Manager Only) */}
           <Can I="project.manage" a="Project">
             <button
@@ -207,7 +191,7 @@ export default function ProjectsDashboardPage() {
           {/* --------------------------------------------------------------- */}
           {/* WIDGET 1: Project Health & Status Breakdown */}
           {/* --------------------------------------------------------------- */}
-          <div className="rounded-2xl border border-slate-200 dark:border-[#1E2235] bg-white dark:bg-[#0F111A] p-5 shadow-xs flex flex-col justify-between">
+          <div className="rounded-2xl border border-slate-200 dark:border-[#1E2235] bg-white dark:bg-[#0F111A] p-5 shadow-xs flex flex-col justify-between hover:border-slate-300 dark:hover:border-slate-700 transition">
             <div>
               <div className="flex items-center justify-between mb-4">
                 <div className="flex items-center gap-2">
@@ -218,21 +202,14 @@ export default function ProjectsDashboardPage() {
                     Project Health & Delivery
                   </h3>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => navigate('/projects')}
-                  className="text-[11px] font-semibold text-emerald-500 bg-emerald-500/10 hover:bg-emerald-500/20 px-2 py-0.5 rounded-md border border-emerald-500/20 transition cursor-pointer flex items-center gap-1"
-                >
-                  <span>{health.totalProjects || 0} Total</span>
-                  <ExternalLink className="w-2.5 h-2.5" />
-                </button>
+                <span className="text-[11px] font-semibold text-emerald-500 bg-emerald-500/10 px-2 py-0.5 rounded-md border border-emerald-500/20">
+                  {health.totalProjects || 0} Total
+                </span>
               </div>
 
               {/* Delivery Rate Hero Ring */}
               <div
-                onClick={() => navigate('/projects?status=completed')}
-                className="flex items-center justify-between p-4 rounded-xl border border-slate-100 dark:border-[#161926] bg-slate-50/50 dark:bg-[#121420] mb-4 hover:border-emerald-500/30 transition cursor-pointer group"
-                title="View Completed Projects"
+                className="flex items-center justify-between p-4 rounded-xl border border-slate-100 dark:border-[#161926] bg-slate-50/50 dark:bg-[#121420] mb-4 hover:border-emerald-500/30 transition group"
               >
                 <div>
                   <div className="text-[11px] uppercase tracking-wider text-slate-400 font-medium group-hover:text-emerald-500 transition">
@@ -252,50 +229,37 @@ export default function ProjectsDashboardPage() {
 
               {/* Status Breakdown Pills */}
               <div className="grid grid-cols-3 gap-2 text-center text-xs">
-                <button
-                  type="button"
-                  onClick={() => navigate('/projects?status=active')}
-                  className="p-2 rounded-lg bg-slate-50 dark:bg-[#161926] border border-slate-100 dark:border-[#1E2235] hover:border-emerald-500/40 hover:bg-emerald-500/5 transition cursor-pointer"
-                  title="Filter Active Projects"
+                <div
+                  className="p-2 rounded-lg bg-slate-50 dark:bg-[#161926] border border-slate-100 dark:border-[#1E2235] hover:border-emerald-500/40 hover:bg-emerald-500/5 transition"
                 >
                   <div className="text-[10px] text-slate-400">Active</div>
                   <div className="text-sm font-bold font-mono text-emerald-500">
                     {(health.statusDistribution?.active || 0) +
                       (health.statusDistribution?.in_progress || 0)}
                   </div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => navigate('/projects?status=completed')}
-                  className="p-2 rounded-lg bg-slate-50 dark:bg-[#161926] border border-slate-100 dark:border-[#1E2235] hover:border-cyan-500/40 hover:bg-cyan-500/5 transition cursor-pointer"
-                  title="Filter Completed Projects"
+                </div>
+                <div
+                  className="p-2 rounded-lg bg-slate-50 dark:bg-[#161926] border border-slate-100 dark:border-[#1E2235] hover:border-cyan-500/40 hover:bg-cyan-500/5 transition"
                 >
                   <div className="text-[10px] text-slate-400">Completed</div>
                   <div className="text-sm font-bold font-mono text-cyan-400">
                     {health.statusDistribution?.completed || 0}
                   </div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => navigate('/projects?status=planning')}
-                  className="p-2 rounded-lg bg-slate-50 dark:bg-[#161926] border border-slate-100 dark:border-[#1E2235] hover:border-amber-500/40 hover:bg-amber-500/5 transition cursor-pointer"
-                  title="Filter Planning / Hold Projects"
+                </div>
+                <div
+                  className="p-2 rounded-lg bg-slate-50 dark:bg-[#161926] border border-slate-100 dark:border-[#1E2235] hover:border-amber-500/40 hover:bg-amber-500/5 transition"
                 >
                   <div className="text-[10px] text-slate-400">Planning/Hold</div>
                   <div className="text-sm font-bold font-mono text-amber-400">
                     {(health.statusDistribution?.planning || 0) +
                       (health.statusDistribution?.on_hold || 0)}
                   </div>
-                </button>
+                </div>
               </div>
             </div>
 
             {/* Progress Bar Footer */}
-            <div
-              onClick={() => navigate('/projects')}
-              className="mt-4 pt-3 border-t border-slate-100 dark:border-[#161926] hover:opacity-80 transition cursor-pointer"
-              title="Inspect Projects Portfolio"
-            >
+            <div className="mt-4 pt-3 border-t border-slate-100 dark:border-[#161926]">
               <div className="flex justify-between text-[11px] text-slate-400 mb-1">
                 <span>Active Progress</span>
                 <span className="font-semibold text-slate-200 font-mono">{health.avgProgress || 0}%</span>
@@ -312,7 +276,7 @@ export default function ProjectsDashboardPage() {
           {/* --------------------------------------------------------------- */}
           {/* WIDGET 2: Task Velocity & Completion Rollup */}
           {/* --------------------------------------------------------------- */}
-          <div className="rounded-2xl border border-slate-200 dark:border-[#1E2235] bg-white dark:bg-[#0F111A] p-5 shadow-xs flex flex-col justify-between">
+          <div className="rounded-2xl border border-slate-200 dark:border-[#1E2235] bg-white dark:bg-[#0F111A] p-5 shadow-xs flex flex-col justify-between hover:border-slate-300 dark:hover:border-slate-700 transition">
             <div>
               <div className="flex items-center justify-between mb-4">
                 <div className="flex items-center gap-2">
@@ -323,22 +287,15 @@ export default function ProjectsDashboardPage() {
                     Task Velocity & Throughput
                   </h3>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => navigate('/tasks')}
-                  className="text-[11px] font-semibold text-cyan-500 bg-cyan-500/10 hover:bg-cyan-500/20 px-2 py-0.5 rounded-md border border-cyan-500/20 transition cursor-pointer flex items-center gap-1"
-                >
-                  <span>{velocity.totalTasks || 0} Tasks</span>
-                  <ExternalLink className="w-2.5 h-2.5" />
-                </button>
+                <span className="text-[11px] font-semibold text-cyan-500 bg-cyan-500/10 px-2 py-0.5 rounded-md border border-cyan-500/20">
+                  {velocity.totalTasks || 0} Tasks
+                </span>
               </div>
 
               {/* Metrics Highlights */}
               <div className="grid grid-cols-2 gap-3 mb-4">
                 <div
-                  onClick={() => navigate('/tasks?status=completed')}
-                  className="p-3.5 rounded-xl border border-slate-100 dark:border-[#161926] bg-slate-50/50 dark:bg-[#121420] hover:border-emerald-500/30 transition cursor-pointer"
-                  title="View Completed Tasks"
+                  className="p-3.5 rounded-xl border border-slate-100 dark:border-[#161926] bg-slate-50/50 dark:bg-[#121420] hover:border-emerald-500/30 transition"
                 >
                   <div className="text-[10px] uppercase tracking-wider text-slate-400 font-medium">
                     Closed in {timeframe}
@@ -350,9 +307,7 @@ export default function ProjectsDashboardPage() {
                 </div>
 
                 <div
-                  onClick={() => navigate('/tasks?status=overdue')}
-                  className="p-3.5 rounded-xl border border-slate-100 dark:border-[#161926] bg-slate-50/50 dark:bg-[#121420] hover:border-rose-500/30 transition cursor-pointer"
-                  title="View Overdue Tasks"
+                  className="p-3.5 rounded-xl border border-slate-100 dark:border-[#161926] bg-slate-50/50 dark:bg-[#121420] hover:border-rose-500/30 transition"
                 >
                   <div className="text-[10px] uppercase tracking-wider text-slate-400 font-medium">
                     Overdue Count
@@ -371,23 +326,22 @@ export default function ProjectsDashboardPage() {
               {/* Stage Distribution Breakdown */}
               <div className="space-y-1.5 text-xs">
                 <div className="flex justify-between text-[11px] text-slate-400 font-mono">
-                  <span onClick={() => navigate('/tasks?status=todo')} className="hover:text-slate-200 cursor-pointer">
+                  <span>
                     To Do: {velocity.stageDistribution?.todo || 0}
                   </span>
-                  <span onClick={() => navigate('/tasks?status=in_progress')} className="hover:text-amber-400 cursor-pointer">
+                  <span>
                     Prog: {velocity.stageDistribution?.in_progress || 0}
                   </span>
-                  <span onClick={() => navigate('/tasks?status=review')} className="hover:text-cyan-400 cursor-pointer">
+                  <span>
                     Rev: {velocity.stageDistribution?.review || 0}
                   </span>
-                  <span onClick={() => navigate('/tasks?status=completed')} className="text-emerald-500 hover:underline cursor-pointer">
+                  <span className="text-emerald-500">
                     Done: {velocity.stageDistribution?.completed || 0}
                   </span>
                 </div>
                 <div className="h-2 w-full bg-slate-100 dark:bg-[#1E2235] rounded-full overflow-hidden flex">
                   <div
-                    onClick={() => navigate('/tasks?status=todo')}
-                    className="h-full bg-slate-500 hover:opacity-80 transition cursor-pointer"
+                    className="h-full bg-slate-500 hover:opacity-80 transition"
                     title={`To Do: ${velocity.stageDistribution?.todo || 0}`}
                     style={{
                       width: `${
@@ -398,8 +352,7 @@ export default function ProjectsDashboardPage() {
                     }}
                   />
                   <div
-                    onClick={() => navigate('/tasks?status=in_progress')}
-                    className="h-full bg-amber-500 hover:opacity-80 transition cursor-pointer"
+                    className="h-full bg-amber-500 hover:opacity-80 transition"
                     title={`In Progress: ${velocity.stageDistribution?.in_progress || 0}`}
                     style={{
                       width: `${
@@ -412,8 +365,7 @@ export default function ProjectsDashboardPage() {
                     }}
                   />
                   <div
-                    onClick={() => navigate('/tasks?status=review')}
-                    className="h-full bg-cyan-500 hover:opacity-80 transition cursor-pointer"
+                    className="h-full bg-cyan-500 hover:opacity-80 transition"
                     title={`Review: ${velocity.stageDistribution?.review || 0}`}
                     style={{
                       width: `${
@@ -424,8 +376,7 @@ export default function ProjectsDashboardPage() {
                     }}
                   />
                   <div
-                    onClick={() => navigate('/tasks?status=completed')}
-                    className="h-full bg-emerald-500 hover:opacity-80 transition cursor-pointer"
+                    className="h-full bg-emerald-500 hover:opacity-80 transition"
                     title={`Done: ${velocity.stageDistribution?.completed || 0}`}
                     style={{
                       width: `${
@@ -451,7 +402,7 @@ export default function ProjectsDashboardPage() {
           {/* --------------------------------------------------------------- */}
           {/* WIDGET 3: Resource Workload & Capacity Heatmap */}
           {/* --------------------------------------------------------------- */}
-          <div className="rounded-2xl border border-slate-200 dark:border-[#1E2235] bg-white dark:bg-[#0F111A] p-5 shadow-xs flex flex-col justify-between">
+          <div className="rounded-2xl border border-slate-200 dark:border-[#1E2235] bg-white dark:bg-[#0F111A] p-5 shadow-xs flex flex-col justify-between hover:border-slate-300 dark:hover:border-slate-700 transition">
             <div>
               <div className="flex items-center justify-between mb-4">
                 <div className="flex items-center gap-2">
@@ -463,15 +414,10 @@ export default function ProjectsDashboardPage() {
                   </h3>
                 </div>
                 {workload.overloadedCount > 0 ? (
-                  <button
-                    type="button"
-                    onClick={() => navigate('/tasks?status=in_progress')}
-                    className="text-[11px] font-semibold text-rose-400 bg-rose-500/10 px-2 py-0.5 rounded-md border border-rose-500/20 flex items-center gap-1 hover:bg-rose-500/20 transition cursor-pointer"
-                    title="Inspect Overloaded Workload"
-                  >
+                  <span className="text-[11px] font-semibold text-rose-400 bg-rose-500/10 px-2 py-0.5 rounded-md border border-rose-500/20 flex items-center gap-1">
                     <AlertTriangle className="w-3 h-3" />
                     {workload.overloadedCount} Overloaded
-                  </button>
+                  </span>
                 ) : (
                   <span className="text-[11px] font-semibold text-emerald-500 bg-emerald-500/10 px-2 py-0.5 rounded-md border border-emerald-500/20">
                     Balanced Load
@@ -485,9 +431,7 @@ export default function ProjectsDashboardPage() {
                   workload.members.slice(0, 5).map((m) => (
                     <div
                       key={m.assigneeId}
-                      onClick={() => navigate(`/tasks?assigneeId=${m.assigneeId}`)}
-                      className="flex items-center justify-between p-2 rounded-xl border border-slate-100 dark:border-[#161926] bg-slate-50/50 dark:bg-[#121420] hover:border-emerald-500/40 hover:bg-emerald-500/5 transition cursor-pointer"
-                      title={`Filter tasks assigned to ${m.name}`}
+                      className="flex items-center justify-between p-2 rounded-xl border border-slate-100 dark:border-[#161926] bg-slate-50/50 dark:bg-[#121420] hover:border-emerald-500/40 hover:bg-emerald-500/5 transition"
                     >
                       <div className="flex items-center gap-2 min-w-0">
                         {m.avatar ? (
@@ -543,7 +487,7 @@ export default function ProjectsDashboardPage() {
           {/* --------------------------------------------------------------- */}
           {/* WIDGET 4: Milestone Achievement Rate */}
           {/* --------------------------------------------------------------- */}
-          <div className="rounded-2xl border border-slate-200 dark:border-[#1E2235] bg-white dark:bg-[#0F111A] p-5 shadow-xs flex flex-col justify-between">
+          <div className="rounded-2xl border border-slate-200 dark:border-[#1E2235] bg-white dark:bg-[#0F111A] p-5 shadow-xs flex flex-col justify-between hover:border-slate-300 dark:hover:border-slate-700 transition">
             <div>
               <div className="flex items-center justify-between mb-4">
                 <div className="flex items-center gap-2">
@@ -554,37 +498,32 @@ export default function ProjectsDashboardPage() {
                     Milestone Achievement Pacing
                   </h3>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => navigate('/projects')}
-                  className="text-[11px] font-semibold text-emerald-500 bg-emerald-500/10 hover:bg-emerald-500/20 px-2 py-0.5 rounded-md border border-emerald-500/20 transition cursor-pointer flex items-center gap-1 font-mono"
-                >
-                  <span>{milestones.pacingScore || 100}% on pace</span>
-                  <ExternalLink className="w-2.5 h-2.5" />
-                </button>
+                <span className="text-[11px] font-semibold text-emerald-500 bg-emerald-500/10 px-2 py-0.5 rounded-md border border-emerald-500/20 font-mono">
+                  {milestones.pacingScore || 100}% on pace
+                </span>
               </div>
 
               {/* Milestone Status Distribution */}
               <div className="grid grid-cols-4 gap-2 mb-4 text-center">
-                <div className="p-2 rounded-lg bg-slate-50 dark:bg-[#161926]">
+                <div className="p-2 rounded-lg bg-slate-50 dark:bg-[#161926] hover:bg-slate-100 dark:hover:bg-[#1E2235] transition">
                   <div className="text-[10px] text-slate-400">Pending</div>
                   <div className="text-xs font-bold font-mono text-slate-300">
                     {milestones.statusDistribution?.pending || 0}
                   </div>
                 </div>
-                <div className="p-2 rounded-lg bg-slate-50 dark:bg-[#161926]">
+                <div className="p-2 rounded-lg bg-slate-50 dark:bg-[#161926] hover:bg-slate-100 dark:hover:bg-[#1E2235] transition">
                   <div className="text-[10px] text-slate-400">In Prog</div>
                   <div className="text-xs font-bold font-mono text-amber-400">
                     {milestones.statusDistribution?.in_progress || 0}
                   </div>
                 </div>
-                <div className="p-2 rounded-lg bg-slate-50 dark:bg-[#161926]">
+                <div className="p-2 rounded-lg bg-slate-50 dark:bg-[#161926] hover:bg-slate-100 dark:hover:bg-[#1E2235] transition">
                   <div className="text-[10px] text-slate-400">Achieved</div>
                   <div className="text-xs font-bold font-mono text-emerald-400">
                     {milestones.statusDistribution?.achieved || 0}
                   </div>
                 </div>
-                <div className="p-2 rounded-lg bg-slate-50 dark:bg-[#161926]">
+                <div className="p-2 rounded-lg bg-slate-50 dark:bg-[#161926] hover:bg-slate-100 dark:hover:bg-[#1E2235] transition">
                   <div className="text-[10px] text-slate-400">Missed</div>
                   <div className="text-xs font-bold font-mono text-rose-400">
                     {milestones.statusDistribution?.missed || 0}
@@ -601,9 +540,7 @@ export default function ProjectsDashboardPage() {
                   milestones.upcomingMilestones.slice(0, 3).map((m) => (
                     <div
                       key={m._id}
-                      onClick={() => navigate(`/projects/${m.projectId?._id || m.projectId}`)}
-                      className="p-2 rounded-xl border border-slate-100 dark:border-[#161926] bg-slate-50/50 dark:bg-[#121420] flex items-center justify-between text-xs hover:border-emerald-500/30 transition cursor-pointer"
-                      title="Open Project Milestones"
+                      className="p-2 rounded-xl border border-slate-100 dark:border-[#161926] bg-slate-50/50 dark:bg-[#121420] flex items-center justify-between text-xs hover:border-emerald-500/30 transition"
                     >
                       <div className="truncate min-w-0 pr-2">
                         <div className="font-semibold text-slate-800 dark:text-slate-200 truncate">
@@ -637,7 +574,7 @@ export default function ProjectsDashboardPage() {
           {/* --------------------------------------------------------------- */}
           {/* WIDGET 5: Priority Risk Radar */}
           {/* --------------------------------------------------------------- */}
-          <div className="rounded-2xl border border-slate-200 dark:border-[#1E2235] bg-white dark:bg-[#0F111A] p-5 shadow-xs flex flex-col justify-between">
+          <div className="rounded-2xl border border-slate-200 dark:border-[#1E2235] bg-white dark:bg-[#0F111A] p-5 shadow-xs flex flex-col justify-between hover:border-slate-300 dark:hover:border-slate-700 transition">
             <div>
               <div className="flex items-center justify-between mb-4">
                 <div className="flex items-center gap-2">
@@ -648,62 +585,45 @@ export default function ProjectsDashboardPage() {
                     Priority Risk Radar
                   </h3>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => navigate('/tasks?priority=urgent,high')}
-                  className="text-[11px] font-semibold text-rose-400 bg-rose-500/10 hover:bg-rose-500/20 px-2 py-0.5 rounded-md border border-rose-500/20 transition cursor-pointer flex items-center gap-1 font-mono"
-                >
-                  <span>{riskRadar.totalRiskTasks || 0} High/Urgent</span>
-                  <ExternalLink className="w-2.5 h-2.5" />
-                </button>
+                <span className="text-[11px] font-semibold text-rose-400 bg-rose-500/10 px-2 py-0.5 rounded-md border border-rose-500/20 font-mono">
+                  {riskRadar.totalRiskTasks || 0} High/Urgent
+                </span>
               </div>
 
               {/* Deadline Proximity Matrix */}
               <div className="grid grid-cols-4 gap-2 mb-4 text-center">
-                <button
-                  type="button"
-                  onClick={() => navigate('/tasks?priority=urgent,high&status=overdue')}
-                  className="p-2 rounded-lg bg-rose-500/10 border border-rose-500/20 hover:bg-rose-500/20 transition cursor-pointer"
-                  title="View Overdue Urgent Tasks"
+                <div
+                  className="p-2 rounded-lg bg-rose-500/10 border border-rose-500/20 hover:bg-rose-500/20 transition"
                 >
                   <div className="text-[9px] text-rose-300 font-bold uppercase">Overdue</div>
                   <div className="text-sm font-black text-rose-400 font-mono">
                     {riskRadar.overdueCount || 0}
                   </div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => navigate('/tasks?priority=urgent,high')}
-                  className="p-2 rounded-lg bg-amber-500/10 border border-amber-500/20 hover:bg-amber-500/20 transition cursor-pointer"
-                  title="View Critical Tasks (<24h)"
+                </div>
+                <div
+                  className="p-2 rounded-lg bg-amber-500/10 border border-amber-500/20 hover:bg-amber-500/20 transition"
                 >
                   <div className="text-[9px] text-amber-300 font-bold uppercase">&lt;24h</div>
                   <div className="text-sm font-black text-amber-400 font-mono">
                     {riskRadar.criticalCount || 0}
                   </div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => navigate('/tasks?priority=urgent,high')}
-                  className="p-2 rounded-lg bg-yellow-500/10 border border-yellow-500/20 hover:bg-yellow-500/20 transition cursor-pointer"
-                  title="View Tasks Due in 24-48h"
+                </div>
+                <div
+                  className="p-2 rounded-lg bg-yellow-500/10 border border-yellow-500/20 hover:bg-yellow-500/20 transition"
                 >
                   <div className="text-[9px] text-yellow-300 font-bold uppercase">24-48h</div>
                   <div className="text-sm font-black text-yellow-400 font-mono">
                     {riskRadar.highRiskCount || 0}
                   </div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => navigate('/tasks?priority=urgent,high')}
-                  className="p-2 rounded-lg bg-slate-50 dark:bg-[#161926] hover:bg-slate-100 dark:hover:bg-[#1E2235] transition cursor-pointer"
-                  title="View Tasks Due in 2-7d"
+                </div>
+                <div
+                  className="p-2 rounded-lg bg-slate-50 dark:bg-[#161926] hover:bg-slate-100 dark:hover:bg-[#1E2235] transition"
                 >
                   <div className="text-[9px] text-slate-400 font-bold uppercase">2-7d</div>
                   <div className="text-sm font-black text-slate-300 font-mono">
                     {riskRadar.upcomingCount || 0}
                   </div>
-                </button>
+                </div>
               </div>
 
               {/* Urgent Items List */}
@@ -715,9 +635,7 @@ export default function ProjectsDashboardPage() {
                   riskRadar.topRiskItems.slice(0, 3).map((t) => (
                     <div
                       key={t._id}
-                      onClick={() => navigate('/tasks')}
-                      className="p-2 rounded-xl border border-rose-500/20 bg-rose-500/5 hover:bg-rose-500/10 flex items-center justify-between text-xs transition cursor-pointer"
-                      title="Inspect Risk Task in Task Manager"
+                      className="p-2 rounded-xl border border-rose-500/20 bg-rose-500/5 hover:bg-rose-500/10 flex items-center justify-between text-xs transition"
                     >
                       <div className="truncate min-w-0 pr-2">
                         <div className="font-semibold text-slate-800 dark:text-slate-200 truncate">
@@ -753,7 +671,7 @@ export default function ProjectsDashboardPage() {
           {/* --------------------------------------------------------------- */}
           {/* WIDGET 6: Hours & Workload Estimation */}
           {/* --------------------------------------------------------------- */}
-          <div className="rounded-2xl border border-slate-200 dark:border-[#1E2235] bg-white dark:bg-[#0F111A] p-5 shadow-xs flex flex-col justify-between">
+          <div className="rounded-2xl border border-slate-200 dark:border-[#1E2235] bg-white dark:bg-[#0F111A] p-5 shadow-xs flex flex-col justify-between hover:border-slate-300 dark:hover:border-slate-700 transition">
             <div>
               <div className="flex items-center justify-between mb-4">
                 <div className="flex items-center gap-2">
@@ -764,23 +682,15 @@ export default function ProjectsDashboardPage() {
                     Hours Burn & Estimation
                   </h3>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => navigate('/timesheets/approvals')}
-                  className="text-[11px] font-semibold text-emerald-500 bg-emerald-500/10 hover:bg-emerald-500/20 px-2 py-0.5 rounded-md border border-emerald-500/20 transition cursor-pointer flex items-center gap-1 font-mono"
-                  title="View Timesheet Approvals Queue"
-                >
-                  <span>{hours.utilizationRate || 0}% Utilized</span>
-                  <ExternalLink className="w-2.5 h-2.5" />
-                </button>
+                <span className="text-[11px] font-semibold text-emerald-500 bg-emerald-500/10 px-2 py-0.5 rounded-md border border-emerald-500/20 font-mono">
+                  {hours.utilizationRate || 0}% Utilized
+                </span>
               </div>
 
               {/* Hours Stat Cards */}
               <div className="grid grid-cols-2 gap-3 mb-4">
                 <div
-                  onClick={() => navigate('/tasks')}
-                  className="p-3.5 rounded-xl border border-slate-100 dark:border-[#161926] bg-slate-50/50 dark:bg-[#121420] hover:border-slate-300 dark:hover:border-slate-700 transition cursor-pointer"
-                  title="View Task Budgeted Hours"
+                  className="p-3.5 rounded-xl border border-slate-100 dark:border-[#161926] bg-slate-50/50 dark:bg-[#121420] hover:border-slate-300 dark:hover:border-slate-700 transition"
                 >
                   <div className="text-[10px] uppercase tracking-wider text-slate-400 font-medium">
                     Estimated Hours
@@ -792,9 +702,7 @@ export default function ProjectsDashboardPage() {
                 </div>
 
                 <div
-                  onClick={() => navigate('/timesheets/approvals')}
-                  className="p-3.5 rounded-xl border border-slate-100 dark:border-[#161926] bg-slate-50/50 dark:bg-[#121420] hover:border-emerald-500/30 transition cursor-pointer"
-                  title="View Approved Timesheets"
+                  className="p-3.5 rounded-xl border border-slate-100 dark:border-[#161926] bg-slate-50/50 dark:bg-[#121420] hover:border-emerald-500/30 transition"
                 >
                   <div className="text-[10px] uppercase tracking-wider text-slate-400 font-medium">
                     Logged Hours
@@ -808,9 +716,7 @@ export default function ProjectsDashboardPage() {
 
               {/* Billable Split */}
               <div
-                onClick={() => navigate('/reports/utilization')}
-                className="space-y-2 text-xs hover:opacity-85 transition cursor-pointer"
-                title="View Utilization Report"
+                className="space-y-2 text-xs"
               >
                 <div className="flex justify-between text-[11px] text-slate-400 font-mono">
                   <span>Billable: {hours.billableHours || 0}h</span>
@@ -885,9 +791,7 @@ export default function ProjectsDashboardPage() {
                   projects.map((p) => (
                     <tr
                       key={p._id}
-                      onClick={() => navigate(`/projects/${p._id}`)}
-                      className="hover:bg-slate-50/50 dark:hover:bg-[#161926]/40 transition cursor-pointer"
-                      title="Open Project Details"
+                      className="hover:bg-slate-50/50 dark:hover:bg-[#161926]/40 transition"
                     >
                       <td className="px-6 py-3.5 font-mono font-bold text-emerald-500">
                         {p.code}
@@ -953,9 +857,6 @@ export default function ProjectsDashboardPage() {
           </div>
         </div>
       )}
-
-      {/* Export Modal */}
-      <ProjectExportModal isOpen={isExportOpen} onClose={() => setIsExportOpen(false)} />
 
       {/* Import Modal */}
       <ProjectImportModal isOpen={isImportOpen} onClose={() => setIsImportOpen(false)} />
