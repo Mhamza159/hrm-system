@@ -215,6 +215,22 @@ export const decideTimesheetSchema = z.object({
   )
 });
 
+export const batchDecideTimesheetSchema = z.object({
+  body: z.object({
+    ids: z.array(objectIdSchema).min(1, 'At least one timesheet entry must be selected'),
+    decision: z.enum(['approved', 'rejected']),
+    rejectionReason: z.string().trim().max(1000).optional()
+  }).refine(
+    (data) => {
+      if (data.decision === 'rejected') {
+        return Boolean(data.rejectionReason && data.rejectionReason.length >= 3);
+      }
+      return true;
+    },
+    { message: 'Rejection reason of at least 3 characters is mandatory when rejecting timesheets', path: ['rejectionReason'] }
+  )
+});
+
 // =========================================================================
 // ROW 22.7: COMPLIANCE REMINDER SCHEMA
 // =========================================================================

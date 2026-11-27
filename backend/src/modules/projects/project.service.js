@@ -12,6 +12,7 @@
  *   4. Profitability Restriction: Hourly labor cost derived from active SalaryStructure; Super Admin only.
  */
 
+import mongoose from 'mongoose';
 import { Client } from '../../models/client.model.js';
 import { Project } from '../../models/project.model.js';
 import { Task } from '../../models/task.model.js';
@@ -977,6 +978,7 @@ export const getMyWeeklyTimesheets = async ({ employeeId, weekStartDate }) => {
     isDeleted: false
   })
     .populate('projectId', 'name code billingType')
+    .populate('taskId', 'title code status')
     .sort({ date: 1 })
     .lean();
 
@@ -1156,6 +1158,7 @@ export const getPendingTimesheets = async ({ query = {}, user, scope = 'team' })
     Timesheet.find(filter)
       .populate('employeeId', 'name employeeId email designationId departmentId')
       .populate('projectId', 'name code billingType')
+      .populate('taskId', 'title code status')
       .sort({ date: -1 })
       .skip(skip)
       .limit(parseInt(limit, 10))
@@ -1172,6 +1175,20 @@ export const getPendingTimesheets = async ({ query = {}, user, scope = 'team' })
       pages: Math.ceil(total / parseInt(limit, 10)) || 1
     }
   };
+};
+
+/**
+ * Recomputes and updates Task.actualHours based on all approved timesheet entries linked to it.
+ */
+export const rollupTaskActualHours = async (taskId) => {
+  if (!taskId) return 0;
+  const agg = await Timesheet.aggregate([
+    { $match: { taskId: new mongoose.Types.ObjectId(taskId), status: 'approved', isDeleted: false } },
+    { $group: { _id: null, totalHours: { $sum: '$hours' } } }
+  ]);
+  const total = Number((agg[0]?.totalHours || 0).toFixed(2));
+  await Task.updateOne({ _id: taskId }, { $set: { actualHours: total } });
+  return total;
 };
 
 export const decideTimesheet = async ({ id, decision, rejectionReason, user, ipAddress, userAgent }) => {
@@ -1228,6 +1245,11 @@ export const decideTimesheet = async ({ id, decision, rejectionReason, user, ipA
 
   await timesheet.save();
 
+  // Automatic actualHours rollup into linked task
+  if (timesheet.taskId) {
+    await rollupTaskActualHours(timesheet.taskId);
+  }
+
   // Notify Employee
   const employee = await Employee.findById(timesheet.employeeId);
   if (employee?.userId) {
@@ -1252,8 +1274,125 @@ export const decideTimesheet = async ({ id, decision, rejectionReason, user, ipA
   return await Timesheet.findById(timesheet._id)
     .populate('employeeId', 'name employeeId email')
     .populate('projectId', 'name code')
+    .populate('taskId', 'title code status')
     .populate('approvedBy', 'name email')
     .lean();
+};
+
+export const batchDecideTimesheets = async ({ ids = [], decision, rejectionReason, user, ipAddress, userAgent }) => {
+  if (!Array.isArray(ids) || ids.length === 0) {
+    throw new ApiError(400, 'At least one timesheet entry must be selected');
+  }
+
+  const timesheets = await Timesheet.find({ _id: { $in: ids }, isDeleted: false });
+  if (timesheets.length === 0) {
+    throw new ApiError(404, 'No active timesheets found matching the provided IDs');
+  }
+
+  // Check if any already approved
+  const alreadyApproved = timesheets.filter((t) => t.status === 'approved');
+  if (alreadyApproved.length > 0) {
+    throw new ApiError(400, 'One or more selected timesheets are already approved and locked');
+  }
+
+  // Invariant Check 1: Segregation of Duties (No Self-Approval)
+  const actorEmployee = await Employee.findOne({ userId: user._id, isDeleted: false });
+  if (actorEmployee) {
+    const selfAssigned = timesheets.find((t) => t.employeeId.toString() === actorEmployee._id.toString());
+    if (selfAssigned) {
+      throw new ApiError(403, 'You cannot approve or reject your own timesheet submission');
+    }
+  }
+
+  // Invariant Check 2: Department / Reporting Hierarchy Scope for non-Admin/HR
+  const hasElevatedAccess = user?.roles?.some((r) =>
+    typeof r === 'string'
+      ? r === 'Super Admin' || r === 'HR Manager'
+      : r?.name === 'Super Admin' || r?.name === 'HR Manager'
+  );
+
+  if (!hasElevatedAccess) {
+    const uniqueEmployeeIds = [...new Set(timesheets.map((t) => t.employeeId.toString()))];
+    const targetEmployees = await Employee.find({ _id: { $in: uniqueEmployeeIds } }).lean();
+    for (const targetEmployee of targetEmployees) {
+      const isDirectReport = actorEmployee && targetEmployee.managerId?.toString() === actorEmployee._id.toString();
+      const isSameDepartment = actorEmployee?.departmentId && targetEmployee.departmentId?.toString() === actorEmployee.departmentId.toString();
+
+      if (!isDirectReport && !isSameDepartment) {
+        throw new ApiError(403, 'You do not have authorization to decide timesheets outside your team or department');
+      }
+    }
+  }
+
+  const timesheetIds = timesheets.map((t) => t._id);
+  const now = new Date();
+
+  if (decision === 'approved') {
+    await Timesheet.updateMany(
+      { _id: { $in: timesheetIds } },
+      {
+        $set: {
+          status: 'approved',
+          approvedBy: user._id,
+          approvedAt: now,
+          rejectionReason: ''
+        }
+      }
+    );
+  } else if (decision === 'rejected') {
+    await Timesheet.updateMany(
+      { _id: { $in: timesheetIds } },
+      {
+        $set: {
+          status: 'rejected',
+          rejectionReason: rejectionReason || 'Rejected by manager',
+          approvedBy: null,
+          approvedAt: null
+        }
+      }
+    );
+  } else {
+    throw new ApiError(400, 'Invalid decision. Must be "approved" or "rejected"');
+  }
+
+  // Recalculate actual hours for all affected tasks
+  const affectedTaskIds = [...new Set(timesheets.map((t) => t.taskId).filter(Boolean).map((id) => id.toString()))];
+  for (const taskId of affectedTaskIds) {
+    await rollupTaskActualHours(taskId);
+  }
+
+  // Group by employee and notify
+  const uniqueEmployeeIds = [...new Set(timesheets.map((t) => t.employeeId.toString()))];
+  const employees = await Employee.find({ _id: { $in: uniqueEmployeeIds } }).select('userId name').lean();
+  for (const emp of employees) {
+    if (emp?.userId) {
+      const count = timesheets.filter((t) => t.employeeId.toString() === emp._id.toString()).length;
+      await notify(emp.userId, {
+        type: 'project',
+        title: `Timesheet Submissions ${decision === 'approved' ? 'Approved' : 'Rejected'}`,
+        body: `${count} timesheet entry/entries were ${decision} by manager.${decision === 'rejected' && rejectionReason ? ` Reason: ${rejectionReason}` : ''}`,
+        link: '/timesheets/my'
+      }).catch(() => {});
+    }
+  }
+
+  // Audit log
+  await recordAuditLog({
+    actorId: user._id,
+    action: decision === 'approved' ? 'BATCH_APPROVE_TIMESHEETS' : 'BATCH_REJECT_TIMESHEETS',
+    resource: 'Timesheet',
+    resourceId: timesheetIds[0],
+    description: `Batch ${decision} ${timesheets.length} timesheet entry/entries`,
+    ipAddress,
+    userAgent
+  });
+
+  return {
+    success: true,
+    count: timesheets.length,
+    decision,
+    message: `Successfully ${decision} ${timesheets.length} timesheet entry/entries.`
+  };
 };
 
 // =========================================================================

@@ -29,6 +29,7 @@ import {
   updateTimesheetSchema,
   submitWeekTimesheetSchema,
   decideTimesheetSchema,
+  batchDecideTimesheetSchema,
   remindMissingSchema,
   paramIdSchema
 } from './project.validation.js';
@@ -182,6 +183,27 @@ timesheetRouter.post(
   checkPermission('timesheet.log'),
   validate(logTimesheetSchema),
   projectController.logTimeEntry
+);
+
+timesheetRouter.post(
+  '/log',
+  checkPermission('timesheet.log'),
+  validate(logTimesheetSchema),
+  projectController.logTimeEntry
+);
+
+timesheetRouter.put(
+  '/batch-decide',
+  checkPermission('timesheet.approve'),
+  validate(batchDecideTimesheetSchema),
+  projectController.batchDecideTimesheets
+);
+
+timesheetRouter.patch(
+  '/batch-decide',
+  checkPermission('timesheet.approve'),
+  validate(batchDecideTimesheetSchema),
+  projectController.batchDecideTimesheets
 );
 
 timesheetRouter.put(

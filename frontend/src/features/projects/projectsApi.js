@@ -246,7 +246,27 @@ export const projectsApi = baseApi.injectEndpoints({
       }),
       invalidatesTags: [
         { type: 'Timesheets', id: 'PENDING' },
-        { type: 'Timesheets', id: 'MY_WEEK' }
+        { type: 'Timesheets', id: 'MY_WEEK' },
+        'Tasks',
+        'Projects',
+        'ProjectsDashboard',
+        'Dashboard'
+      ]
+    }),
+
+    batchDecideTimesheets: builder.mutation({
+      query: (body) => ({
+        url: '/timesheets/batch-decide',
+        method: 'PUT',
+        body
+      }),
+      invalidatesTags: [
+        { type: 'Timesheets', id: 'PENDING' },
+        { type: 'Timesheets', id: 'MY_WEEK' },
+        'Tasks',
+        'Projects',
+        'ProjectsDashboard',
+        'Dashboard'
       ]
     }),
 
@@ -312,6 +332,7 @@ export const {
   useSubmitWeekTimesheetsMutation,
   useGetPendingTimesheetsQuery,
   useDecideTimesheetMutation,
+  useBatchDecideTimesheetsMutation,
   useGetUtilizationReportQuery,
   useGetProjectProfitabilityReportQuery,
   useGetMissingTimesheetsQuery,

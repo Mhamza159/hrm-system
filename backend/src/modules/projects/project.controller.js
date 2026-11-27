@@ -395,6 +395,24 @@ export const decideTimesheet = asyncHandler(async (req, res) => {
   });
 });
 
+export const batchDecideTimesheets = asyncHandler(async (req, res) => {
+  const result = await projectService.batchDecideTimesheets({
+    ids: req.body.ids,
+    decision: req.body.decision,
+    rejectionReason: req.body.rejectionReason,
+    user: req.user,
+    ipAddress: req.ip,
+    userAgent: req.get('user-agent')
+  });
+
+  res.status(200).json({
+    success: true,
+    statusCode: 200,
+    data: result,
+    message: result.message
+  });
+});
+
 // =========================================================================
 // ROW 22.5: UTILIZATION REPORT CONTROLLER
 // =========================================================================

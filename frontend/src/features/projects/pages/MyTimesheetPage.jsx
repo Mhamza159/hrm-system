@@ -109,11 +109,11 @@ export const MyTimesheetPage = () => {
       {/* Top Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-foreground flex items-center gap-2">
-            <Clock className="h-7 w-7 text-primary" />
+          <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-white flex items-center gap-2">
+            <Clock className="h-6 w-6 text-emerald-600 dark:text-emerald-400" />
             My Weekly Timesheet
           </h1>
-          <p className="text-sm text-muted-foreground">
+          <p className="text-xs text-slate-500 dark:text-slate-400">
             Log project hours, track weekly milestones, and submit hours for manager review.
           </p>
         </div>
@@ -124,7 +124,7 @@ export const MyTimesheetPage = () => {
           <button
             onClick={handleSubmitWeek}
             disabled={isSubmitting || draftEntries.length === 0}
-            className="flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 shadow-sm transition disabled:opacity-50"
+            className="flex items-center gap-2 px-4 py-2 text-xs font-bold rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white shadow-xs transition disabled:opacity-50 cursor-pointer"
           >
             {isSubmitting ? (
               <Loader2 className="h-4 w-4 animate-spin" />
@@ -137,36 +137,36 @@ export const MyTimesheetPage = () => {
       </div>
 
       {/* Week Navigation Header Bar */}
-      <div className="p-4 rounded-xl border border-border bg-card shadow-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <div className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 shadow-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div className="flex items-center gap-2">
           <button
             onClick={handlePrevWeek}
-            className="p-1.5 rounded-lg border border-input bg-background hover:bg-muted text-foreground transition"
+            className="p-1.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 hover:bg-slate-100 text-slate-700 dark:text-slate-300 transition cursor-pointer"
             title="Previous Week"
           >
             <ChevronLeft className="h-4 w-4" />
           </button>
           <button
             onClick={handleNextWeek}
-            className="p-1.5 rounded-lg border border-input bg-background hover:bg-muted text-foreground transition"
+            className="p-1.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 hover:bg-slate-100 text-slate-700 dark:text-slate-300 transition cursor-pointer"
             title="Next Week"
           >
             <ChevronRight className="h-4 w-4" />
           </button>
           <button
             onClick={handleCurrentWeek}
-            className="px-3 py-1.5 text-xs font-medium rounded-lg border border-input bg-background hover:bg-muted text-foreground transition ml-1"
+            className="px-3 py-1.5 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 hover:bg-slate-100 text-slate-700 dark:text-slate-300 transition ml-1 cursor-pointer"
           >
             Current Week
           </button>
 
-          <div className="ml-3 flex items-center gap-2 text-sm font-semibold text-foreground">
-            <Calendar className="h-4 w-4 text-primary" />
+          <div className="ml-3 flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200">
+            <Calendar className="h-4 w-4 text-emerald-500" />
             <span>
               {currentMonday.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} –{' '}
               {sundayDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
             </span>
-            <span className="text-xs font-mono px-2 py-0.5 rounded bg-muted text-muted-foreground font-normal">
+            <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 border border-slate-200 dark:border-slate-700 font-semibold">
               {timesheetsRes?.data?.weekNumber || 'Week'}
             </span>
           </div>
@@ -175,19 +175,19 @@ export const MyTimesheetPage = () => {
         {/* Status Pills */}
         <div className="flex items-center gap-2 text-xs">
           {approvedEntries.length > 0 && (
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-600 font-medium">
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 font-bold text-[11px]">
               <CheckCircle2 className="h-3.5 w-3.5" />
               {approvedEntries.length} Approved
             </span>
           )}
           {submittedEntries.length > 0 && (
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-blue-500/10 text-blue-600 font-medium">
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-sky-500/10 text-sky-600 dark:text-sky-400 border border-sky-500/20 font-bold text-[11px]">
               <Clock className="h-3.5 w-3.5" />
               {submittedEntries.length} Submitted
             </span>
           )}
           {draftEntries.length > 0 && (
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-muted text-muted-foreground font-medium">
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 font-semibold text-[11px]">
               <AlertCircle className="h-3.5 w-3.5" />
               {draftEntries.length} Draft
             </span>

@@ -1,20 +1,37 @@
 /**
  * @file TimesheetDecisionModal.jsx
- * @description Modal for managers to review, approve, or reject subordinate timesheet submissions with mandatory reason.
+ * @description Enterprise modal for managers to review, approve, or reject subordinate timesheet submissions with mandatory reason.
  * 
  * SPECIFICATION:
  * - Module: M22 Projects & Timesheets (BUILD-GUIDE Section 23 · Row 22.4)
+ * - Design System: Elvara Emerald Craft (#00C471, centered rounded-3xl, z-[100])
  */
 
 import React, { useState } from 'react';
-import { X, CheckCircle2, XCircle, AlertTriangle, Clock, Briefcase, User, Loader2 } from 'lucide-react';
+import {
+  X,
+  CheckCircle2,
+  XCircle,
+  AlertTriangle,
+  Clock,
+  Briefcase,
+  User,
+  Loader2,
+  CheckSquare,
+  Building2,
+  Calendar
+} from 'lucide-react';
 import { useDecideTimesheetMutation } from '../projectsApi.js';
+import { PersonAvatar } from '../../../components/common/Person.jsx';
+import { useModalDismiss } from '../../../hooks/useModalDismiss.js';
 import { toast } from 'sonner';
 
 export const TimesheetDecisionModal = ({ isOpen, onClose, timesheet = null }) => {
   const [decideTimesheet, { isLoading }] = useDecideTimesheetMutation();
   const [decision, setDecision] = useState('approved');
   const [rejectionReason, setRejectionReason] = useState('');
+
+  useModalDismiss(isOpen, onClose);
 
   if (!isOpen || !timesheet) return null;
 
@@ -40,25 +57,32 @@ export const TimesheetDecisionModal = ({ isOpen, onClose, timesheet = null }) =>
     }
   };
 
+  const employeeName = timesheet.employeeId?.name || 'Staff Member';
+  const employeeCode = timesheet.employeeId?.employeeId || timesheet.employeeId?.code || 'EMP';
+  const avatarUrl = timesheet.employeeId?.avatar || timesheet.employeeId?.userId?.avatar;
+
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="w-full max-w-lg rounded-xl bg-card border border-border shadow-2xl overflow-hidden">
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-200">
+      <div className="w-full max-w-lg rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden flex flex-col">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-border px-6 py-4">
-          <div className="flex items-center gap-2">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10 text-primary">
+        <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 px-6 py-4">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400">
               <Clock className="h-5 w-5" />
             </div>
             <div>
-              <h2 className="text-lg font-semibold text-foreground">Review Timesheet Entry</h2>
-              <p className="text-xs text-muted-foreground font-mono">
-                Log Date: {new Date(timesheet.date).toLocaleDateString()}
+              <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                Review Timesheet Submission
+              </h2>
+              <p className="text-[11px] text-slate-400 font-mono">
+                Log Date: {new Date(timesheet.date).toISOString().slice(0, 10)}
               </p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+            className="rounded-xl p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 transition-colors cursor-pointer"
           >
             <X className="h-5 w-5" />
           </button>
@@ -66,75 +90,95 @@ export const TimesheetDecisionModal = ({ isOpen, onClose, timesheet = null }) =>
 
         {/* Content Details */}
         <form onSubmit={handleSubmit} className="p-6 space-y-4">
-          <div className="p-4 rounded-lg border border-border bg-muted/30 space-y-2 text-xs">
+          {/* Employee Spotlight Card */}
+          <div className="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/30 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <PersonAvatar name={employeeName} src={avatarUrl} size="md" />
+              <div className="min-w-0">
+                <span className="text-xs font-bold text-slate-900 dark:text-white truncate block">
+                  {employeeName}
+                </span>
+                <span className="text-[10px] font-mono text-slate-400">
+                  {employeeCode} · {timesheet.employeeId?.email || ''}
+                </span>
+              </div>
+            </div>
+            <span className="text-xs font-mono font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 px-2.5 py-1 rounded-full border border-emerald-200 dark:border-emerald-800">
+              {timesheet.hours} Hours
+            </span>
+          </div>
+
+          {/* Project & Task Meta */}
+          <div className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/40 space-y-2.5 text-xs">
             <div className="flex items-center justify-between">
-              <span className="text-muted-foreground flex items-center gap-1">
-                <User className="h-3.5 w-3.5" /> Employee:
+              <span className="text-slate-500 dark:text-slate-400 flex items-center gap-1.5 font-medium">
+                <Briefcase className="h-3.5 w-3.5 text-emerald-500" /> Project:
               </span>
-              <span className="font-semibold text-foreground">
-                {timesheet.employeeId?.name || 'Staff Member'} ({timesheet.employeeId?.employeeId || '-'})
+              <span className="font-bold text-slate-900 dark:text-white font-mono text-xs">
+                [{timesheet.projectId?.code}] {timesheet.projectId?.name}
               </span>
             </div>
 
-            <div className="flex items-center justify-between">
-              <span className="text-muted-foreground flex items-center gap-1">
-                <Briefcase className="h-3.5 w-3.5" /> Project:
-              </span>
-              <span className="font-semibold text-primary font-mono">
-                {timesheet.projectId?.code} - {timesheet.projectId?.name}
-              </span>
-            </div>
+            {timesheet.taskId && (
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500 dark:text-slate-400 flex items-center gap-1.5 font-medium">
+                  <CheckSquare className="h-3.5 w-3.5 text-emerald-500" /> Linked Task:
+                </span>
+                <span className="font-semibold text-emerald-700 dark:text-emerald-400 text-xs">
+                  {timesheet.taskId?.code ? `[${timesheet.taskId?.code}] ` : ''}{timesheet.taskId?.title || 'Assigned Task'}
+                </span>
+              </div>
+            )}
 
             <div className="flex items-center justify-between">
-              <span className="text-muted-foreground flex items-center gap-1">
-                <Clock className="h-3.5 w-3.5" /> Duration:
+              <span className="text-slate-500 dark:text-slate-400 flex items-center gap-1.5 font-medium">
+                <Calendar className="h-3.5 w-3.5 text-emerald-500" /> Classification:
               </span>
-              <span className="font-mono font-bold text-foreground">{timesheet.hours} Hours</span>
-            </div>
-
-            <div className="flex items-center justify-between">
-              <span className="text-muted-foreground">Classification:</span>
-              <span className={timesheet.isBillable ? 'text-emerald-600 font-medium' : 'text-muted-foreground'}>
+              <span className={`font-semibold ${timesheet.isBillable ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'}`}>
                 {timesheet.isBillable ? 'Billable Client Time' : 'Non-Billable Internal'}
               </span>
             </div>
 
-            <div className="pt-2 border-t border-border">
-              <span className="text-muted-foreground block mb-1">Task Description:</span>
-              <p className="text-foreground bg-background p-2.5 rounded border border-border/60 text-xs">
+            <div className="pt-2 border-t border-slate-100 dark:border-slate-800/80">
+              <span className="text-slate-400 block mb-1 text-[11px] font-bold uppercase tracking-wider">
+                Work Activity Description:
+              </span>
+              <p className="text-slate-700 dark:text-slate-200 bg-slate-50 dark:bg-slate-900/60 p-3 rounded-xl border border-slate-100 dark:border-slate-800 text-xs leading-relaxed whitespace-pre-wrap">
                 {timesheet.taskDescription}
               </p>
             </div>
           </div>
 
-          {/* Decision Selector */}
-          <div className="space-y-2">
-            <label className="block text-xs font-medium text-foreground">Manager Action</label>
+          {/* Decision Action Toggle */}
+          <div className="space-y-1.5">
+            <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Manager Decision *
+            </label>
             <div className="grid grid-cols-2 gap-3">
               <button
                 type="button"
                 onClick={() => setDecision('approved')}
-                className={`flex items-center justify-center gap-2 p-3 rounded-lg border text-sm font-medium transition ${
+                className={`flex items-center justify-center gap-2 p-3 rounded-2xl border text-xs font-bold transition cursor-pointer ${
                   decision === 'approved'
-                    ? 'border-emerald-600 bg-emerald-500/10 text-emerald-600 font-semibold'
-                    : 'border-input bg-background text-muted-foreground hover:bg-muted'
+                    ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 ring-2 ring-emerald-500/20'
+                    : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/40 text-slate-500 hover:bg-slate-50'
                 }`}
               >
                 <CheckCircle2 className="h-4 w-4" />
-                Approve & Lock
+                Approve & Lock Hours
               </button>
 
               <button
                 type="button"
                 onClick={() => setDecision('rejected')}
-                className={`flex items-center justify-center gap-2 p-3 rounded-lg border text-sm font-medium transition ${
+                className={`flex items-center justify-center gap-2 p-3 rounded-2xl border text-xs font-bold transition cursor-pointer ${
                   decision === 'rejected'
-                    ? 'border-destructive bg-destructive/10 text-destructive font-semibold'
-                    : 'border-input bg-background text-muted-foreground hover:bg-muted'
+                    ? 'border-rose-500 bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 ring-2 ring-rose-500/20'
+                    : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/40 text-slate-500 hover:bg-slate-50'
                 }`}
               >
                 <XCircle className="h-4 w-4" />
-                Reject & Re-edit
+                Reject & Request Revisions
               </button>
             </div>
           </div>
@@ -142,7 +186,7 @@ export const TimesheetDecisionModal = ({ isOpen, onClose, timesheet = null }) =>
           {/* Mandatory Rejection Reason */}
           {decision === 'rejected' && (
             <div className="space-y-1.5 animate-in fade-in duration-150">
-              <label className="block text-xs font-medium text-destructive flex items-center gap-1">
+              <label className="block text-xs font-bold text-rose-600 dark:text-rose-400 flex items-center gap-1">
                 <AlertTriangle className="h-3.5 w-3.5" />
                 Mandatory Rejection Comment *
               </label>
@@ -152,26 +196,26 @@ export const TimesheetDecisionModal = ({ isOpen, onClose, timesheet = null }) =>
                 placeholder="Explain what needs revision or why hours were declined..."
                 value={rejectionReason}
                 onChange={(e) => setRejectionReason(e.target.value)}
-                className="w-full p-2.5 text-xs rounded-lg border border-destructive bg-background focus:outline-none focus:ring-2 focus:ring-destructive/20 focus:border-destructive transition"
+                className="w-full p-3 text-xs rounded-2xl border border-rose-300 dark:border-rose-800 bg-rose-50/30 dark:bg-rose-950/20 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500 transition"
               />
             </div>
           )}
 
           {/* Actions */}
-          <div className="flex items-center justify-end gap-3 pt-4 border-t border-border">
+          <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100 dark:border-slate-800">
             <button
               type="button"
               onClick={onClose}
               disabled={isLoading}
-              className="px-4 py-2 text-sm font-medium rounded-lg border border-input bg-background text-foreground hover:bg-muted transition"
+              className="px-4 py-2 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-50 transition cursor-pointer"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={isLoading}
-              className={`flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg text-white transition disabled:opacity-50 ${
-                decision === 'approved' ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-destructive hover:bg-destructive/90'
+              className={`flex items-center gap-2 px-5 py-2 text-xs font-bold rounded-xl text-white shadow-xs transition cursor-pointer disabled:opacity-50 ${
+                decision === 'approved' ? 'bg-emerald-600 hover:bg-emerald-500' : 'bg-rose-600 hover:bg-rose-500'
               }`}
             >
               {isLoading && <Loader2 className="h-4 w-4 animate-spin" />}
@@ -183,4 +227,3 @@ export const TimesheetDecisionModal = ({ isOpen, onClose, timesheet = null }) =>
     </div>
   );
 };
-
