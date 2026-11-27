@@ -21,6 +21,7 @@ import { Milestone } from '../../models/milestone.model.js';
 import { Timesheet } from '../../models/timesheet.model.js';
 import { Employee } from '../../models/employee.model.js';
 import { Team } from '../../models/team.model.js';
+import { ApiError } from '../../utils/ApiError.js';
 
 /**
  * Resolves the employee ID associated with a user account.
@@ -49,26 +50,41 @@ export const buildProjectScopeFilter = async ({ user, scope = 'all', departmentI
       teamIds = userTeams.map((t) => t._id);
     }
 
-    const orConditions = [{ managerId: user._id }];
-    if (empId) {
-      orConditions.push({ 'members.employeeId': empId });
+    if (teamId) {
+      const isAuthorizedTeam = teamIds.some((tid) => tid.toString() === teamId.toString());
+      if (!isAuthorizedTeam) {
+        throw new ApiError(403, 'Unauthorized: Cannot view analytics outside your assigned teams');
+      }
+      filter.teamId = teamId;
+    } else {
+      const orConditions = [{ managerId: user._id }];
+      if (empId) {
+        orConditions.push({ 'members.employeeId': empId });
+      }
+      if (teamIds.length > 0) {
+        orConditions.push({ teamId: { $in: teamIds } });
+      }
+      filter.$or = orConditions;
     }
-    if (teamIds.length > 0) {
-      orConditions.push({ teamId: { $in: teamIds } });
-    }
-    filter.$or = orConditions;
   } else if (scope === 'department') {
     const emp = await Employee.findOne({ userId: user._id, isDeleted: false }).select('departmentId').lean();
-    if (emp?.departmentId) {
-      filter.departmentId = emp.departmentId;
+    if (!emp?.departmentId) {
+      throw new ApiError(403, 'User is not assigned to any department');
     }
-  }
-
-  if (departmentId) {
-    filter.departmentId = departmentId;
-  }
-  if (teamId) {
-    filter.teamId = teamId;
+    if (departmentId && departmentId.toString() !== emp.departmentId.toString()) {
+      throw new ApiError(403, 'Unauthorized: Cannot view analytics outside your assigned department');
+    }
+    filter.departmentId = emp.departmentId;
+    if (teamId) {
+      filter.teamId = teamId;
+    }
+  } else if (scope === 'all') {
+    if (departmentId) {
+      filter.departmentId = departmentId;
+    }
+    if (teamId) {
+      filter.teamId = teamId;
+    }
   }
 
   return filter;

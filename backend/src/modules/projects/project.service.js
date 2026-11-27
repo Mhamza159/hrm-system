@@ -759,7 +759,8 @@ export const restoreProject = async ({ id, reason, user, ipAddress, userAgent })
 };
 
 export const recalculateProjectProgress = async (projectId) => {
-  const project = await Project.findOne({ _id: projectId, isDeleted: false });
+  const targetProjectId = projectId?._id || projectId;
+  const project = await Project.findOne({ _id: targetProjectId, isDeleted: false });
   if (!project) throw new ApiError(404, 'Project not found');
 
   let totalTasks = 0;
@@ -767,8 +768,8 @@ export const recalculateProjectProgress = async (projectId) => {
 
   if (Project.db.models.Task) {
     [totalTasks, completedTasks] = await Promise.all([
-      Project.db.models.Task.countDocuments({ projectId, isDeleted: false }),
-      Project.db.models.Task.countDocuments({ projectId, isDeleted: false, status: 'completed' })
+      Project.db.models.Task.countDocuments({ projectId: targetProjectId, isDeleted: false }),
+      Project.db.models.Task.countDocuments({ projectId: targetProjectId, isDeleted: false, status: 'completed' })
     ]);
   }
 
@@ -891,7 +892,30 @@ export const logTimeEntry = async ({ employeeId, projectId, taskId = null, date,
 
   // 2. Invariant Check: Member Roster Isolation (Row 22.2)
   const isSuperAdmin = user?.roles?.includes('Super Admin');
-  const isMember = project.members.some((m) => m.employeeId.toString() === employeeId.toString());
+  let isMember = project.members.some((m) => m.employeeId.toString() === employeeId.toString());
+
+  if (!isMember && project.teamId) {
+    const isTeamMember = await Team.exists({
+      _id: project.teamId,
+      $or: [
+        { leaderId: employeeId },
+        { 'members.employeeId': employeeId }
+      ],
+      isDeleted: false
+    });
+    if (isTeamMember) isMember = true;
+  }
+
+  if (!isMember && taskId) {
+    const isTaskAssignee = await Task.exists({
+      _id: taskId,
+      projectId,
+      assigneeIds: employeeId,
+      isDeleted: false
+    });
+    if (isTaskAssignee) isMember = true;
+  }
+
   if (!isMember && !isSuperAdmin) {
     throw new ApiError(403, 'You are not assigned to this project and cannot log time to it');
   }
@@ -995,27 +1019,46 @@ export const updateTimesheet = async ({ id, updateData, user, ipAddress, userAge
     throw new ApiError(404, 'Timesheet entry not found');
   }
 
-  // Invariant Check: Approved timesheet immutability
+  // Invariant Check 1: Approved timesheet immutability
   if (timesheet.status === 'approved') {
     throw new ApiError(400, 'Approved timesheets are locked and cannot be modified');
   }
 
-  // If hours updated, re-check daily 24h cap
-  if (updateData.hours !== undefined && updateData.hours !== timesheet.hours) {
+  // Invariant Check 2: Ownership validation (Anti-IDOR)
+  const isSuperAdmin = user?.roles?.includes('Super Admin') || user?.isSuperAdmin;
+  const actorEmployee = await Employee.findOne({ userId: user._id, isDeleted: false }).select('_id').lean();
+  const isOwner = actorEmployee && timesheet.employeeId.toString() === actorEmployee._id.toString();
+  if (!isOwner && !isSuperAdmin) {
+    throw new ApiError(403, 'You are not authorized to modify another employee\'s timesheet entry');
+  }
+
+  // Invariant Check 3: Daily 24h cap on target date (handles date shift or hours update)
+  const targetDate = updateData.date ? normalizeToUtcMidnight(updateData.date) : timesheet.date;
+  const targetHours = updateData.hours !== undefined ? updateData.hours : timesheet.hours;
+  const dateChanged = updateData.date && normalizeToUtcMidnight(updateData.date).getTime() !== timesheet.date.getTime();
+  const hoursChanged = updateData.hours !== undefined && updateData.hours !== timesheet.hours;
+
+  if (hoursChanged || dateChanged) {
     const existingEntries = await Timesheet.find({
       employeeId: timesheet.employeeId,
-      date: timesheet.date,
+      date: targetDate,
       _id: { $ne: timesheet._id },
       isDeleted: false
     }).lean();
 
     const otherHours = existingEntries.reduce((sum, e) => sum + e.hours, 0);
-    if (otherHours + updateData.hours > 24.0) {
+    if (otherHours + targetHours > 24.0) {
       throw new ApiError(
         400,
-        `Daily logged time across all projects cannot exceed 24.0 hours (attempted: ${(otherHours + updateData.hours).toFixed(2)}h)`
+        `Daily logged time across all projects cannot exceed 24.0 hours (attempted: ${(otherHours + targetHours).toFixed(2)}h)`
       );
     }
+  }
+
+  if (updateData.date) {
+    updateData.date = targetDate;
+    updateData.weekStartDate = getMondayOfWeek(targetDate);
+    updateData.weekNumber = getIsoWeekString(targetDate);
   }
 
   Object.assign(timesheet, updateData);
@@ -1043,9 +1086,17 @@ export const deleteTimesheet = async ({ id, user, ipAddress, userAgent }) => {
     throw new ApiError(404, 'Timesheet entry not found');
   }
 
-  // Invariant Check: Approved timesheet immutability
+  // Invariant Check 1: Approved timesheet immutability
   if (timesheet.status === 'approved') {
     throw new ApiError(400, 'Approved timesheets are locked and cannot be deleted');
+  }
+
+  // Invariant Check 2: Ownership validation (Anti-IDOR)
+  const isSuperAdmin = user?.roles?.includes('Super Admin') || user?.isSuperAdmin;
+  const actorEmployee = await Employee.findOne({ userId: user._id, isDeleted: false }).select('_id').lean();
+  const isOwner = actorEmployee && timesheet.employeeId.toString() === actorEmployee._id.toString();
+  if (!isOwner && !isSuperAdmin) {
+    throw new ApiError(403, 'You are not authorized to delete another employee\'s timesheet entry');
   }
 
   timesheet.isDeleted = true;
@@ -1191,7 +1242,7 @@ export const rollupTaskActualHours = async (taskId) => {
   return total;
 };
 
-export const decideTimesheet = async ({ id, decision, rejectionReason, user, ipAddress, userAgent }) => {
+export const decideTimesheet = async ({ id, decision, rejectionReason, user, scope = 'team', ipAddress, userAgent }) => {
   const timesheet = await Timesheet.findOne({ _id: id, isDeleted: false });
   if (!timesheet) {
     throw new ApiError(404, 'Timesheet not found');
@@ -1214,7 +1265,7 @@ export const decideTimesheet = async ({ id, decision, rejectionReason, user, ipA
     typeof r === 'string'
       ? r === 'Super Admin' || r === 'HR Manager'
       : r?.name === 'Super Admin' || r?.name === 'HR Manager'
-  );
+  ) || scope === 'all';
 
   if (!hasElevatedAccess) {
     const targetEmployee = await Employee.findById(timesheet.employeeId).lean();
@@ -1224,8 +1275,23 @@ export const decideTimesheet = async ({ id, decision, rejectionReason, user, ipA
     const isDirectReport = actorEmployee && targetEmployee.managerId?.toString() === actorEmployee._id.toString();
     const isSameDepartment = actorEmployee?.departmentId && targetEmployee.departmentId?.toString() === actorEmployee.departmentId.toString();
 
-    if (!isDirectReport && !isSameDepartment) {
-      throw new ApiError(403, 'You do not have authorization to decide timesheets outside your team or department');
+    let isTeamMember = false;
+    if (actorEmployee) {
+      isTeamMember = await Team.exists({
+        leaderId: actorEmployee._id,
+        'members.employeeId': targetEmployee._id,
+        isDeleted: false
+      });
+    }
+
+    if (scope === 'department') {
+      if (!isSameDepartment) {
+        throw new ApiError(403, 'You do not have authorization to decide timesheets outside your department');
+      }
+    } else {
+      if (!isDirectReport && !isTeamMember) {
+        throw new ApiError(403, 'You do not have authorization to decide timesheets outside your assigned team or direct reports');
+      }
     }
   }
 
@@ -1279,7 +1345,7 @@ export const decideTimesheet = async ({ id, decision, rejectionReason, user, ipA
     .lean();
 };
 
-export const batchDecideTimesheets = async ({ ids = [], decision, rejectionReason, user, ipAddress, userAgent }) => {
+export const batchDecideTimesheets = async ({ ids = [], decision, rejectionReason, user, scope = 'team', ipAddress, userAgent }) => {
   if (!Array.isArray(ids) || ids.length === 0) {
     throw new ApiError(400, 'At least one timesheet entry must be selected');
   }
@@ -1309,17 +1375,35 @@ export const batchDecideTimesheets = async ({ ids = [], decision, rejectionReaso
     typeof r === 'string'
       ? r === 'Super Admin' || r === 'HR Manager'
       : r?.name === 'Super Admin' || r?.name === 'HR Manager'
-  );
+  ) || scope === 'all';
 
   if (!hasElevatedAccess) {
+    let teamMemberEmpIds = new Set();
+    if (actorEmployee) {
+      const ledTeams = await Team.find({ leaderId: actorEmployee._id, isDeleted: false }).select('members.employeeId').lean();
+      for (const t of ledTeams) {
+        if (t.members) {
+          t.members.forEach((m) => teamMemberEmpIds.add(m.employeeId.toString()));
+        }
+      }
+    }
+
     const uniqueEmployeeIds = [...new Set(timesheets.map((t) => t.employeeId.toString()))];
     const targetEmployees = await Employee.find({ _id: { $in: uniqueEmployeeIds } }).lean();
     for (const targetEmployee of targetEmployees) {
+      const targetEmpIdStr = targetEmployee._id.toString();
       const isDirectReport = actorEmployee && targetEmployee.managerId?.toString() === actorEmployee._id.toString();
+      const isTeamMember = teamMemberEmpIds.has(targetEmpIdStr);
       const isSameDepartment = actorEmployee?.departmentId && targetEmployee.departmentId?.toString() === actorEmployee.departmentId.toString();
 
-      if (!isDirectReport && !isSameDepartment) {
-        throw new ApiError(403, 'You do not have authorization to decide timesheets outside your team or department');
+      if (scope === 'department') {
+        if (!isSameDepartment) {
+          throw new ApiError(403, 'You do not have authorization to decide timesheets outside your department');
+        }
+      } else {
+        if (!isDirectReport && !isTeamMember) {
+          throw new ApiError(403, 'You do not have authorization to decide timesheets outside your assigned team or direct reports');
+        }
       }
     }
   }

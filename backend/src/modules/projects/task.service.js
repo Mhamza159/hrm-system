@@ -527,7 +527,8 @@ export const updateTask = async ({ id, updateData, user, scope = 'all', ipAddres
     userAgent
   });
 
-  await recalculateProjectProgress(task.projectId);
+  const targetProjectId = task.projectId?._id || task.projectId;
+  await recalculateProjectProgress(targetProjectId);
 
   broadcastCacheInvalidation(['Tasks', 'Projects', 'ProjectsDashboard', 'Dashboard']);
 
@@ -587,7 +588,8 @@ export const toggleSubtask = async ({ id, subtaskId, isCompleted, user, ipAddres
     userAgent
   });
 
-  await recalculateProjectProgress(task.projectId);
+  const targetProjectId = task.projectId?._id || task.projectId;
+  await recalculateProjectProgress(targetProjectId);
 
   broadcastCacheInvalidation({ entity: 'Task' });
   broadcastCacheInvalidation({ entity: 'Project' });
@@ -633,7 +635,8 @@ export const manageSubtasks = async ({ id, subtasks, user, ipAddress, userAgent 
     userAgent
   });
 
-  await recalculateProjectProgress(task.projectId);
+  const targetProjectId = task.projectId?._id || task.projectId;
+  await recalculateProjectProgress(targetProjectId);
 
   broadcastCacheInvalidation({ entity: 'Task' });
   broadcastCacheInvalidation({ entity: 'Project' });
@@ -710,7 +713,29 @@ export const decideTaskReview = async ({ id, decision, notes, user, ipAddress, u
     }
   }
 
-  // 2. Predecessor completion gate check on approve
+  // 2. Reviewer Authorization Gate (PBAC & Authority Scoping)
+  const isProjectManager = task.projectId?.managerId?.toString() === user._id.toString();
+  const isDesignatedReviewer = task.reviewerId && (
+    task.reviewerId.toString() === user._id.toString() ||
+    (actorEmployee && task.reviewerId.toString() === actorEmployee._id.toString())
+  );
+  const hasTaskManage = user?.permissions?.includes('task.manage') || user?.roles?.some((r) =>
+    typeof r === 'string'
+      ? ['Super Admin', 'Admin', 'Project Manager', 'HR Manager'].includes(r)
+      : ['Super Admin', 'Admin', 'Project Manager', 'HR Manager'].includes(r?.name)
+  );
+
+  let isTeamLeader = false;
+  if (actorEmployee && task.projectId?.teamId) {
+    isTeamLeader = !!(await Team.exists({ _id: task.projectId.teamId, leaderId: actorEmployee._id, isDeleted: false }));
+  }
+
+  const isAuthorizedReviewer = isSuperAdmin || hasTaskManage || isProjectManager || isDesignatedReviewer || isTeamLeader;
+  if (!isAuthorizedReviewer) {
+    throw new ApiError(403, 'You are not authorized to make a review decision on this task');
+  }
+
+  // 3. Predecessor completion gate check on approve
   if (decision === 'approve') {
     if (task.dependencies && task.dependencies.length > 0) {
       const finishToStartPredIds = task.dependencies
@@ -779,7 +804,8 @@ export const decideTaskReview = async ({ id, decision, notes, user, ipAddress, u
     userAgent
   });
 
-  await recalculateProjectProgress(task.projectId);
+  const targetProjectId = task.projectId?._id || task.projectId;
+  await recalculateProjectProgress(targetProjectId);
 
   // Notify assignees and reporter of review decision
   await notifyTaskApprovalDecision({
@@ -831,7 +857,8 @@ export const deleteTask = async ({ id, user, ipAddress, userAgent }) => {
     userAgent
   });
 
-  await recalculateProjectProgress(task.projectId);
+  const targetProjectId = task.projectId?._id || task.projectId;
+  await recalculateProjectProgress(targetProjectId);
 
   broadcastCacheInvalidation({ entity: 'Task' });
   broadcastCacheInvalidation({ entity: 'Project' });

@@ -383,6 +383,7 @@ export const decideTimesheet = asyncHandler(async (req, res) => {
     decision: req.body.decision,
     rejectionReason: req.body.rejectionReason,
     user: req.user,
+    scope: req.permissionScope || 'team',
     ipAddress: req.ip,
     userAgent: req.get('user-agent')
   });
@@ -401,6 +402,7 @@ export const batchDecideTimesheets = asyncHandler(async (req, res) => {
     decision: req.body.decision,
     rejectionReason: req.body.rejectionReason,
     user: req.user,
+    scope: req.permissionScope || 'team',
     ipAddress: req.ip,
     userAgent: req.get('user-agent')
   });
