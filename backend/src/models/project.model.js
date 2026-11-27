@@ -164,6 +164,10 @@ const projectSchema = new mongoose.Schema(
       type: Date,
       default: null
     },
+    actualEndDate: {
+      type: Date,
+      default: null
+    },
     members: {
       type: [projectMemberSchema],
       default: []

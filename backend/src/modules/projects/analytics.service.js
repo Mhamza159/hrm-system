@@ -116,6 +116,8 @@ export const getProjectsDashboardMetrics = async ({
   const projectFilter = await buildProjectScopeFilter({ user, scope, departmentId, teamId });
   const scopedProjects = await Project.find(projectFilter)
     .select('_id name code status progress startDate endDate budgetPaisa departmentId teamId actualEndDate updatedAt')
+    .populate('departmentId', 'name code')
+    .populate('teamId', 'name code')
     .lean();
 
   const scopedProjectIds = scopedProjects.map((p) => p._id);
@@ -294,6 +296,7 @@ export const getProjectsDashboardMetrics = async ({
     isDeleted: false
   })
     .select('_id name code status dueDate achievedAt projectId order')
+    .populate('projectId', 'name code')
     .sort({ dueDate: 1 })
     .lean();
 
@@ -370,6 +373,12 @@ export const getProjectsDashboardMetrics = async ({
     }
   });
 
+  // Sort risk categories by dueDate ascending so closest deadlines appear first
+  const sortByDueDate = (a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime();
+  overdueRiskTasks.sort(sortByDueDate);
+  criticalTasks.sort(sortByDueDate);
+  highProximityTasks.sort(sortByDueDate);
+
   const widget5RiskRadar = {
     totalRiskTasks: highRiskTasks.length,
     criticalCount: criticalTasks.length,
@@ -386,11 +395,14 @@ export const getProjectsDashboardMetrics = async ({
     scopedTasks.reduce((sum, t) => sum + (t.estimatedHours || 0), 0).toFixed(1)
   );
 
+  // STRICT INVARIANT: Only APPROVED, non-deleted timesheets represent actual logged work.
+  // Draft and pending submitted timesheets must not inflate project progress or actual burn.
   const timesheetAgg = await Timesheet.aggregate([
     {
       $match: {
         projectId: { $in: scopedProjectIds },
-        status: { $ne: 'rejected' }
+        status: 'approved',
+        isDeleted: false
       }
     },
     {
@@ -443,7 +455,10 @@ export const getProjectsDashboardMetrics = async ({
       status: p.status,
       progress: p.progress,
       startDate: p.startDate,
-      endDate: p.endDate
+      endDate: p.endDate,
+      budgetPaisa: p.budgetPaisa || 0,
+      department: p.departmentId?.name || null,
+      team: p.teamId?.name || null
     }))
   };
 };

@@ -90,7 +90,10 @@ export const projectsApi = baseApi.injectEndpoints({
         method: 'POST',
         body
       }),
-      invalidatesTags: [{ type: 'Projects', id: 'LIST' }]
+      invalidatesTags: [
+        { type: 'Projects', id: 'LIST' },
+        { type: 'ProjectsDashboard', id: 'SUMMARY' }
+      ]
     }),
 
     updateProject: builder.mutation({
@@ -101,7 +104,8 @@ export const projectsApi = baseApi.injectEndpoints({
       }),
       invalidatesTags: (result, error, { id }) => [
         { type: 'Projects', id },
-        { type: 'Projects', id: 'LIST' }
+        { type: 'Projects', id: 'LIST' },
+        { type: 'ProjectsDashboard', id: 'SUMMARY' }
       ]
     }),
 
@@ -110,7 +114,10 @@ export const projectsApi = baseApi.injectEndpoints({
         url: `/projects/${id}`,
         method: 'DELETE'
       }),
-      invalidatesTags: [{ type: 'Projects', id: 'LIST' }]
+      invalidatesTags: [
+        { type: 'Projects', id: 'LIST' },
+        { type: 'ProjectsDashboard', id: 'SUMMARY' }
+      ]
     }),
 
     // =======================================================================
@@ -124,7 +131,8 @@ export const projectsApi = baseApi.injectEndpoints({
       }),
       invalidatesTags: (result, error, { id }) => [
         { type: 'Projects', id },
-        { type: 'Projects', id: 'LIST' }
+        { type: 'Projects', id: 'LIST' },
+        { type: 'ProjectsDashboard', id: 'SUMMARY' }
       ]
     }),
 
@@ -136,7 +144,8 @@ export const projectsApi = baseApi.injectEndpoints({
       }),
       invalidatesTags: (result, error, { id }) => [
         { type: 'Projects', id },
-        { type: 'Projects', id: 'LIST' }
+        { type: 'Projects', id: 'LIST' },
+        { type: 'ProjectsDashboard', id: 'SUMMARY' }
       ]
     }),
 
@@ -146,7 +155,10 @@ export const projectsApi = baseApi.injectEndpoints({
         method: 'PUT',
         body: { reason }
       }),
-      invalidatesTags: [{ type: 'Projects', id: 'LIST' }]
+      invalidatesTags: [
+        { type: 'Projects', id: 'LIST' },
+        { type: 'ProjectsDashboard', id: 'SUMMARY' }
+      ]
     }),
 
     restoreProject: builder.mutation({
@@ -155,7 +167,10 @@ export const projectsApi = baseApi.injectEndpoints({
         method: 'PUT',
         body: { reason }
       }),
-      invalidatesTags: [{ type: 'Projects', id: 'LIST' }]
+      invalidatesTags: [
+        { type: 'Projects', id: 'LIST' },
+        { type: 'ProjectsDashboard', id: 'SUMMARY' }
+      ]
     }),
 
     recalculateProjectProgress: builder.mutation({
@@ -165,7 +180,8 @@ export const projectsApi = baseApi.injectEndpoints({
       }),
       invalidatesTags: (result, error, id) => [
         { type: 'Projects', id },
-        { type: 'Projects', id: 'LIST' }
+        { type: 'Projects', id: 'LIST' },
+        { type: 'ProjectsDashboard', id: 'SUMMARY' }
       ]
     }),
 
