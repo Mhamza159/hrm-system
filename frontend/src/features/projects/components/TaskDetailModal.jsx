@@ -341,20 +341,21 @@ export const TaskDetailModal = ({ isOpen, onClose, taskId, onEdit }) => {
 
           {/* Alert Banners */}
           {task?.status === 'in_review' && (
-            <div className="mt-3 flex items-center justify-between p-3 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-amber-800 dark:text-amber-200 text-xs">
+            <div className="mt-3 flex items-center justify-between p-3 rounded-2xl bg-purple-500/10 border border-purple-500/20 text-purple-900 dark:text-purple-200 text-xs">
               <div className="flex items-center gap-2.5">
-                <AlertTriangle className="h-4 w-4 text-amber-500 shrink-0" />
+                <ShieldCheck className="h-4 w-4 text-purple-600 dark:text-purple-400 shrink-0" />
                 <div>
-                  <span className="font-semibold block">Under Manager Review</span>
-                  <span>Task has been submitted for completion approval.</span>
+                  <span className="font-semibold block">Under Quality & Management Review</span>
+                  <span className="text-[11px] text-purple-700 dark:text-purple-300">Task has been submitted for evidence verification and sign-off.</span>
                 </div>
               </div>
-              <Can I="task.manage">
+              <Can I="task.view">
                 <button
                   onClick={() => setIsApprovalModalOpen(true)}
-                  className="px-3.5 py-1.5 text-xs font-semibold rounded-xl bg-amber-600 text-white hover:bg-amber-700 shadow-sm transition"
+                  className="px-3.5 py-1.5 text-xs font-semibold rounded-xl bg-purple-600 text-white hover:bg-purple-700 shadow-sm transition flex items-center gap-1.5"
                 >
-                  Decide Review
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  <span>Inspect & Review</span>
                 </button>
               </Can>
             </div>

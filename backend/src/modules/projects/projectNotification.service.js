@@ -113,7 +113,7 @@ export const notifyTaskReviewRequested = async ({ task, project, actorUser }) =>
 /**
  * 4. Notify assignees and reporter of manager approval decision.
  */
-export const notifyTaskApprovalDecision = async ({ task, isApproved, actorUser, notes }) => {
+export const notifyTaskApprovalDecision = async ({ task, isApproved, decision, actorUser, notes }) => {
   const assigneeUserIds = await resolveUserIdsFromEmployees(task.assigneeIds || []);
   const recipientUserIds = new Set(assigneeUserIds.map((u) => String(u)));
 
@@ -124,13 +124,19 @@ export const notifyTaskApprovalDecision = async ({ task, isApproved, actorUser, 
   const actorIdStr = String(actorUser?._id || '');
   recipientUserIds.delete(actorIdStr);
 
-  const title = isApproved
-    ? `Task Approved: ${task.title}`
-    : `Changes Requested: ${task.title}`;
+  const title =
+    decision === 'reject'
+      ? `Task Rejected: ${task.title}`
+      : isApproved
+      ? `Task Approved: ${task.title}`
+      : `Changes Requested: ${task.title}`;
 
-  const message = isApproved
-    ? `Task "${task.title}" (${task.taskCode}) was approved and marked complete.`
-    : `Changes were requested on task "${task.title}" (${task.taskCode}): ${notes || 'Please review required updates.'}`;
+  const message =
+    decision === 'reject'
+      ? `Task "${task.title}" (${task.taskCode}) was rejected: ${notes || 'Reason provided in review.'}`
+      : isApproved
+      ? `Task "${task.title}" (${task.taskCode}) was approved and marked complete.`
+      : `Changes were requested on task "${task.title}" (${task.taskCode}): ${notes || 'Please review required updates.'}`;
 
   for (const uid of recipientUserIds) {
     notify({
@@ -139,15 +145,23 @@ export const notifyTaskApprovalDecision = async ({ task, isApproved, actorUser, 
       title,
       message,
       link: '/projects/tasks',
-      metadata: { taskId: task._id, projectId: task.projectId, isApproved },
+      metadata: {
+        taskId: task._id,
+        projectId: task.projectId?._id || task.projectId,
+        action: 'task_review_decision',
+        decision: decision || (isApproved ? 'approved' : 'changes_requested'),
+        isApproved
+      },
       priority: isApproved ? 'normal' : 'high'
     }).catch(() => {});
   }
 
-  emitToProject(task.projectId, 'task:approval_decision', {
+  emitToProject(task.projectId?._id || task.projectId, 'task:approval_decision', {
     taskId: task._id,
     taskCode: task.taskCode,
-    isApproved,
+    isApproved: Boolean(isApproved),
+    decision: decision || (isApproved ? 'approved' : 'changes_requested'),
+    notes,
     decidedBy: actorUser?._id
   });
 };

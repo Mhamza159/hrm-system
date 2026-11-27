@@ -21,6 +21,7 @@ import {
   manageSubtasksSchema,
   submitReviewSchema,
   approveTaskSchema,
+  reviewDecisionSchema,
   paramIdSchema
 } from './task.validation.js';
 
@@ -99,6 +100,14 @@ taskRouter.put(
   checkPermission('task.manage'),
   validate(approveTaskSchema),
   taskController.approveTask
+);
+
+// Decoupled task review decision (approve / changes_requested / reject)
+taskRouter.put(
+  '/:id/review-decision',
+  checkPermission(['task.manage', 'task.view']),
+  validate(reviewDecisionSchema),
+  taskController.decideTaskReview
 );
 
 // Task activity timeline

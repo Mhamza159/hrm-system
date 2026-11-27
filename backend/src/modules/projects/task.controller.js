@@ -145,6 +145,31 @@ export const approveTask = asyncHandler(async (req, res) => {
   });
 });
 
+export const decideTaskReview = asyncHandler(async (req, res) => {
+  const task = await taskService.decideTaskReview({
+    id: req.params.id,
+    decision: req.body.decision,
+    notes: req.body.notes,
+    user: req.user,
+    ipAddress: req.ip,
+    userAgent: req.get('user-agent')
+  });
+
+  const message =
+    req.body.decision === 'approve'
+      ? 'Task approved successfully.'
+      : req.body.decision === 'changes_requested'
+      ? 'Task returned for rework.'
+      : 'Task rejected successfully.';
+
+  res.status(200).json({
+    success: true,
+    statusCode: 200,
+    data: task,
+    message
+  });
+});
+
 export const deleteTask = asyncHandler(async (req, res) => {
   const result = await taskService.deleteTask({
     id: req.params.id,

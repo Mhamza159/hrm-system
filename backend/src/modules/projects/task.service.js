@@ -330,7 +330,10 @@ export const getTaskById = async (id, { user, scope = 'all' } = {}) => {
     .populate('subtasks.assigneeId', 'name employeeCode avatar')
     .populate('subtasks.completedBy', 'name employeeCode avatar')
     .populate('reporterId', 'name email avatar')
-    .populate('approvedBy', 'name email')
+    .populate('approvedBy', 'name email avatar')
+    .populate('reviewerId', 'name email avatar')
+    .populate('submittedBy', 'name email avatar')
+    .populate('reviewHistory.reviewerId', 'name email avatar')
     .lean();
 
   if (!task) {
@@ -645,9 +648,22 @@ export const submitTaskForReview = async ({ id, notes, user, ipAddress, userAgen
   const task = await Task.findOne({ _id: id, isDeleted: false }).populate('projectId');
   if (!task) throw new ApiError(404, 'Task not found');
 
+  const previousStatus = task.status;
   task.status = 'in_review';
-  if (notes) task.approvalNotes = notes;
+  task.submittedBy = user._id;
+  task.submittedAt = new Date();
+  if (notes) task.submissionNotes = notes;
   task.progress = Math.max(90, task.progress);
+
+  if (!task.reviewHistory) task.reviewHistory = [];
+  task.reviewHistory.push({
+    decision: 'resubmitted',
+    reviewerId: user._id,
+    notes: notes || 'Submitted for review',
+    previousStatus,
+    newStatus: 'in_review'
+  });
+
   await task.save();
 
   if (task.milestoneId) {
@@ -656,7 +672,7 @@ export const submitTaskForReview = async ({ id, notes, user, ipAddress, userAgen
 
   await recordAuditLog({
     actorId: user._id,
-    action: 'UPDATE',
+    action: 'STATUS_CHANGE',
     resource: 'Task',
     resourceId: task._id,
     description: `Submitted task "${task.title}" (${task.taskCode}) for manager review`,
@@ -671,30 +687,79 @@ export const submitTaskForReview = async ({ id, notes, user, ipAddress, userAgen
     actorUser: user
   });
 
-  broadcastCacheInvalidation({ entity: 'Task' });
+  broadcastCacheInvalidation(['Tasks', 'Projects', 'ProjectsDashboard', 'Dashboard']);
 
   return await getTaskById(task._id);
 };
 
 // =========================================================================
-// 8. APPROVE OR REJECT TASK
+// 8. DECIDE TASK REVIEW (APPROVE, REQUEST CHANGES, REJECT)
 // =========================================================================
-export const approveTask = async ({ id, approved, notes, user, ipAddress, userAgent }) => {
-  const task = await Task.findOne({ _id: id, isDeleted: false });
+export const decideTaskReview = async ({ id, decision, notes, user, ipAddress, userAgent }) => {
+  const task = await Task.findOne({ _id: id, isDeleted: false }).populate('projectId');
   if (!task) throw new ApiError(404, 'Task not found');
 
-  if (approved) {
+  const previousStatus = task.status;
+  const isSuperAdmin = user?.roles?.includes('Super Admin') || user?.isSuperAdmin;
+
+  // 1. Self-approval verification
+  const actorEmployee = await Employee.findOne({ userId: user._id });
+  if (actorEmployee && task.assigneeIds.some((aid) => aid.toString() === actorEmployee._id.toString())) {
+    if (decision === 'approve' && !isSuperAdmin) {
+      throw new ApiError(403, 'Self-approval is prohibited. Task assignees cannot approve their own submitted work.');
+    }
+  }
+
+  // 2. Predecessor completion gate check on approve
+  if (decision === 'approve') {
+    if (task.dependencies && task.dependencies.length > 0) {
+      const finishToStartPredIds = task.dependencies
+        .filter((d) => !d.type || d.type === 'FS')
+        .map((d) => d.taskId);
+
+      if (finishToStartPredIds.length > 0) {
+        const uncompletedPreds = await Task.find({
+          _id: { $in: finishToStartPredIds },
+          isDeleted: false,
+          status: { $ne: 'completed' }
+        }).select('taskCode title status');
+
+        if (uncompletedPreds.length > 0) {
+          const predList = uncompletedPreds.map((p) => `${p.taskCode} (${p.status})`).join(', ');
+          throw new ApiError(
+            400,
+            `Cannot approve task "${task.title}": Predecessor dependencies must be completed first: ${predList}`
+          );
+        }
+      }
+    }
+
     task.status = 'completed';
     task.approvedBy = user._id;
     task.approvedAt = new Date();
+    task.completedAt = new Date();
     task.approvalNotes = notes || 'Approved';
     task.progress = 100;
-  } else {
+  } else if (decision === 'changes_requested') {
     task.status = 'in_progress';
     task.approvalNotes = notes || 'Changes requested';
     task.approvedBy = null;
     task.approvedAt = null;
+  } else if (decision === 'reject') {
+    task.status = 'blocked';
+    task.approvalNotes = notes || 'Task rejected';
+    task.approvedBy = null;
+    task.approvedAt = null;
   }
+
+  if (!task.reviewHistory) task.reviewHistory = [];
+  task.reviewHistory.push({
+    decision: decision === 'approve' ? 'approved' : decision === 'changes_requested' ? 'changes_requested' : 'rejected',
+    reviewerId: user._id,
+    notes: notes || '',
+    previousStatus,
+    newStatus: task.status
+  });
 
   await task.save();
 
@@ -704,28 +769,42 @@ export const approveTask = async ({ id, approved, notes, user, ipAddress, userAg
 
   await recordAuditLog({
     actorId: user._id,
-    action: 'UPDATE',
+    action: decision === 'approve' ? 'STATUS_CHANGE' : 'UPDATE',
     resource: 'Task',
     resourceId: task._id,
-    description: `${approved ? 'Approved' : 'Rejected'} completion of task "${task.title}" (${task.taskCode})`,
+    description: `${
+      decision === 'approve' ? 'Approved' : decision === 'changes_requested' ? 'Requested changes on' : 'Rejected'
+    } completion of task "${task.title}" (${task.taskCode})`,
     ipAddress,
     userAgent
   });
 
   await recalculateProjectProgress(task.projectId);
 
-  // Notify assignees and reporter of approval decision
+  // Notify assignees and reporter of review decision
   await notifyTaskApprovalDecision({
     task,
-    isApproved: approved,
+    isApproved: decision === 'approve',
+    decision,
     actorUser: user,
     notes
   });
 
-  broadcastCacheInvalidation({ entity: 'Task' });
-  broadcastCacheInvalidation({ entity: 'Project' });
+  broadcastCacheInvalidation(['Tasks', 'Projects', 'ProjectsDashboard', 'Dashboard']);
 
   return await getTaskById(task._id);
+};
+
+// Legacy compatibility wrapper for approveTask:
+export const approveTask = async ({ id, approved, notes, user, ipAddress, userAgent }) => {
+  return decideTaskReview({
+    id,
+    decision: approved ? 'approve' : 'changes_requested',
+    notes,
+    user,
+    ipAddress,
+    userAgent
+  });
 };
 
 // =========================================================================

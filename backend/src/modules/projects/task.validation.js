@@ -153,7 +153,8 @@ export const submitReviewSchema = z.object({
   }),
   body: z
     .object({
-      notes: z.string().trim().max(1000).optional().default('')
+      notes: z.string().trim().max(2000).optional().default(''),
+      deliverables: z.array(z.string().trim()).optional().default([])
     })
     .optional()
 });
@@ -166,4 +167,30 @@ export const approveTaskSchema = z.object({
     approved: z.boolean(),
     notes: z.string().trim().max(1000).optional().default('')
   })
+});
+
+export const reviewDecisionSchema = z.object({
+  params: z.object({
+    id: objectIdSchema
+  }),
+  body: z
+    .object({
+      decision: z.enum(['approve', 'changes_requested', 'reject']),
+      notes: z.string().trim().max(2000).optional().default('')
+    })
+    .refine(
+      (data) => {
+        if (
+          (data.decision === 'changes_requested' || data.decision === 'reject') &&
+          (!data.notes || data.notes.trim().length === 0)
+        ) {
+          return false;
+        }
+        return true;
+      },
+      {
+        message: 'Feedback notes are required when requesting changes or rejecting a task.',
+        path: ['notes']
+      }
+    )
 });

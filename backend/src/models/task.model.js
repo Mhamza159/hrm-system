@@ -50,6 +50,37 @@ const subtaskSchema = new mongoose.Schema(
   }
 );
 
+const reviewHistorySchema = new mongoose.Schema(
+  {
+    decision: {
+      type: String,
+      enum: ['approved', 'changes_requested', 'rejected', 'resubmitted'],
+      required: true
+    },
+    reviewerId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: true
+    },
+    notes: {
+      type: String,
+      trim: true,
+      default: ''
+    },
+    previousStatus: {
+      type: String,
+      default: null
+    },
+    newStatus: {
+      type: String,
+      default: null
+    }
+  },
+  {
+    timestamps: { createdAt: true, updatedAt: false }
+  }
+);
+
 const taskSchema = new mongoose.Schema(
   {
     title: {
@@ -193,6 +224,30 @@ const taskSchema = new mongoose.Schema(
       type: String,
       trim: true,
       default: ''
+    },
+    reviewerId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+      index: true
+    },
+    submittedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null
+    },
+    submittedAt: {
+      type: Date,
+      default: null
+    },
+    submissionNotes: {
+      type: String,
+      trim: true,
+      default: ''
+    },
+    reviewHistory: {
+      type: [reviewHistorySchema],
+      default: []
     },
     subtasks: {
       type: [subtaskSchema],
