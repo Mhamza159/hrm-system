@@ -140,3 +140,14 @@ export const getTeamDashboard = asyncHandler(async (req, res) => {
     message: 'Team dashboard telemetry retrieved successfully'
   });
 });
+
+export const getMyTeams = asyncHandler(async (req, res) => {
+  const data = await teamService.getMyTeams({ user: req.user });
+
+  res.status(200).json({
+    success: true,
+    statusCode: 200,
+    data,
+    message: 'User teams retrieved successfully'
+  });
+});

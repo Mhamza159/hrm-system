@@ -12,18 +12,14 @@ import {
   Users,
   Plus,
   Search,
-  Filter,
   LayoutGrid,
   List,
-  Building2,
   Crown,
-  Briefcase,
   ExternalLink,
   Edit,
   UserPlus,
   Archive,
-  RotateCcw,
-  Sparkles
+  RotateCcw
 } from 'lucide-react';
 import { useGetTeamsQuery } from '../teamsApi.js';
 import { useGetDepartmentsQuery } from '../../departments/departmentsApi.js';
@@ -92,9 +88,14 @@ export const TeamsPage = () => {
               <Users className="w-5 h-5" />
             </div>
             <div>
-              <h1 className="text-xl font-extrabold text-slate-900 dark:text-white tracking-tight">
-                Teams & Squads
-              </h1>
+              <div className="flex items-center gap-2">
+                <h1 className="text-xl font-extrabold text-slate-900 dark:text-white tracking-tight">
+                  Teams & Squads
+                </h1>
+                <span className="font-mono text-xs font-extrabold px-2.5 py-0.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800/60">
+                  {meta.total} {activeTab === 'active' ? 'Active' : 'Archived'}
+                </span>
+              </div>
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 Organize staff into functional delivery teams with designated leaders and project charters
               </p>

@@ -17,6 +17,7 @@ import { Team } from '../../models/team.model.js';
 import { Employee } from '../../models/employee.model.js';
 import { Department } from '../../models/department.model.js';
 import { Project } from '../../models/project.model.js';
+import { Task } from '../../models/task.model.js';
 import { User } from '../../models/user.model.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { recordAuditLog } from '../../services/audit.service.js';
@@ -206,10 +207,24 @@ export const getTeams = async ({ query = {}, user, scope = 'all' }) => {
   // Search filter
   if (query.search?.trim()) {
     const s = query.search.trim();
+    // Also find employees matching name or code to search by leader/member
+    const matchingEmployees = await Employee.find({
+      $or: [
+        { name: new RegExp(s, 'i') },
+        { employeeCode: new RegExp(s, 'i') }
+      ],
+      isDeleted: false
+    }).select('_id').lean();
+    const matchingEmpIds = matchingEmployees.map((e) => e._id);
+
     filter.$or = [
       { name: new RegExp(s, 'i') },
       { code: new RegExp(s, 'i') },
-      { description: new RegExp(s, 'i') }
+      { description: new RegExp(s, 'i') },
+      ...(matchingEmpIds.length > 0 ? [
+        { leaderId: { $in: matchingEmpIds } },
+        { 'members.employeeId': { $in: matchingEmpIds } }
+      ] : [])
     ];
   }
 
@@ -267,6 +282,30 @@ export const getTeams = async ({ query = {}, user, scope = 'all' }) => {
       .populate('members.employeeId', 'name employeeCode email avatar')
       .lean()
   ]);
+
+  // Enrich with accurate live project counts
+  const teamIds = teams.map((t) => t._id);
+  const projectCounts = teamIds.length > 0
+    ? await Project.aggregate([
+        { $match: { teamId: { $in: teamIds }, isDeleted: false } },
+        {
+          $group: {
+            _id: '$teamId',
+            totalProjects: { $sum: 1 },
+            activeProjects: {
+              $sum: { $cond: [{ $in: ['$status', ['active', 'in_progress']] }, 1, 0] }
+            }
+          }
+        }
+      ])
+    : [];
+
+  const projectCountMap = new Map(projectCounts.map((p) => [p._id.toString(), p]));
+  teams.forEach((t) => {
+    const p = projectCountMap.get(t._id.toString());
+    t.assignedProjectsCount = p?.totalProjects || 0;
+    t.activeProjectsCount = p?.activeProjects || 0;
+  });
 
   const totalPages = Math.ceil(total / limit) || 1;
 
@@ -463,6 +502,7 @@ export const manageTeamMembership = async ({ id, action, employeeId, role = 'Mem
     team.membershipHistory.push({
       employeeId,
       action: 'added',
+      newRole: role || 'Member',
       changedBy: user._id,
       date: new Date(),
       reason: reason || 'Added to team roster'
@@ -487,11 +527,13 @@ export const manageTeamMembership = async ({ id, action, employeeId, role = 'Mem
       throw new ApiError(404, 'Employee is not an active member of this team');
     }
 
+    const prevRole = member.role;
     member.status = 'inactive';
 
     team.membershipHistory.push({
       employeeId,
       action: 'removed',
+      previousRole: prevRole,
       changedBy: user._id,
       date: new Date(),
       reason: reason || 'Removed from team roster'
@@ -517,10 +559,22 @@ export const manageTeamMembership = async ({ id, action, employeeId, role = 'Mem
     team.membershipHistory.push({
       employeeId,
       action: 'role_changed',
+      previousRole: prevRole,
+      newRole: role,
       changedBy: user._id,
       date: new Date(),
       reason: reason || `Role adjusted from ${prevRole} to ${role}`
     });
+
+    if (employee.userId) {
+      notify([employee.userId], {
+        title: 'Team Role Updated',
+        message: `Your role in team "${team.name}" was updated to ${role}.`,
+        module: 'projects',
+        link: `/projects/teams/${team._id}`,
+        priority: 'medium'
+      });
+    }
   }
 
   await team.save();
@@ -639,10 +693,14 @@ export const getTeamDashboard = async ({ id, user }) => {
 
   const team = await Team.findOne({ _id: id, isDeleted: false })
     .populate('departmentId', 'name code')
-    .populate('leaderId', 'name employeeCode email avatar')
-    .populate('members.employeeId', 'name employeeCode email avatar designationId')
+    .populate('leaderId', 'name employeeCode email avatar designationId')
+    .populate({
+      path: 'members.employeeId',
+      select: 'name employeeCode email avatar designationId departmentId phone',
+      populate: { path: 'designationId', select: 'title' }
+    })
     .populate('membershipHistory.employeeId', 'name employeeCode avatar')
-    .populate('membershipHistory.changedBy', 'name');
+    .populate('membershipHistory.changedBy', 'name email');
 
   if (!team) {
     throw new ApiError(404, 'Team not found');
@@ -651,15 +709,41 @@ export const getTeamDashboard = async ({ id, user }) => {
   const activeMembers = team.members.filter((m) => m.status === 'active');
   const activeMemberIds = activeMembers.map((m) => m.employeeId?._id || m.employeeId);
 
-  // Query projects matching active members
+  // Query projects assigned directly to this team (or where active members participate)
   const assignedProjects = await Project.find({
-    'members.employeeId': { $in: activeMemberIds },
+    $or: [
+      { teamId: team._id },
+      { 'members.employeeId': { $in: activeMemberIds } }
+    ],
     isDeleted: false
   })
-    .select('name code status billingType startDate endDate members')
+    .select('name code status priority billingType startDate endDate progress managerId')
+    .populate('managerId', 'name employeeCode avatar')
     .lean();
 
-  const activeProjects = assignedProjects.filter((p) => p.status === 'active');
+  const activeProjects = assignedProjects.filter((p) => ['active', 'in_progress'].includes(p.status));
+  const projectIds = assignedProjects.map((p) => p._id);
+
+  // Aggregate Task telemetry for these projects
+  const tasks = projectIds.length > 0
+    ? await Task.find({
+        projectId: { $in: projectIds },
+        isDeleted: false
+      }).select('status priority dueDate progress').lean()
+    : [];
+
+  const now = new Date();
+  const taskStats = {
+    total: tasks.length,
+    todo: tasks.filter((t) => t.status === 'todo').length,
+    inProgress: tasks.filter((t) => t.status === 'in_progress').length,
+    inReview: tasks.filter((t) => t.status === 'in_review').length,
+    completed: tasks.filter((t) => t.status === 'completed').length,
+    overdue: tasks.filter((t) => t.status !== 'completed' && t.dueDate && new Date(t.dueDate) < now).length,
+    completionRate: tasks.length > 0
+      ? Math.round((tasks.filter((t) => t.status === 'completed').length / tasks.length) * 100)
+      : 0
+  };
 
   return {
     team: {
@@ -669,17 +753,81 @@ export const getTeamDashboard = async ({ id, user }) => {
       description: team.description,
       status: team.status,
       createdAt: team.createdAt,
+      archivedAt: team.archivedAt,
+      archiveReason: team.archiveReason,
       department: team.departmentId,
       leader: team.leaderId,
       memberCount: activeMembers.length,
       members: activeMembers,
-      recentHistory: team.membershipHistory.slice(-10).reverse()
+      recentHistory: team.membershipHistory.slice().reverse()
     },
     metrics: {
       totalMembers: activeMembers.length,
       assignedProjectsCount: assignedProjects.length,
-      activeProjectsCount: activeProjects.length
+      activeProjectsCount: activeProjects.length,
+      taskStats
     },
     projects: assignedProjects
+  };
+};
+
+// =========================================================================
+// 8. USER DASHBOARD ASSOCIATED SQUADS (MY TEAMS)
+// =========================================================================
+
+export const getMyTeams = async ({ user }) => {
+  const userEmpId = resolveEmployeeId(user);
+  if (!userEmpId) {
+    return { ledTeams: [], memberTeams: [], allTeams: [] };
+  }
+
+  const teams = await Team.find({
+    isDeleted: false,
+    status: 'active',
+    $or: [
+      { leaderId: userEmpId },
+      { 'members.employeeId': userEmpId, 'members.status': 'active' }
+    ]
+  })
+    .populate('departmentId', 'name code')
+    .populate('leaderId', 'name employeeCode email avatar')
+    .populate('members.employeeId', 'name employeeCode email avatar')
+    .lean();
+
+  const teamIds = teams.map((t) => t._id);
+  const projectCounts = teamIds.length > 0
+    ? await Project.aggregate([
+        { $match: { teamId: { $in: teamIds }, isDeleted: false } },
+        {
+          $group: {
+            _id: '$teamId',
+            total: { $sum: 1 },
+            active: { $sum: { $cond: [{ $in: ['$status', ['active', 'in_progress']] }, 1, 0] } }
+          }
+        }
+      ])
+    : [];
+
+  const pMap = new Map(projectCounts.map((p) => [p._id.toString(), p]));
+
+  const enrichedTeams = teams.map((t) => {
+    const isLeader = t.leaderId?._id?.toString() === userEmpId.toString();
+    const myMemberDoc = t.members?.find((m) => m.employeeId?._id?.toString() === userEmpId.toString() && m.status === 'active');
+    const myRole = isLeader ? 'Lead' : (myMemberDoc?.role || 'Member');
+    const p = pMap.get(t._id.toString());
+    return {
+      ...t,
+      isLeader,
+      myRole,
+      assignedProjectsCount: p?.total || 0,
+      activeProjectsCount: p?.active || 0,
+      activeMembersCount: t.members?.filter((m) => m.status === 'active').length || 0
+    };
+  });
+
+  return {
+    ledTeams: enrichedTeams.filter((t) => t.isLeader),
+    memberTeams: enrichedTeams.filter((t) => !t.isLeader),
+    allTeams: enrichedTeams
   };
 };

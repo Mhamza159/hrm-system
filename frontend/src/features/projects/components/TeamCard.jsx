@@ -178,8 +178,23 @@ export const TeamCard = ({
         {/* Leader Spotlight Banner */}
         <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-950/40 border border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400 flex items-center justify-center font-bold text-xs shrink-0 border border-amber-500/20">
-              <Crown className="w-4 h-4" />
+            <div className="relative shrink-0">
+              {leader?.avatar ? (
+                <img
+                  src={leader.avatar}
+                  alt={leader.name}
+                  className="w-8 h-8 rounded-xl object-cover border border-amber-500/30"
+                />
+              ) : (
+                <div className="w-8 h-8 rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400 flex items-center justify-center font-bold text-xs border border-amber-500/20">
+                  <Crown className="w-4 h-4" />
+                </div>
+              )}
+              {leader?.avatar && (
+                <div className="absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full bg-amber-500 text-white flex items-center justify-center shadow-xs">
+                  <Crown className="w-2 h-2" />
+                </div>
+              )}
             </div>
             <div className="min-w-0">
               <span className="text-[10px] uppercase font-bold tracking-wider text-slate-400 block">
@@ -191,9 +206,51 @@ export const TeamCard = ({
             </div>
           </div>
           <span className="text-[10px] text-slate-400 font-mono shrink-0">
-            {leader?.employeeId || ''}
+            {leader?.employeeCode || leader?.employeeId || ''}
           </span>
         </div>
+
+        {/* Member Avatars Stack */}
+        <div className="flex items-center justify-between pt-1">
+          <div className="flex items-center -space-x-2 overflow-hidden">
+            {activeMembers.slice(0, 4).map((m, idx) => {
+              const emp = m.employeeId;
+              return (
+                <div
+                  key={emp?._id || idx}
+                  className="inline-block h-7 w-7 rounded-full ring-2 ring-white dark:ring-slate-900 bg-emerald-100 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-300 flex items-center justify-center text-[10px] font-bold overflow-hidden"
+                  title={`${emp?.name || 'Member'} (${m.role || 'Member'})`}
+                >
+                  {emp?.avatar ? (
+                    <img src={emp.avatar} alt={emp?.name} className="h-full w-full object-cover" />
+                  ) : (
+                    <span>{emp?.name?.slice(0, 2).toUpperCase() || 'EM'}</span>
+                  )}
+                </div>
+              );
+            })}
+            {activeMembers.length > 4 && (
+              <span className="flex items-center justify-center h-7 w-7 rounded-full ring-2 ring-white dark:ring-slate-900 bg-slate-100 dark:bg-slate-800 text-[10px] font-bold text-slate-500 font-mono">
+                +{activeMembers.length - 4}
+              </span>
+            )}
+          </div>
+          <span className="text-[11px] text-slate-400 font-medium">
+            {activeMembers.length} {activeMembers.length === 1 ? 'member' : 'members'}
+          </span>
+        </div>
+
+        {/* Archive Banner if archived */}
+        {isArchived && (
+          <div className="p-2.5 rounded-xl bg-amber-50/50 dark:bg-amber-950/20 border border-amber-200/50 dark:border-amber-800/30 text-[11px] text-amber-700 dark:text-amber-300 flex items-center justify-between">
+            <span>Archived Squad</span>
+            {team.archivedAt && (
+              <span className="font-mono text-[10px]">
+                {new Date(team.archivedAt).toLocaleDateString()}
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Card Footer: Metrics & Navigation Link */}

@@ -59,10 +59,12 @@ export default function DashboardPage() {
   const dispatch = useDispatch();
   const [isRefreshing, setIsRefreshing] = useState(false);
 
-  // Normalize user roles list
-  const userRoles = Array.isArray(user?.roles)
-    ? user.roles.map((r) => (typeof r === "object" ? r.name : r))
-    : ["Employee"];
+  // Normalize user roles list (Super Admin can inspect any role view)
+  const userRoles = isSuperAdmin
+    ? ["Super Admin", "HR Manager", "Department Manager", "Employee"]
+    : Array.isArray(user?.roles)
+      ? user.roles.map((r) => (typeof r === "object" ? r.name : r))
+      : ["Employee"];
 
   // Determine initial role view
   const determineInitialRole = () => {

@@ -42,13 +42,25 @@ export const teamsApi = baseApi.injectEndpoints({
       providesTags: (result, error, id) => [{ type: 'Team', id: `DASHBOARD_${id}` }]
     }),
 
+    getMyTeams: builder.query({
+      query: () => ({
+        url: '/teams/my-teams',
+        method: 'GET'
+      }),
+      providesTags: [{ type: 'Team', id: 'MY_TEAMS' }]
+    }),
+
     createTeam: builder.mutation({
       query: (body) => ({
         url: '/teams',
         method: 'POST',
         body
       }),
-      invalidatesTags: [{ type: 'Team', id: 'LIST' }, { type: 'Project', id: 'LIST' }]
+      invalidatesTags: [
+        { type: 'Team', id: 'LIST' },
+        { type: 'Team', id: 'MY_TEAMS' },
+        { type: 'Project', id: 'LIST' }
+      ]
     }),
 
     updateTeam: builder.mutation({
@@ -60,6 +72,7 @@ export const teamsApi = baseApi.injectEndpoints({
       invalidatesTags: (result, error, { id }) => [
         { type: 'Team', id },
         { type: 'Team', id: 'LIST' },
+        { type: 'Team', id: 'MY_TEAMS' },
         { type: 'Team', id: `DASHBOARD_${id}` }
       ]
     }),
@@ -73,6 +86,7 @@ export const teamsApi = baseApi.injectEndpoints({
       invalidatesTags: (result, error, { id }) => [
         { type: 'Team', id },
         { type: 'Team', id: 'LIST' },
+        { type: 'Team', id: 'MY_TEAMS' },
         { type: 'Team', id: `DASHBOARD_${id}` }
       ]
     }),
@@ -86,6 +100,7 @@ export const teamsApi = baseApi.injectEndpoints({
       invalidatesTags: (result, error, { id }) => [
         { type: 'Team', id },
         { type: 'Team', id: 'LIST' },
+        { type: 'Team', id: 'MY_TEAMS' },
         { type: 'Team', id: `DASHBOARD_${id}` }
       ]
     }),
@@ -98,6 +113,7 @@ export const teamsApi = baseApi.injectEndpoints({
       invalidatesTags: (result, error, { id }) => [
         { type: 'Team', id },
         { type: 'Team', id: 'LIST' },
+        { type: 'Team', id: 'MY_TEAMS' },
         { type: 'Team', id: `DASHBOARD_${id}` }
       ]
     })
@@ -108,6 +124,7 @@ export const {
   useGetTeamsQuery,
   useGetTeamByIdQuery,
   useGetTeamDashboardQuery,
+  useGetMyTeamsQuery,
   useCreateTeamMutation,
   useUpdateTeamMutation,
   useManageTeamMembershipMutation,

@@ -56,6 +56,14 @@ const membershipHistorySchema = new mongoose.Schema(
       enum: ['added', 'removed', 'role_changed'],
       required: true
     },
+    previousRole: {
+      type: String,
+      default: ''
+    },
+    newRole: {
+      type: String,
+      default: ''
+    },
     changedBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',

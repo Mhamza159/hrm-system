@@ -1,12 +1,12 @@
 /**
  * @file MyTimesheetPage.jsx
  * @description Weekly employee timesheet logging interface and approval submission workflow.
- * 
+ *
  * SPECIFICATION:
  * - Module: M22 Projects & Timesheets (BUILD-GUIDE Section 23 · Rows 22.3, 22.4)
  */
 
-import React, { useState } from 'react';
+import React, { useState } from "react";
 import {
   Calendar,
   ChevronLeft,
@@ -17,17 +17,17 @@ import {
   Lock,
   AlertCircle,
   Briefcase,
-  Loader2
-} from 'lucide-react';
+  Loader2,
+} from "lucide-react";
 import {
   useGetMyWeeklyTimesheetsQuery,
   useSubmitWeekTimesheetsMutation,
-  useGetProjectsQuery
-} from '../projectsApi.js';
-import { TimesheetWeeklyGrid } from '../components/TimesheetWeeklyGrid.jsx';
-import { ScreenSkeleton } from '../../../components/common/ScreenSkeleton.jsx';
-import { RefreshButton } from '../../../components/common/RefreshButton.jsx';
-import { toast } from 'sonner';
+  useGetProjectsQuery,
+} from "../projectsApi.js";
+import { TimesheetWeeklyGrid } from "../components/TimesheetWeeklyGrid.jsx";
+import { ScreenSkeleton } from "../../../components/common/ScreenSkeleton.jsx";
+import { RefreshButton } from "../../../components/common/RefreshButton.jsx";
+import { toast } from "sonner";
 
 export const MyTimesheetPage = () => {
   // Current Monday calculation in UTC
@@ -36,18 +36,32 @@ export const MyTimesheetPage = () => {
     const day = d.getDay();
     const diff = d.getDate() - day + (day === 0 ? -6 : 1);
     const mon = new Date(d.setDate(diff));
-    return new Date(Date.UTC(mon.getFullYear(), mon.getMonth(), mon.getDate(), 0, 0, 0, 0));
+    return new Date(
+      Date.UTC(mon.getFullYear(), mon.getMonth(), mon.getDate(), 0, 0, 0, 0),
+    );
   };
 
   const [currentMonday, setCurrentMonday] = useState(getInitialMonday());
 
   const handlePrevWeek = () => {
-    const prev = new Date(Date.UTC(currentMonday.getUTCFullYear(), currentMonday.getUTCMonth(), currentMonday.getUTCDate() - 7));
+    const prev = new Date(
+      Date.UTC(
+        currentMonday.getUTCFullYear(),
+        currentMonday.getUTCMonth(),
+        currentMonday.getUTCDate() - 7,
+      ),
+    );
     setCurrentMonday(prev);
   };
 
   const handleNextWeek = () => {
-    const next = new Date(Date.UTC(currentMonday.getUTCFullYear(), currentMonday.getUTCMonth(), currentMonday.getUTCDate() + 7));
+    const next = new Date(
+      Date.UTC(
+        currentMonday.getUTCFullYear(),
+        currentMonday.getUTCMonth(),
+        currentMonday.getUTCDate() + 7,
+      ),
+    );
     setCurrentMonday(next);
   };
 
@@ -62,13 +76,14 @@ export const MyTimesheetPage = () => {
     data: timesheetsRes,
     isLoading: isTimesheetsLoading,
     isFetching: isTimesheetsFetching,
-    refetch
+    refetch,
   } = useGetMyWeeklyTimesheetsQuery({
-    weekStartDate: weekStartDateIso
+    weekStartDate: weekStartDateIso,
   });
 
   const { data: projectsRes } = useGetProjectsQuery({ limit: 100 });
-  const [submitWeek, { isLoading: isSubmitting }] = useSubmitWeekTimesheetsMutation();
+  const [submitWeek, { isLoading: isSubmitting }] =
+    useSubmitWeekTimesheetsMutation();
 
   const entries = timesheetsRes?.data?.entries || [];
 
@@ -81,28 +96,36 @@ export const MyTimesheetPage = () => {
   }
   const assignedProjects = projectsRes?.data || [];
 
-  const draftEntries = entries.filter((e) => e.status === 'draft' || e.status === 'rejected');
-  const submittedEntries = entries.filter((e) => e.status === 'submitted');
-  const approvedEntries = entries.filter((e) => e.status === 'approved');
+  const draftEntries = entries.filter(
+    (e) => e.status === "draft" || e.status === "rejected",
+  );
+  const submittedEntries = entries.filter((e) => e.status === "submitted");
+  const approvedEntries = entries.filter((e) => e.status === "approved");
 
   const totalHours = entries.reduce((sum, e) => sum + e.hours, 0);
 
   const handleSubmitWeek = async () => {
     if (draftEntries.length === 0) {
-      toast.error('No draft entries available to submit for this week');
+      toast.error("No draft entries available to submit for this week");
       return;
     }
 
     try {
-      const res = await submitWeek({ weekStartDate: weekStartDateIso }).unwrap();
-      toast.success(res.message || 'Weekly timesheet submitted for manager review');
+      const res = await submitWeek({
+        weekStartDate: weekStartDateIso,
+      }).unwrap();
+      toast.success(
+        res.message || "Weekly timesheet submitted for manager review",
+      );
       refetch();
     } catch (err) {
-      toast.error(err?.data?.message || 'Failed to submit weekly timesheet');
+      toast.error(err?.data?.message || "Failed to submit weekly timesheet");
     }
   };
 
-  const sundayDate = new Date(currentMonday.getTime() + 6 * 24 * 60 * 60 * 1000);
+  const sundayDate = new Date(
+    currentMonday.getTime() + 6 * 24 * 60 * 60 * 1000,
+  );
 
   return (
     <div className="space-y-6 animate-in fade-in duration-200">
@@ -114,13 +137,17 @@ export const MyTimesheetPage = () => {
             My Weekly Timesheet
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Log project hours, track weekly milestones, and submit hours for manager review.
+            Log project hours, track weekly milestones, and submit hours for
+            manager review.
           </p>
         </div>
 
         {/* Action Button */}
         <div className="flex items-center gap-3">
-          <RefreshButton onRefresh={refetch} isFetching={isTimesheetsFetching} />
+          <RefreshButton
+            onRefresh={refetch}
+            isFetching={isTimesheetsFetching}
+          />
           <button
             onClick={handleSubmitWeek}
             disabled={isSubmitting || draftEntries.length === 0}
@@ -163,11 +190,19 @@ export const MyTimesheetPage = () => {
           <div className="ml-3 flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200">
             <Calendar className="h-4 w-4 text-emerald-500" />
             <span>
-              {currentMonday.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} –{' '}
-              {sundayDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+              {currentMonday.toLocaleDateString("en-US", {
+                month: "short",
+                day: "numeric",
+              })}{" "}
+              –{" "}
+              {sundayDate.toLocaleDateString("en-US", {
+                month: "short",
+                day: "numeric",
+                year: "numeric",
+              })}
             </span>
             <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 border border-slate-200 dark:border-slate-700 font-semibold">
-              {timesheetsRes?.data?.weekNumber || 'Week'}
+              {timesheetsRes?.data?.weekNumber || "Week"}
             </span>
           </div>
         </div>
@@ -211,4 +246,3 @@ export const MyTimesheetPage = () => {
     </div>
   );
 };
-

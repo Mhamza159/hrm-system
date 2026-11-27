@@ -2,13 +2,13 @@
  * @file TimesheetWeeklyGrid.jsx
  * @description High-density Monday to Sunday timesheet grid with live day totals, dynamic task attribution,
  * 24h daily cap enforcement, and Elvara Emerald craft standards.
- * 
+ *
  * SPECIFICATION:
  * - Module: M22 Projects & Timesheets (BUILD-GUIDE Section 23 · Row 22.3)
  * - Design System: Elvara Emerald (#00C471, rounded-2xl, hairline borders, tabular figures)
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect } from "react";
 import {
   Clock,
   Plus,
@@ -19,59 +19,73 @@ import {
   Loader2,
   CheckSquare,
   Layers,
-  Sparkles
-} from 'lucide-react';
-import { useLogTimeEntryMutation, useDeleteTimesheetMutation } from '../projectsApi.js';
-import { useGetTasksQuery } from '../tasksApi.js';
-import { toast } from 'sonner';
+  Sparkles,
+} from "lucide-react";
+import {
+  useLogTimeEntryMutation,
+  useDeleteTimesheetMutation,
+} from "../projectsApi.js";
+import { useGetTasksQuery } from "../tasksApi.js";
+import { toast } from "sonner";
 
 const DAYS_OF_WEEK = [
-  { key: 0, label: 'Mon', full: 'Monday' },
-  { key: 1, label: 'Tue', full: 'Tuesday' },
-  { key: 2, label: 'Wed', full: 'Wednesday' },
-  { key: 3, label: 'Thu', full: 'Thursday' },
-  { key: 4, label: 'Fri', full: 'Friday' },
-  { key: 5, label: 'Sat', full: 'Saturday' },
-  { key: 6, label: 'Sun', full: 'Sunday' }
+  { key: 0, label: "Mon", full: "Monday" },
+  { key: 1, label: "Tue", full: "Tuesday" },
+  { key: 2, label: "Wed", full: "Wednesday" },
+  { key: 3, label: "Thu", full: "Thursday" },
+  { key: 4, label: "Fri", full: "Friday" },
+  { key: 5, label: "Sat", full: "Saturday" },
+  { key: 6, label: "Sun", full: "Sunday" },
 ];
 
-export const TimesheetWeeklyGrid = ({ weekStartDate, entries = [], assignedProjects = [], refetch }) => {
+export const TimesheetWeeklyGrid = ({
+  weekStartDate,
+  entries = [],
+  assignedProjects = [],
+  refetch,
+}) => {
   const [logTime, { isLoading: isLogging }] = useLogTimeEntryMutation();
   const [deleteTimesheet] = useDeleteTimesheetMutation();
 
   // Form state for adding an entry
-  const [selectedProjectId, setSelectedProjectId] = useState(assignedProjects[0]?._id || '');
-  const [selectedTaskId, setSelectedTaskId] = useState('');
+  const [selectedProjectId, setSelectedProjectId] = useState(
+    assignedProjects[0]?._id || "",
+  );
+  const [selectedTaskId, setSelectedTaskId] = useState("");
   const [selectedDayOffset, setSelectedDayOffset] = useState(0); // 0 (Mon) to 6 (Sun)
-  const [hoursInput, setHoursInput] = useState('8.0');
-  const [descriptionInput, setDescriptionInput] = useState('');
+  const [hoursInput, setHoursInput] = useState("8.0");
+  const [descriptionInput, setDescriptionInput] = useState("");
   const [isBillableInput, setIsBillableInput] = useState(true);
 
   // Fetch active tasks for selected project
   const { data: tasksRes, isFetching: isTasksFetching } = useGetTasksQuery(
     { projectId: selectedProjectId, limit: 100 },
-    { skip: !selectedProjectId }
+    { skip: !selectedProjectId },
   );
   const projectTasks = tasksRes?.data || [];
 
   // Reset selected task if project changes
   useEffect(() => {
-    setSelectedTaskId('');
+    setSelectedTaskId("");
   }, [selectedProjectId]);
 
   const startMonday = new Date(weekStartDate);
 
   // Compute daily totals across entries
   const dayTotals = [0, 1, 2, 3, 4, 5, 6].map((offset) => {
-    const targetDate = new Date(startMonday.getTime() + offset * 24 * 60 * 60 * 1000);
+    const targetDate = new Date(
+      startMonday.getTime() + offset * 24 * 60 * 60 * 1000,
+    );
     const dateStr = targetDate.toISOString().slice(0, 10);
-    const dayEntries = entries.filter((e) => new Date(e.date).toISOString().slice(0, 10) === dateStr);
+    const dayEntries = entries.filter(
+      (e) => new Date(e.date).toISOString().slice(0, 10) === dateStr,
+    );
     const total = dayEntries.reduce((sum, e) => sum + e.hours, 0);
     return {
       offset,
       dateStr,
       total: Math.round(total * 100) / 100,
-      entries: dayEntries
+      entries: dayEntries,
     };
   });
 
@@ -80,26 +94,30 @@ export const TimesheetWeeklyGrid = ({ weekStartDate, entries = [], assignedProje
   const handleAddEntry = async (e) => {
     e.preventDefault();
     if (!selectedProjectId) {
-      toast.error('Please select an assigned project');
+      toast.error("Please select an assigned project");
       return;
     }
     const hours = parseFloat(hoursInput);
     if (isNaN(hours) || hours < 0.25 || hours > 24.0) {
-      toast.error('Logged hours must be between 0.25h and 24.0h');
+      toast.error("Logged hours must be between 0.25h and 24.0h");
       return;
     }
     if (!descriptionInput.trim() || descriptionInput.trim().length < 3) {
-      toast.error('Please enter a task description (min 3 characters)');
+      toast.error("Please enter a task description (min 3 characters)");
       return;
     }
 
     const currentDayTotal = dayTotals[selectedDayOffset]?.total || 0;
     if (currentDayTotal + hours > 24.0) {
-      toast.error(`Daily hours cannot exceed 24.0h. Current day has ${currentDayTotal}h logged.`);
+      toast.error(
+        `Daily hours cannot exceed 24.0h. Current day has ${currentDayTotal}h logged.`,
+      );
       return;
     }
 
-    const targetDate = new Date(startMonday.getTime() + selectedDayOffset * 24 * 60 * 60 * 1000);
+    const targetDate = new Date(
+      startMonday.getTime() + selectedDayOffset * 24 * 60 * 60 * 1000,
+    );
     const dateStr = targetDate.toISOString().slice(0, 10);
 
     try {
@@ -109,36 +127,39 @@ export const TimesheetWeeklyGrid = ({ weekStartDate, entries = [], assignedProje
         date: dateStr,
         hours,
         taskDescription: descriptionInput.trim(),
-        isBillable: isBillableInput
+        isBillable: isBillableInput,
       }).unwrap();
 
-      toast.success('Time entry logged successfully');
-      setDescriptionInput('');
+      toast.success("Time entry logged successfully");
+      setDescriptionInput("");
       if (refetch) refetch();
     } catch (err) {
-      toast.error(err?.data?.message || 'Failed to log timesheet entry');
+      toast.error(err?.data?.message || "Failed to log timesheet entry");
     }
   };
 
   const handleDelete = async (entryId, status) => {
-    if (status === 'approved') {
-      toast.error('Approved timesheets are locked and cannot be deleted');
+    if (status === "approved") {
+      toast.error("Approved timesheets are locked and cannot be deleted");
       return;
     }
-    if (!window.confirm('Delete this timesheet entry?')) return;
+    if (!window.confirm("Delete this timesheet entry?")) return;
     try {
       await deleteTimesheet(entryId).unwrap();
-      toast.success('Entry removed');
+      toast.success("Entry removed");
       if (refetch) refetch();
     } catch (err) {
-      toast.error(err?.data?.message || 'Failed to delete entry');
+      toast.error(err?.data?.message || "Failed to delete entry");
     }
   };
 
   return (
     <div className="space-y-6">
       {/* Quick Entry Bar (Elvara Emerald Card) */}
-      <form onSubmit={handleAddEntry} className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 shadow-xs space-y-4">
+      <form
+        onSubmit={handleAddEntry}
+        className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 shadow-xs space-y-4"
+      >
         <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800/80 pb-3">
           <div className="flex items-center gap-2">
             <div className="w-8 h-8 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
@@ -194,7 +215,7 @@ export const TimesheetWeeklyGrid = ({ weekStartDate, entries = [], assignedProje
               <option value="">General Project Work (No Task)</option>
               {projectTasks.map((t) => (
                 <option key={t._id} value={t._id}>
-                  [{t.code || 'TASK'}] {t.title}
+                  [{t.code || "TASK"}] {t.title}
                 </option>
               ))}
             </select>
@@ -207,12 +228,18 @@ export const TimesheetWeeklyGrid = ({ weekStartDate, entries = [], assignedProje
             </label>
             <select
               value={selectedDayOffset}
-              onChange={(e) => setSelectedDayOffset(parseInt(e.target.value, 10))}
+              onChange={(e) =>
+                setSelectedDayOffset(parseInt(e.target.value, 10))
+              }
               className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition"
             >
               {DAYS_OF_WEEK.map((d) => (
                 <option key={d.key} value={d.key}>
-                  {d.label} ({new Date(startMonday.getTime() + d.key * 24 * 60 * 60 * 1000).toISOString().slice(5, 10)})
+                  {d.label} (
+                  {new Date(startMonday.getTime() + d.key * 24 * 60 * 60 * 1000)
+                    .toISOString()
+                    .slice(5, 10)}
+                  )
                 </option>
               ))}
             </select>
@@ -248,7 +275,9 @@ export const TimesheetWeeklyGrid = ({ weekStartDate, entries = [], assignedProje
                   onChange={(e) => setIsBillableInput(e.target.checked)}
                   className="rounded border-slate-300 dark:border-slate-700 text-emerald-600 focus:ring-emerald-500"
                 />
-                <span className="font-semibold text-emerald-600 dark:text-emerald-400">Billable</span>
+                <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+                  Billable
+                </span>
               </label>
             </div>
             <input
@@ -267,7 +296,11 @@ export const TimesheetWeeklyGrid = ({ weekStartDate, entries = [], assignedProje
               disabled={isLogging}
               className="w-full h-[38px] flex items-center justify-center gap-1.5 px-4 text-xs font-bold rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white shadow-xs transition cursor-pointer disabled:opacity-50"
             >
-              {isLogging ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
+              {isLogging ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Plus className="h-4 w-4" />
+              )}
               Log Time
             </button>
           </div>
@@ -287,10 +320,10 @@ export const TimesheetWeeklyGrid = ({ weekStartDate, entries = [], assignedProje
               key={day.offset}
               className={`flex flex-col rounded-2xl border p-3.5 transition-all ${
                 isOverCap
-                  ? 'border-rose-400 bg-rose-50/50 dark:bg-rose-950/20 dark:border-rose-800'
+                  ? "border-rose-400 bg-rose-50/50 dark:bg-rose-950/20 dark:border-rose-800"
                   : day.total > 0
-                  ? 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 shadow-xs'
-                  : 'border-slate-100 dark:border-slate-800/60 bg-slate-50/40 dark:bg-slate-950/30'
+                    ? "border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 shadow-xs"
+                    : "border-slate-100 dark:border-slate-800/60 bg-slate-50/40 dark:bg-slate-950/30"
               }`}
             >
               {/* Day Header */}
@@ -299,32 +332,34 @@ export const TimesheetWeeklyGrid = ({ weekStartDate, entries = [], assignedProje
                   <span className="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider">
                     {DAYS_OF_WEEK[day.offset].full}
                   </span>
-                  <div className="text-[11px] text-slate-400 font-mono">{day.dateStr.slice(5)}</div>
+                  <div className="text-[11px] text-slate-400 font-mono">
+                    {day.dateStr.slice(5)}
+                  </div>
                 </div>
 
                 {/* Capacity Pill */}
                 <div
                   className={`text-xs font-bold font-mono px-2 py-0.5 rounded-full ${
                     day.total === 0
-                      ? 'bg-slate-100 dark:bg-slate-800 text-slate-400'
+                      ? "bg-slate-100 dark:bg-slate-800 text-slate-400"
                       : isOverCap
-                      ? 'bg-rose-500 text-white'
-                      : isStandard
-                      ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20'
-                      : isOvertime
-                      ? 'bg-sky-500/10 text-sky-600 dark:text-sky-400 border border-sky-500/20'
-                      : 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20'
+                        ? "bg-rose-500 text-white"
+                        : isStandard
+                          ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20"
+                          : isOvertime
+                            ? "bg-sky-500/10 text-sky-600 dark:text-sky-400 border border-sky-500/20"
+                            : "bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20"
                   }`}
                   title={
                     isOverCap
-                      ? 'Daily 24h cap exceeded!'
+                      ? "Daily 24h cap exceeded!"
                       : isStandard
-                      ? 'Standard 8h full day'
-                      : isOvertime
-                      ? 'Overtime hours'
-                      : day.total > 0
-                      ? 'Under capacity'
-                      : 'No time logged'
+                        ? "Standard 8h full day"
+                        : isOvertime
+                          ? "Overtime hours"
+                          : day.total > 0
+                            ? "Under capacity"
+                            : "No time logged"
                   }
                 >
                   {day.total.toFixed(1)}h
@@ -345,20 +380,22 @@ export const TimesheetWeeklyGrid = ({ weekStartDate, entries = [], assignedProje
                     >
                       <div className="flex items-center justify-between">
                         <span className="font-bold text-emerald-700 dark:text-emerald-400 font-mono text-[11px] truncate max-w-[85px]">
-                          {entry.projectId?.code || 'PRJ'}
+                          {entry.projectId?.code || "PRJ"}
                         </span>
                         <div className="flex items-center gap-1.5">
                           <span className="font-mono font-bold text-slate-900 dark:text-white text-xs">
                             {entry.hours}h
                           </span>
-                          {entry.status === 'approved' ? (
+                          {entry.status === "approved" ? (
                             <span title="Approved and Locked">
                               <Lock className="h-3 w-3 text-emerald-600" />
                             </span>
                           ) : (
                             <button
                               type="button"
-                              onClick={() => handleDelete(entry._id, entry.status)}
+                              onClick={() =>
+                                handleDelete(entry._id, entry.status)
+                              }
                               className="text-slate-400 hover:text-rose-500 transition opacity-0 group-hover:opacity-100 cursor-pointer"
                               title="Delete entry"
                             >
@@ -372,10 +409,13 @@ export const TimesheetWeeklyGrid = ({ weekStartDate, entries = [], assignedProje
                       {entry.taskId && (
                         <div
                           className="flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-medium bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200/70 dark:border-emerald-800/60 truncate"
-                          title={`Task: ${entry.taskId.code || ''} ${entry.taskId.title || ''}`}
+                          title={`Task: ${entry.taskId.code || ""} ${entry.taskId.title || ""}`}
                         >
                           <CheckSquare className="w-2.5 h-2.5 shrink-0 text-emerald-500" />
-                          <span className="truncate">{entry.taskId.code ? `[${entry.taskId.code}] ` : ''}{entry.taskId.title || 'Assigned Task'}</span>
+                          <span className="truncate">
+                            {entry.taskId.code ? `[${entry.taskId.code}] ` : ""}
+                            {entry.taskId.title || "Assigned Task"}
+                          </span>
                         </div>
                       )}
 
@@ -384,18 +424,24 @@ export const TimesheetWeeklyGrid = ({ weekStartDate, entries = [], assignedProje
                       </p>
 
                       <div className="flex items-center justify-between text-[10px] text-slate-400 pt-1 border-t border-slate-100 dark:border-slate-800/60">
-                        <span className={entry.isBillable ? 'text-emerald-600 dark:text-emerald-400 font-medium' : 'text-slate-400'}>
-                          {entry.isBillable ? 'Billable' : 'Internal'}
+                        <span
+                          className={
+                            entry.isBillable
+                              ? "text-emerald-600 dark:text-emerald-400 font-medium"
+                              : "text-slate-400"
+                          }
+                        >
+                          {entry.isBillable ? "Billable" : "Internal"}
                         </span>
                         <span
                           className={`capitalize px-1.5 py-0.5 rounded-full font-semibold ${
-                            entry.status === 'approved'
-                              ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
-                              : entry.status === 'submitted'
-                              ? 'bg-sky-500/10 text-sky-600 dark:text-sky-400'
-                              : entry.status === 'rejected'
-                              ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400 font-bold'
-                              : 'bg-slate-100 dark:bg-slate-800 text-slate-500'
+                            entry.status === "approved"
+                              ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                              : entry.status === "submitted"
+                                ? "bg-sky-500/10 text-sky-600 dark:text-sky-400"
+                                : entry.status === "rejected"
+                                  ? "bg-rose-500/10 text-rose-600 dark:text-rose-400 font-bold"
+                                  : "bg-slate-100 dark:bg-slate-800 text-slate-500"
                           }`}
                         >
                           {entry.status}
@@ -418,15 +464,23 @@ export const TimesheetWeeklyGrid = ({ weekStartDate, entries = [], assignedProje
           </div>
           <div>
             <div className="text-xs font-bold text-slate-900 dark:text-white">
-              Weekly Grand Total: <span className="text-emerald-600 dark:text-emerald-400 font-mono text-sm">{weeklyGrandTotal.toFixed(2)} Hours</span>
+              Weekly Grand Total:{" "}
+              <span className="text-emerald-600 dark:text-emerald-400 font-mono text-sm">
+                {weeklyGrandTotal.toFixed(2)} Hours
+              </span>
             </div>
-            <p className="text-[11px] text-slate-400">Standard workweek expectation: 40.0 hours</p>
+            <p className="text-[11px] text-slate-400">
+              Standard workweek expectation: 40.0 hours
+            </p>
           </div>
         </div>
 
         <div className="flex items-center gap-2">
           <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-            Pacing: {weeklyGrandTotal >= 40.0 ? '✅ Target Met' : `${(40.0 - weeklyGrandTotal).toFixed(1)}h remaining`}
+            Pacing:{" "}
+            {weeklyGrandTotal >= 40.0
+              ? "✅ Target Met"
+              : `${(40.0 - weeklyGrandTotal).toFixed(1)}h remaining`}
           </span>
         </div>
       </div>

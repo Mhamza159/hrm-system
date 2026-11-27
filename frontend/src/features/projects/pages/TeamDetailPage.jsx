@@ -1,13 +1,13 @@
 /**
  * @file TeamDetailPage.jsx
- * @description Deep Inspection & Team Dashboard Console.
+ * @description Deep Inspection & Functional Team Dashboard Console.
  * 
  * SPECIFICATION & THEME:
  * - Module: M22 Project & Team Management (Phase 42 · Row 22.1/22.2)
  * - Design System: ELVARA Emerald
  */
 
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -18,12 +18,17 @@ import {
   History,
   UserPlus,
   ShieldAlert,
-  Calendar,
-  Clock,
-  Sparkles,
-  ExternalLink
+  Search,
+  CheckCircle2,
+  AlertTriangle,
+  FileText,
+  Activity,
+  Trash2,
+  UserCog,
+  ChevronRight
 } from 'lucide-react';
-import { useGetTeamDashboardQuery } from '../teamsApi.js';
+import { toast } from 'sonner';
+import { useGetTeamDashboardQuery, useManageTeamMembershipMutation } from '../teamsApi.js';
 import { TeamMembershipModal } from '../components/TeamMembershipModal.jsx';
 import AttachmentList from '../components/AttachmentList.jsx';
 import ActivityTimeline from '../components/ActivityTimeline.jsx';
@@ -35,14 +40,101 @@ export const TeamDetailPage = () => {
   const { id } = useParams();
   const navigate = useNavigate();
 
-  const [activeTab, setActiveTab] = useState('roster'); // 'roster' | 'projects' | 'history'
+  // Active Tab: 'roster' | 'projects' | 'history' | 'attachments' | 'activity'
+  const [activeTab, setActiveTab] = useState('roster');
   const [isMembershipModalOpen, setIsMembershipModalOpen] = useState(false);
+
+  // Search & Filter state within tabs
+  const [rosterSearch, setRosterSearch] = useState('');
+  const [rosterRoleFilter, setRosterRoleFilter] = useState('all');
+  const [historySearch, setHistorySearch] = useState('');
+
+  // Role change inline modal state
+  const [roleChangeMember, setRoleChangeMember] = useState(null);
+  const [newSelectedRole, setNewSelectedRole] = useState('Member');
+  const [roleChangeReason, setRoleChangeReason] = useState('');
+
+  // Mutation
+  const [manageMembership, { isLoading: isMutatingMembership }] = useManageTeamMembershipMutation();
 
   const { data: dashboardRes, isLoading, isFetching, refetch } = useGetTeamDashboardQuery(id);
   const data = dashboardRes?.data;
   const team = data?.team;
   const metrics = data?.metrics || {};
   const projects = data?.projects || [];
+  const taskStats = metrics?.taskStats || { total: 0, todo: 0, inProgress: 0, inReview: 0, completed: 0, overdue: 0, completionRate: 0 };
+
+  const leader = team?.leader;
+  const members = team?.members || [];
+  const history = team?.recentHistory || [];
+
+  // Filtered Roster
+  const filteredMembers = useMemo(() => {
+    return members.filter((m) => {
+      const emp = m.employeeId;
+      if (rosterRoleFilter !== 'all' && m.role !== rosterRoleFilter) return false;
+      if (rosterSearch.trim()) {
+        const q = rosterSearch.toLowerCase();
+        const name = (emp?.name || '').toLowerCase();
+        const code = (emp?.employeeCode || emp?.employeeId || '').toLowerCase();
+        const email = (emp?.email || '').toLowerCase();
+        const desig = (emp?.designationId?.title || '').toLowerCase();
+        return name.includes(q) || code.includes(q) || email.includes(q) || desig.includes(q);
+      }
+      return true;
+    });
+  }, [members, rosterSearch, rosterRoleFilter]);
+
+  // Filtered History
+  const filteredHistory = useMemo(() => {
+    if (!historySearch.trim()) return history;
+    const q = historySearch.toLowerCase();
+    return history.filter((h) => {
+      const empName = (h.employeeId?.name || '').toLowerCase();
+      const empCode = (h.employeeId?.employeeCode || '').toLowerCase();
+      const actor = (h.changedBy?.name || '').toLowerCase();
+      const reason = (h.reason || '').toLowerCase();
+      return empName.includes(q) || empCode.includes(q) || actor.includes(q) || reason.includes(q);
+    });
+  }, [history, historySearch]);
+
+  // Handle Remove Member
+  const handleRemoveMember = async (empId, empName) => {
+    if (!window.confirm(`Are you sure you want to remove "${empName}" from this squad? Their task history will be preserved.`)) {
+      return;
+    }
+    try {
+      await manageMembership({
+        id: team._id,
+        action: 'remove',
+        employeeId: empId,
+        reason: 'Removed via Team Roster manager'
+      }).unwrap();
+      toast.success(`Removed "${empName}" from team roster`);
+    } catch (err) {
+      toast.error(err?.data?.message || err?.message || 'Failed to remove team member');
+    }
+  };
+
+  // Handle Submit Role Change
+  const handleSubmitRoleChange = async (e) => {
+    e.preventDefault();
+    if (!roleChangeMember) return;
+    try {
+      await manageMembership({
+        id: team._id,
+        action: 'role_changed',
+        employeeId: roleChangeMember.employeeId?._id || roleChangeMember.employeeId,
+        role: newSelectedRole,
+        reason: roleChangeReason.trim() || `Adjusted role to ${newSelectedRole}`
+      }).unwrap();
+      toast.success(`Updated role for "${roleChangeMember.employeeId?.name}" to ${newSelectedRole}`);
+      setRoleChangeMember(null);
+      setRoleChangeReason('');
+    } catch (err) {
+      toast.error(err?.data?.message || err?.message || 'Failed to update member role');
+    }
+  };
 
   if (isLoading && !data) {
     return (
@@ -57,7 +149,7 @@ export const TeamDetailPage = () => {
       <div className="p-12 text-center rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
         <ShieldAlert className="w-12 h-12 text-amber-500 mx-auto" />
         <h2 className="text-base font-bold text-slate-900 dark:text-white">Team Charter Not Found</h2>
-        <p className="text-xs text-slate-400">The requested team may have been dissolved or deleted.</p>
+        <p className="text-xs text-slate-400">The requested team may have been dissolved or archived.</p>
         <button
           type="button"
           onClick={() => navigate('/projects/teams')}
@@ -69,48 +161,55 @@ export const TeamDetailPage = () => {
     );
   }
 
-  const leader = team.leader;
-  const members = team.members || [];
-  const history = team.recentHistory || [];
-
   return (
     <div className="space-y-6 animate-in fade-in duration-200">
-      {/* Back button & Title Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={() => navigate('/projects/teams')}
-            className="p-2 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-all cursor-pointer"
-          >
-            <ArrowLeft className="w-5 h-5" />
-          </button>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-xl font-extrabold text-slate-900 dark:text-white tracking-tight">
-                {team.name}
-              </h1>
-              <span className="font-mono text-xs font-extrabold px-2.5 py-0.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800/60">
-                {team.code}
-              </span>
-              <span
-                className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
-                  team.status === 'archived'
-                    ? 'bg-slate-100 dark:bg-slate-800 text-slate-500 border-slate-200 dark:border-slate-700'
-                    : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800/40'
-                }`}
-              >
-                {team.status}
-              </span>
-            </div>
-            <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 mt-1">
-              <Building2 className="w-3.5 h-3.5 text-slate-400" />
-              <span>{team.department?.name || 'Department'}</span>
+      {/* Breadcrumb Navigation & Title Bar */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-1">
+        <div className="space-y-1.5">
+          {/* Breadcrumb */}
+          <div className="flex items-center gap-1.5 text-xs text-slate-400">
+            <span
+              onClick={() => navigate('/projects/teams')}
+              className="hover:text-emerald-500 transition-colors cursor-pointer"
+            >
+              Teams & Squads
+            </span>
+            <span>/</span>
+            <span className="text-slate-700 dark:text-slate-300 font-semibold">{team.name}</span>
+          </div>
+
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <button
+              type="button"
+              onClick={() => navigate('/projects/teams')}
+              className="p-1.5 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-all cursor-pointer"
+              title="Return to Teams Listing"
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </button>
+            <h1 className="text-xl font-extrabold text-slate-900 dark:text-white tracking-tight">
+              {team.name}
+            </h1>
+            <span className="font-mono text-xs font-extrabold px-2.5 py-0.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800/60">
+              {team.code}
+            </span>
+            <span
+              className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                team.status === 'archived'
+                  ? 'bg-slate-100 dark:bg-slate-800 text-slate-500 border-slate-200 dark:border-slate-700'
+                  : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800/40'
+              }`}
+            >
+              {team.status === 'archived' ? 'Archived Squad' : 'Active Squad'}
+            </span>
+            <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 pl-1">
+              <Building2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              <span>{team.department?.name || 'Department'} ({team.department?.code || ''})</span>
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2.5 self-end sm:self-auto">
           <RefreshButton onRefresh={refetch} isFetching={isFetching} />
 
           <Can I="team.manage" a="Team">
@@ -126,36 +225,49 @@ export const TeamDetailPage = () => {
         </div>
       </div>
 
-      {/* KPI Overview Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        {/* Leader Spotlight */}
-        <div className="p-5 rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm flex items-center gap-4">
-          <div className="w-12 h-12 rounded-2xl bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 flex items-center justify-center font-bold text-lg shrink-0">
-            <Crown className="w-6 h-6" />
+      {/* 5 KPI Overview Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
+        {/* KPI 1: Team Leader Spotlight */}
+        <div className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xs flex items-center gap-3">
+          <div className="relative shrink-0">
+            {leader?.avatar ? (
+              <img
+                src={leader.avatar}
+                alt={leader.name}
+                className="w-10 h-10 rounded-xl object-cover border border-amber-500/30"
+              />
+            ) : (
+              <div className="w-10 h-10 rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 flex items-center justify-center font-bold text-xs">
+                <Crown className="w-4 h-4" />
+              </div>
+            )}
+            <div className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-amber-500 text-white flex items-center justify-center shadow-xs">
+              <Crown className="w-2.5 h-2.5" />
+            </div>
           </div>
           <div className="min-w-0">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+            <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400 block">
               Team Leader
             </span>
-            <span className="text-sm font-bold text-slate-900 dark:text-white truncate block">
+            <span className="text-xs font-bold text-slate-900 dark:text-white truncate block">
               {leader?.name || 'Unassigned'}
             </span>
-            <span className="text-xs text-slate-400 truncate block">
-              {leader?.email || leader?.employeeId || ''}
+            <span className="text-[10px] text-slate-400 font-mono truncate block">
+              {leader?.employeeCode || leader?.email || ''}
             </span>
           </div>
         </div>
 
-        {/* Total Members */}
-        <div className="p-5 rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm flex items-center gap-4">
-          <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 flex items-center justify-center shrink-0">
-            <Users className="w-6 h-6" />
+        {/* KPI 2: Active Members */}
+        <div className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xs flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-emerald-500/10 text-emerald-500 border border-emerald-500/20 flex items-center justify-center shrink-0">
+            <Users className="w-5 h-5" />
           </div>
           <div>
-            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+            <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400 block">
               Active Members
             </span>
-            <span className="text-2xl font-extrabold text-slate-900 dark:text-white block">
+            <span className="text-xl font-extrabold text-slate-900 dark:text-white font-mono block">
               {metrics.totalMembers || 0}
             </span>
             <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold">
@@ -164,16 +276,16 @@ export const TeamDetailPage = () => {
           </div>
         </div>
 
-        {/* Assigned Projects */}
-        <div className="p-5 rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm flex items-center gap-4">
-          <div className="w-12 h-12 rounded-2xl bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20 flex items-center justify-center shrink-0">
-            <Briefcase className="w-6 h-6" />
+        {/* KPI 3: Assigned Projects */}
+        <div className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xs flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-blue-500/10 text-blue-500 border border-blue-500/20 flex items-center justify-center shrink-0">
+            <Briefcase className="w-5 h-5" />
           </div>
           <div>
-            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+            <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400 block">
               Assigned Projects
             </span>
-            <span className="text-2xl font-extrabold text-slate-900 dark:text-white block">
+            <span className="text-xl font-extrabold text-slate-900 dark:text-white font-mono block">
               {metrics.assignedProjectsCount || 0}
             </span>
             <span className="text-[10px] text-blue-600 dark:text-blue-400 font-semibold">
@@ -181,147 +293,323 @@ export const TeamDetailPage = () => {
             </span>
           </div>
         </div>
+
+        {/* KPI 4: Task Velocity Rollup */}
+        <div className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xs flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-purple-500/10 text-purple-500 border border-purple-500/20 flex items-center justify-center shrink-0">
+            <CheckCircle2 className="w-5 h-5" />
+          </div>
+          <div className="min-w-0">
+            <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400 block">
+              Task Velocity
+            </span>
+            <span className="text-xl font-extrabold text-purple-600 dark:text-purple-400 font-mono block">
+              {taskStats.completionRate}%
+            </span>
+            <span className="text-[10px] text-slate-400 truncate block">
+              {taskStats.completed} of {taskStats.total} Resolved
+            </span>
+          </div>
+        </div>
+
+        {/* KPI 5: Overdue Tasks Alert */}
+        <div className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xs flex items-center gap-3">
+          <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border ${
+            taskStats.overdue > 0
+              ? 'bg-rose-500/10 text-rose-500 border-rose-500/20'
+              : 'bg-emerald-500/10 text-emerald-500 border-emerald-500/20'
+          }`}>
+            <AlertTriangle className="w-5 h-5" />
+          </div>
+          <div>
+            <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400 block">
+              Overdue Risk
+            </span>
+            <span className={`text-xl font-extrabold font-mono block ${
+              taskStats.overdue > 0 ? 'text-rose-500' : 'text-emerald-500'
+            }`}>
+              {taskStats.overdue}
+            </span>
+            <span className="text-[10px] text-slate-400 font-medium">
+              {taskStats.overdue > 0 ? 'Past deadline' : 'Zero overdue tasks'}
+            </span>
+          </div>
+        </div>
       </div>
 
-      {/* Navigation Tabs */}
-      <div className="flex items-center gap-2 p-1 rounded-2xl bg-slate-100 dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800/80 w-fit">
+      {/* Navigation Tabs Bar */}
+      <div className="flex items-center gap-1.5 p-1 rounded-2xl bg-slate-100 dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800/80 w-fit overflow-x-auto">
         <button
           type="button"
           onClick={() => setActiveTab('roster')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
             activeTab === 'roster'
-              ? 'bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 shadow-sm'
+              ? 'bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 shadow-xs'
               : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-300'
           }`}
         >
-          Squad Roster ({members.length})
+          <Users className="w-3.5 h-3.5" />
+          <span>Squad Roster ({members.length})</span>
         </button>
         <button
           type="button"
           onClick={() => setActiveTab('projects')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
             activeTab === 'projects'
-              ? 'bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 shadow-sm'
+              ? 'bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 shadow-xs'
               : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-300'
           }`}
         >
-          Assigned Projects ({projects.length})
+          <Briefcase className="w-3.5 h-3.5" />
+          <span>Assigned Projects ({projects.length})</span>
         </button>
         <button
           type="button"
           onClick={() => setActiveTab('history')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
             activeTab === 'history'
-              ? 'bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 shadow-sm'
+              ? 'bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 shadow-xs'
               : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-300'
           }`}
         >
-          Membership History
+          <History className="w-3.5 h-3.5" />
+          <span>Membership History</span>
         </button>
         <button
           type="button"
           onClick={() => setActiveTab('attachments')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
             activeTab === 'attachments'
-              ? 'bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 shadow-sm'
+              ? 'bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 shadow-xs'
               : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-300'
           }`}
         >
-          Team Attachments
+          <FileText className="w-3.5 h-3.5" />
+          <span>Team Attachments</span>
         </button>
         <button
           type="button"
           onClick={() => setActiveTab('activity')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
             activeTab === 'activity'
-              ? 'bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 shadow-sm'
+              ? 'bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 shadow-xs'
               : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-300'
           }`}
         >
-          Activity Trail
+          <Activity className="w-3.5 h-3.5" />
+          <span>Activity Trail</span>
         </button>
       </div>
 
-      {/* Tab Panels */}
+      {/* Main Tab Panels Container */}
       <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm">
+        {/* ----------------------------------------------------------------- */}
         {/* TAB 1: SQUAD ROSTER */}
+        {/* ----------------------------------------------------------------- */}
         {activeTab === 'roster' && (
           <div className="space-y-4">
-            <h3 className="text-sm font-bold text-slate-900 dark:text-white">Active Team Members</h3>
-            <div className="divide-y divide-slate-100 dark:divide-slate-800/80 border border-slate-100 dark:border-slate-800 rounded-2xl overflow-hidden">
-              {members.map((m) => {
-                const emp = m.employeeId;
-                const isLeader = (emp?._id || emp) === (leader?._id || leader);
-                return (
-                  <div
-                    key={m._id || emp?._id}
-                    className="p-4 flex items-center justify-between gap-4 hover:bg-slate-50/50 dark:hover:bg-slate-850/40 transition-colors"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-10 h-10 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/40 flex items-center justify-center font-bold text-xs text-emerald-600 dark:text-emerald-400 shrink-0">
-                        {emp?.name?.slice(0, 2).toUpperCase() || 'EM'}
-                      </div>
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="font-bold text-xs text-slate-900 dark:text-white truncate">
-                            {emp?.name}
-                          </span>
-                          {isLeader && (
-                            <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-amber-500/10 text-amber-600 border border-amber-500/20">
-                              LEADER
-                            </span>
-                          )}
-                        </div>
-                        <span className="text-[11px] text-slate-400 block truncate">
-                          {emp?.designationId?.title || 'Team Member'} • {emp?.email}
-                        </span>
-                      </div>
-                    </div>
+            {/* Toolbar: Search & Role Filter */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2 border-b border-slate-100 dark:border-slate-800/80">
+              <div className="relative flex-1 max-w-sm">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={rosterSearch}
+                  onChange={(e) => setRosterSearch(e.target.value)}
+                  placeholder="Filter roster by staff name, code, designation..."
+                  className="w-full pl-8.5 pr-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                />
+              </div>
 
-                    <div className="flex items-center gap-4 shrink-0 text-xs">
-                      <span className="font-semibold px-2.5 py-1 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
-                        {m.role || 'Member'}
-                      </span>
-                      <span className="text-slate-400 text-[11px]">
-                        Joined {m.joinedAt ? new Date(m.joinedAt).toLocaleDateString() : 'N/A'}
-                      </span>
-                    </div>
-                  </div>
-                );
-              })}
+              <div className="flex items-center gap-2">
+                <select
+                  value={rosterRoleFilter}
+                  onChange={(e) => setRosterRoleFilter(e.target.value)}
+                  className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                >
+                  <option value="all">All Squad Roles</option>
+                  <option value="Lead">Lead</option>
+                  <option value="Senior">Senior</option>
+                  <option value="Specialist">Specialist</option>
+                  <option value="Member">Member</option>
+                </select>
+
+                <Can I="team.manage" a="Team">
+                  <button
+                    type="button"
+                    onClick={() => setIsMembershipModalOpen(true)}
+                    className="px-3 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    <span>Add Member</span>
+                  </button>
+                </Can>
+              </div>
             </div>
+
+            {/* Members List */}
+            {filteredMembers.length === 0 ? (
+              <div className="p-8 text-center text-xs text-slate-400">
+                No active squad members match the selected filter.
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100 dark:divide-slate-800/80 border border-slate-100 dark:border-slate-800 rounded-2xl overflow-hidden">
+                {filteredMembers.map((m) => {
+                  const emp = m.employeeId;
+                  const isLeader = (emp?._id || emp) === (leader?._id || leader);
+
+                  return (
+                    <div
+                      key={m._id || emp?._id}
+                      className="p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/50 dark:hover:bg-slate-850/40 transition-colors"
+                    >
+                      {/* Avatar & Employee Details */}
+                      <div className="flex items-center gap-3 min-w-0">
+                        {emp?.avatar ? (
+                          <img
+                            src={emp.avatar}
+                            alt={emp.name}
+                            className="w-10 h-10 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                          />
+                        ) : (
+                          <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/40 flex items-center justify-center font-bold text-xs text-emerald-600 dark:text-emerald-400 shrink-0">
+                            {emp?.name?.slice(0, 2).toUpperCase() || 'EM'}
+                          </div>
+                        )}
+
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="font-bold text-xs text-slate-900 dark:text-white truncate">
+                              {emp?.name}
+                            </span>
+                            {isLeader ? (
+                              <span className="text-[9px] font-extrabold px-1.5 py-0.5 rounded-md bg-amber-500/10 text-amber-600 border border-amber-500/20 flex items-center gap-1">
+                                <Crown className="w-2.5 h-2.5" />
+                                <span>LEADER</span>
+                              </span>
+                            ) : (
+                              <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                                {m.role || 'Member'}
+                              </span>
+                            )}
+                          </div>
+                          <span className="text-[11px] text-slate-400 block truncate">
+                            {emp?.designationId?.title || 'Staff Member'} • <span className="font-mono text-slate-500">{emp?.employeeCode || ''}</span> • {emp?.email || ''}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Role, Dates & Management Actions */}
+                      <div className="flex items-center gap-2.5 sm:gap-4 shrink-0 text-xs self-end sm:self-center">
+                        <span className="text-slate-400 text-[11px] hidden sm:inline">
+                          Joined {m.joinedAt ? new Date(m.joinedAt).toLocaleDateString() : 'N/A'}
+                        </span>
+
+                        <Can I="team.manage" a="Team">
+                          <div className="flex items-center gap-1">
+                            {/* Change Role Button */}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRoleChangeMember(m);
+                                setNewSelectedRole(m.role || 'Member');
+                                setRoleChangeReason('');
+                              }}
+                              title="Update Squad Role"
+                              className="p-1.5 text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg cursor-pointer transition-colors"
+                            >
+                              <UserCog className="w-3.5 h-3.5" />
+                            </button>
+
+                            {/* Remove Member Button (Disabled for Leader) */}
+                            {!isLeader && (
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveMember(emp?._id || emp, emp?.name || 'Member')}
+                                title="Remove from Roster"
+                                className="p-1.5 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 rounded-lg cursor-pointer transition-colors"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </Can>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
 
+        {/* ----------------------------------------------------------------- */}
         {/* TAB 2: ASSIGNED PROJECTS */}
+        {/* ----------------------------------------------------------------- */}
         {activeTab === 'projects' && (
           <div className="space-y-4">
-            <h3 className="text-sm font-bold text-slate-900 dark:text-white">Active Project Charters</h3>
+            <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800/80">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                Assigned Project Charters ({projects.length})
+              </h3>
+              <span className="text-xs text-slate-400">
+                Direct portfolio linkages for team {team.code}
+              </span>
+            </div>
+
             {projects.length === 0 ? (
-              <p className="text-xs text-slate-400 text-center py-8">
-                No active projects assigned to this team's members yet.
-              </p>
+              <div className="p-12 text-center rounded-2xl border border-dashed border-slate-200 dark:border-slate-800 text-xs text-slate-400 space-y-1">
+                <Briefcase className="w-8 h-8 text-slate-300 dark:text-slate-700 mx-auto" />
+                <p className="font-semibold text-slate-600 dark:text-slate-300">No project charters assigned yet</p>
+                <p>Assign this team to an active project via the Projects Portfolio module.</p>
+              </div>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                 {projects.map((proj) => (
                   <div
                     key={proj._id}
-                    className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/30 space-y-2.5"
+                    onClick={() => navigate(`/projects/${proj._id}`)}
+                    className="group p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/30 hover:border-emerald-500/40 hover:bg-white dark:hover:bg-slate-900 transition-all cursor-pointer flex flex-col justify-between space-y-3"
                   >
-                    <div className="flex items-center justify-between">
-                      <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded-md bg-blue-500/10 text-blue-600 border border-blue-500/20">
-                        {proj.code}
-                      </span>
-                      <span className="text-[10px] font-bold capitalize px-2 py-0.5 rounded-full bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
-                        {proj.status}
-                      </span>
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded-md bg-blue-500/10 text-blue-600 border border-blue-500/20">
+                          {proj.code}
+                        </span>
+                        <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-mono">
+                          {proj.status}
+                        </span>
+                      </div>
+
+                      <h4 className="text-xs font-bold text-slate-900 dark:text-white group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors mt-2 line-clamp-1">
+                        {proj.name}
+                      </h4>
+
+                      {proj.managerId && (
+                        <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                          <span>PM: {proj.managerId?.name || 'Assigned'}</span>
+                        </div>
+                      )}
                     </div>
-                    <h4 className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                      {proj.name}
-                    </h4>
-                    <div className="text-[11px] text-slate-400 flex items-center justify-between">
-                      <span>Billing: {proj.billingType}</span>
-                      <span>{proj.members?.length || 0} members allocated</span>
+
+                    {/* Progress Bar & Footer */}
+                    <div className="space-y-1.5 pt-2 border-t border-slate-100 dark:border-slate-800/60">
+                      <div className="flex items-center justify-between text-[10px] text-slate-400 font-mono">
+                        <span>Progress</span>
+                        <span>{proj.progress || 0}%</span>
+                      </div>
+                      <div className="h-1.5 w-full bg-slate-200 dark:bg-slate-800 rounded-full overflow-hidden">
+                        <div
+                          className="h-full bg-emerald-500 rounded-full transition-all"
+                          style={{ width: `${proj.progress || 0}%` }}
+                        />
+                      </div>
+                      <div className="flex items-center justify-between text-[10px] text-slate-400 pt-1">
+                        <span>{proj.startDate ? new Date(proj.startDate).toISOString().slice(0, 10) : '—'}</span>
+                        <span className="text-emerald-600 dark:text-emerald-400 font-bold flex items-center gap-0.5">
+                          Open <ChevronRight className="w-2.5 h-2.5" />
+                        </span>
+                      </div>
                     </div>
                   </div>
                 ))}
@@ -330,42 +618,71 @@ export const TeamDetailPage = () => {
           </div>
         )}
 
+        {/* ----------------------------------------------------------------- */}
         {/* TAB 3: MEMBERSHIP AUDIT HISTORY */}
+        {/* ----------------------------------------------------------------- */}
         {activeTab === 'history' && (
           <div className="space-y-4">
-            <h3 className="text-sm font-bold text-slate-900 dark:text-white">Complete Roster Audit History</h3>
-            {history.length === 0 ? (
-              <p className="text-xs text-slate-400 text-center py-8">No historical events recorded.</p>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2 border-b border-slate-100 dark:border-slate-800/80">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                Roster Mutation Audit Trail ({history.length} records)
+              </h3>
+              <div className="relative w-full sm:w-72">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={historySearch}
+                  onChange={(e) => setHistorySearch(e.target.value)}
+                  placeholder="Search history by member or actor..."
+                  className="w-full pl-8.5 pr-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                />
+              </div>
+            </div>
+
+            {filteredHistory.length === 0 ? (
+              <div className="p-8 text-center text-xs text-slate-400">
+                No historical membership records found.
+              </div>
             ) : (
               <div className="space-y-2.5">
-                {history.map((h, i) => (
+                {filteredHistory.map((h, i) => (
                   <div
                     key={h._id || i}
-                    className="p-3.5 rounded-2xl border border-slate-100 dark:border-slate-800/80 bg-slate-50/50 dark:bg-slate-950/30 flex items-center justify-between gap-4 text-xs"
+                    className="p-3.5 rounded-2xl border border-slate-100 dark:border-slate-800/80 bg-slate-50/50 dark:bg-slate-950/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
                   >
                     <div className="space-y-1">
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <span
-                          className={`text-[9px] font-extrabold uppercase px-2 py-0.5 rounded-md border ${
+                          className={`text-[9px] font-extrabold uppercase px-2 py-0.5 rounded-md border font-mono ${
                             h.action === 'added'
                               ? 'bg-emerald-500/10 text-emerald-600 border-emerald-500/20'
                               : h.action === 'removed'
                               ? 'bg-rose-500/10 text-rose-600 border-rose-500/20'
-                              : 'bg-blue-500/10 text-blue-600 border-blue-500/20'
+                              : 'bg-amber-500/10 text-amber-600 border-amber-500/20'
                           }`}
                         >
-                          {h.action}
+                          {h.action.replace('_', ' ')}
                         </span>
                         <span className="font-bold text-slate-900 dark:text-white">
                           {h.employeeId?.name || 'Staff Member'}
                         </span>
+                        {h.employeeId?.employeeCode && (
+                          <span className="font-mono text-[10px] text-slate-400">
+                            ({h.employeeId.employeeCode})
+                          </span>
+                        )}
+                        {h.previousRole && h.newRole && (
+                          <span className="text-[10px] text-slate-400">
+                            {h.previousRole} &rarr; <span className="font-bold text-slate-700 dark:text-slate-300">{h.newRole}</span>
+                          </span>
+                        )}
                       </div>
                       {h.reason && <p className="text-[11px] text-slate-400 italic">"{h.reason}"</p>}
                     </div>
 
-                    <div className="text-right text-[10px] text-slate-400">
-                      <div>{h.date ? new Date(h.date).toLocaleString() : ''}</div>
-                      <div>By {h.changedBy?.name || 'Manager'}</div>
+                    <div className="text-right text-[10px] text-slate-400 shrink-0">
+                      <div className="font-mono">{h.date ? new Date(h.date).toLocaleString('en-PK', { timeZone: 'Asia/Karachi' }) : ''}</div>
+                      <div>Authorized by {h.changedBy?.name || 'Manager'}</div>
                     </div>
                   </div>
                 ))}
@@ -374,18 +691,22 @@ export const TeamDetailPage = () => {
           </div>
         )}
 
-        {/* TAB 4: TEAM ATTACHMENTS & ASSETS */}
+        {/* ----------------------------------------------------------------- */}
+        {/* TAB 4: TEAM ATTACHMENTS */}
+        {/* ----------------------------------------------------------------- */}
         {activeTab === 'attachments' && (
           <div className="space-y-4">
             <AttachmentList
-              entityType="Team"
+              entityType="team"
               entityId={team._id}
               title="Team Charters & Assets"
             />
           </div>
         )}
 
+        {/* ----------------------------------------------------------------- */}
         {/* TAB 5: TEAM ACTIVITY TRAIL */}
+        {/* ----------------------------------------------------------------- */}
         {activeTab === 'activity' && (
           <div className="space-y-4">
             <ActivityTimeline
@@ -397,7 +718,7 @@ export const TeamDetailPage = () => {
         )}
       </div>
 
-      {/* Roster Management Modal */}
+      {/* Roster Add Member Modal */}
       {isMembershipModalOpen && (
         <TeamMembershipModal
           isOpen={isMembershipModalOpen}
@@ -405,6 +726,80 @@ export const TeamDetailPage = () => {
           teamId={team._id}
         />
       )}
+
+      {/* Inline Role Change Dialog */}
+      {roleChangeMember && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in duration-150">
+          <div className="w-full max-w-sm rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                Update Squad Role
+              </h3>
+              <button
+                type="button"
+                onClick={() => setRoleChangeMember(null)}
+                className="text-slate-400 hover:text-slate-600 dark:hover:text-white text-xs cursor-pointer"
+              >
+                &times;
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-500">
+              Modifying responsibility for <strong>{roleChangeMember.employeeId?.name}</strong>.
+            </p>
+
+            <form onSubmit={handleSubmitRoleChange} className="space-y-3">
+              <div>
+                <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-1">
+                  New Squad Role
+                </label>
+                <select
+                  value={newSelectedRole}
+                  onChange={(e) => setNewSelectedRole(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                >
+                  <option value="Member">Member</option>
+                  <option value="Senior">Senior</option>
+                  <option value="Specialist">Specialist</option>
+                  <option value="Lead">Lead</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-1">
+                  Reason / Justification
+                </label>
+                <input
+                  type="text"
+                  value={roleChangeReason}
+                  onChange={(e) => setRoleChangeReason(e.target.value)}
+                  placeholder="e.g. Promoted to Senior Technical Specialist"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setRoleChangeMember(null)}
+                  className="px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isMutatingMembership}
+                  className="px-4 py-1.5 rounded-xl text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 cursor-pointer shadow-xs"
+                >
+                  {isMutatingMembership ? 'Saving...' : 'Update Role'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
+
+export default TeamDetailPage;

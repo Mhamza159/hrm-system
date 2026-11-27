@@ -32,6 +32,12 @@ teamRouter.get(
   teamController.getTeams
 );
 
+teamRouter.get(
+  '/my-teams',
+  checkPermission('team.view'),
+  teamController.getMyTeams
+);
+
 teamRouter.post(
   '/',
   checkPermission('team.manage'),
