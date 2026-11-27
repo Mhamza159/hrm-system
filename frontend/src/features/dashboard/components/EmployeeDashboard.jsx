@@ -17,7 +17,6 @@ import { PinnedNoticeBoard } from '../../announcements/components/PinnedNoticeBo
 import { StatCard } from './widgets/StatCard.jsx';
 import { DashboardCard } from './widgets/DashboardCard.jsx';
 import { DashboardSkeleton } from './DashboardSkeleton.jsx';
-import { MyTeamsWidget } from './widgets/MyTeamsWidget.jsx';
 
 // DESIGN.md §4 badge colours (light + dark) for today's attendance status.
 const STATUS_BADGE = {
@@ -240,9 +239,6 @@ export function EmployeeDashboard() {
         {/* PinnedNoticeBoard renders its own card chrome and title; wrapping it would double-card. */}
         <PinnedNoticeBoard />
       </div>
-
-      {/* Row 4: Functional Teams & Delivery Squads */}
-      <MyTeamsWidget title="My Delivery Squads & Functional Teams" />
     </div>
   );
 }

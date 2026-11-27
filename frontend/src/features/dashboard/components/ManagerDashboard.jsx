@@ -19,7 +19,6 @@ import { RecentActivityCard } from './widgets/RecentActivityCard.jsx';
 import { UpcomingDeadlinesCard } from './widgets/UpcomingDeadlinesCard.jsx';
 import { PersonRow } from '../../../components/common/Person.jsx';
 import { DashboardSkeleton } from './DashboardSkeleton.jsx';
-import { MyTeamsWidget } from './widgets/MyTeamsWidget.jsx';
 
 // DESIGN.md §4 badge colours (light + dark) for the member's status today.
 const STATUS_BADGE = {
@@ -140,9 +139,6 @@ export function ManagerDashboard() {
           </div>
         </DashboardCard>
       </div>
-
-      {/* Row 4: Departmental Delivery Squads */}
-      <MyTeamsWidget title="Departmental Delivery Squads & Functional Teams" />
     </div>
   );
 }

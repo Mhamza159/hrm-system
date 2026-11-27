@@ -185,6 +185,7 @@ app.use('/api/v1/projects/analytics', analyticsRouter);
 app.use('/api/v1/projects/templates', templateRouter);
 app.use('/api/v1', dataExchangeRouter);
 app.use('/api/v1/projects', projectRouter);
+app.get('/api/v1/teams/my', authenticate, checkPermission('org.view'), departmentController.getMyTeam);
 app.use('/api/v1/teams', teamRouter);
 app.use('/api/v1/tasks', taskRouter);
 app.use('/api/v1/attachments', attachmentRouter);
@@ -207,7 +208,6 @@ app.use('/api/v1/files', fileRoutes);
 app.patch('/api/v1/leave-balances/:id', authenticate, checkPermission('leave.settings', 'all'), validate(adjustBalanceSchema), leaveController.adjustLeaveBalance);
 app.get('/api/v1/permissions', authenticate, checkPermission('role.view'), roleController.getPermissions);
 app.get('/api/v1/org-chart', authenticate, checkPermission('org.view'), validate(getOrgChartQuerySchema), departmentController.getOrgChart);
-app.get('/api/v1/teams/my', authenticate, checkPermission('org.view'), departmentController.getMyTeam);
 
 // 7. Global Centralized Error Handler (M0 Row 0.4)
 app.use(errorHandler);

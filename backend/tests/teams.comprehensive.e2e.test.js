@@ -442,4 +442,14 @@ describe('Phase 42 Plan 42-23: Teams & Squad Comprehensive E2E', () => {
     expect(res.body.data.status).toBe('active');
     expect(res.body.data.archivedAt).toBeNull();
   });
+
+  it('Resolves historical Module M4 My Team endpoint GET /api/v1/teams/my without route collision (200 OK)', async () => {
+    const res = await request(app)
+      .get('/api/v1/teams/my')
+      .set('Authorization', `Bearer ${adminToken}`);
+
+    // Must NOT return 400 Bad Request (Invalid ObjectId)
+    expect(res.status).toBe(200);
+    expect(res.body.success).toBe(true);
+  });
 });

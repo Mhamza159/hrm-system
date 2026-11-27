@@ -12,6 +12,7 @@ import { authenticate } from '../../middlewares/authenticate.js';
 import { checkPermission } from '../../middlewares/checkPermission.js';
 import { validate } from '../../middlewares/validate.js';
 import * as teamController from './team.controller.js';
+import * as departmentController from '../departments/department.controller.js';
 import * as activityController from './activity.controller.js';
 import { queryActivitySchema } from './activity.validation.js';
 import {
@@ -36,6 +37,13 @@ teamRouter.get(
   '/my-teams',
   checkPermission('team.view'),
   teamController.getMyTeams
+);
+
+// Delegate to departmentController.getMyTeam for historical Module M4 My Team view
+teamRouter.get(
+  '/my',
+  checkPermission('org.view'),
+  departmentController.getMyTeam
 );
 
 teamRouter.post(
