@@ -11,6 +11,7 @@
 import mongoose from "mongoose";
 import { Setting } from "../../models/setting.model.js";
 import { SETTING_SCHEMAS } from "./setting.validation.js";
+import { NOTIFICATION_CATEGORIES } from "../../utils/notificationCategories.js";
 import { recordAuditLog } from "../../services/audit.service.js";
 import { ApiError } from "../../utils/ApiError.js";
 
@@ -184,7 +185,7 @@ export const DEFAULT_SETTINGS = {
     },
     leaveApproval: {
       subject: "Leave Request Update",
-      body: "Dear {{name}},\n\nYour leave application for {{date}} has been reviewed.",
+      body: "Dear {{name}},\n\nYour leave application for {{date}} has been {{status}}. {{reason}}",
     },
     payslipDispatch: {
       subject: "Monthly Payslip Released",
@@ -195,7 +196,7 @@ export const DEFAULT_SETTINGS = {
       body: "Dear {{name}},\n\nYour security OTP is {{otp}}. This code expires in 10 minutes.",
     },
     whatsappAlert: {
-      body: "HRM Alert: Dear {{name}}, your request has been updated.",
+      body: "HRM Alert: Dear {{name}}, {{title}} — {{details}}",
     },
   },
   notifications: {
@@ -209,18 +210,16 @@ export const DEFAULT_SETTINGS = {
       email: true,
       whatsapp: true,
     },
-    categories: {
-      attendance: { inApp: true, email: true, whatsapp: true },
-      leave: { inApp: true, email: true, whatsapp: true },
-      payroll: { inApp: true, email: true, whatsapp: true },
-      announcement: { inApp: true, email: true, whatsapp: true },
-    },
+    categories: Object.fromEntries(
+      NOTIFICATION_CATEGORIES.map((key) => [key, { inApp: true, email: true, whatsapp: true }]),
+    ),
   },
 };
 
 // In-Memory Fast Cache Bus (Map of key => { value, timestamp })
 const settingsCache = new Map();
-const CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+// Tests write Setting docs directly (bypassing updateSetting), so read fresh under Vitest
+const CACHE_TTL_MS = process.env.VITEST ? 0 : 10 * 60 * 1000; // 10 minutes
 
 export class SettingService {
   /**

@@ -34,8 +34,14 @@ const resolveEmployeeId = (user) => {
 /**
  * Resolves user department reference safely.
  */
-const resolveDepartmentId = (user) => {
-  return user?.employeeId?.departmentId?._id || user?.employeeId?.departmentId || user?.departmentId || null;
+const resolveDepartmentId = async (user) => {
+  const direct = user?.employeeId?.departmentId?._id || user?.employeeId?.departmentId || user?.departmentId;
+  if (direct) return direct;
+  // authenticate() leaves employeeId unpopulated, so read the department from the profile
+  const empId = resolveEmployeeId(user);
+  if (!empId) return null;
+  const emp = await Employee.findById(empId).select('departmentId').lean();
+  return emp?.departmentId || null;
 };
 
 // =========================================================================
@@ -48,7 +54,7 @@ export const createTeam = async ({ teamData, user, scope = 'all', ipAddress, use
 
   // 0. PBAC Department Scope Guard for Department Managers
   if (scope === 'department') {
-    const actorDeptId = resolveDepartmentId(user);
+    const actorDeptId = await resolveDepartmentId(user);
     if (!actorDeptId || actorDeptId.toString() !== teamData.departmentId?.toString()) {
       throw new ApiError(403, 'Forbidden: You can only charter teams within your own department.');
     }
@@ -235,7 +241,7 @@ export const getTeams = async ({ query = {}, user, scope = 'all' }) => {
 
   // CASL Data Scope Filtering
   const userEmpId = resolveEmployeeId(user);
-  const userDeptId = resolveDepartmentId(user);
+  const userDeptId = await resolveDepartmentId(user);
 
   if (scope === 'own') {
     if (!userEmpId) {
@@ -265,10 +271,19 @@ export const getTeams = async ({ query = {}, user, scope = 'all' }) => {
       }
     ];
   } else if (scope === 'department') {
-    if (!userDeptId) {
+    if (!userDeptId && !userEmpId) {
       return { teams: [], meta: { page, limit, total: 0, totalPages: 0 } };
     }
-    filter.departmentId = userDeptId;
+    // own department, plus teams the manager leads or belongs to in other departments
+    filter.$and = [
+      filter.$and || {},
+      {
+        $or: [
+          ...(userDeptId ? [{ departmentId: userDeptId }] : []),
+          ...(userEmpId ? [{ leaderId: userEmpId }, { members: { $elemMatch: { employeeId: userEmpId, status: 'active' } } }] : [])
+        ]
+      }
+    ];
   }
 
   const [total, teams] = await Promise.all([

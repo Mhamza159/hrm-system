@@ -214,9 +214,10 @@ describe('Module M6 — Direct Single-Tier Super Admin Leave Approval for Depart
     expect(res.body.data.approvalChain[0].status).toBe('pending');
 
     // Check notification in database
+    // notify() normalises the 'leave' type to the 'leaves' module key before saving
     const notif = await Notification.findOne({
       userId: adminUser._id,
-      type: 'leave'
+      type: 'leaves'
     });
     expect(notif).not.toBeNull();
     expect(notif.title).toContain('Management Leave Application');

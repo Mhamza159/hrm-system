@@ -11,8 +11,9 @@
 
 import React, { useState, useEffect } from 'react';
 import { useDispatch } from 'react-redux';
+import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
-import { FileEdit, AlertCircle, CreditCard } from 'lucide-react';
+import { FileEdit, AlertCircle, CreditCard, Pencil } from 'lucide-react';
 
 import { useAuth } from '../../../hooks/useAuth.js';
 import { PageHeader } from '../../../components/common/PageHeader.jsx';
@@ -208,6 +209,15 @@ export default function MyProfilePage() {
             >
               <CreditCard className="w-4 h-4 text-[#00C471]" /> My ID Card
             </button>
+            {/* Super Admin edits their own record directly; everyone else goes through a change request */}
+            {isSuperAdminRole && employee?._id && (
+              <Link
+                to={`/employees/${employee._id}/edit`}
+                className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#111D17] hover:bg-slate-50 dark:hover:bg-[#162820] text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-xs"
+              >
+                <Pencil className="w-4 h-4 text-[#00C471]" /> Edit Profile
+              </Link>
+            )}
             {!isSuperAdminRole && (
               <button
                 type="button"
@@ -233,58 +243,50 @@ export default function MyProfilePage() {
         isUploadingAvatar={isUploadingAvatar}
       />
 
-      {/* Responsive Two-Column Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
-        {/* Left Column: Personal, Employment & Financials */}
-        <div className="space-y-6">
-          <PersonalInfoCard
-            employee={employee}
-            user={user}
-            isSuperAdminRole={isSuperAdminRole}
-            onRequestChange={() => setIsChangeRequestOpen(true)}
-          />
+      {/* One grid, cards in row order (left, right): every row's cards share a height,
+          so a card added anywhere stays aligned with its neighbour. */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
+        <PersonalInfoCard
+          employee={employee}
+          user={user}
+          isSuperAdminRole={isSuperAdminRole}
+          onRequestChange={() => setIsChangeRequestOpen(true)}
+        />
+        <AccountSecurityCard
+          user={user}
+          employee={employee}
+          is2faActive={is2faActive}
+          onOpen2faModal={() => setIs2faModalOpen(true)}
+          onOpenChangePasswordModal={() => setIsChangePasswordOpen(true)}
+        />
 
-          <EmploymentDetailsCard
-            employee={employee}
-            isSuperAdminRole={isSuperAdminRole}
-            isHRRole={isHRRole}
-            isDeptManagerRole={isDeptManagerRole}
-          />
+        <EmploymentDetailsCard
+          employee={employee}
+          isSuperAdminRole={isSuperAdminRole}
+          isHRRole={isHRRole}
+          isDeptManagerRole={isDeptManagerRole}
+        />
+        <RoleGovernanceCard
+          isSuperAdminRole={isSuperAdminRole}
+          isHRRole={isHRRole}
+          isDeptManagerRole={isDeptManagerRole}
+        />
 
-          {!isSuperAdminRole && (
+        {!isSuperAdminRole && (
+          <>
             <PayrollBankCard
               bankDetails={employee?.bankDetails}
               emergencyContact={employee?.emergencyContact}
               onRequestChange={() => setIsChangeRequestOpen(true)}
             />
-          )}
-        </div>
-
-        {/* Right Column: Security, Governance & Skills */}
-        <div className="space-y-6">
-          <AccountSecurityCard
-            user={user}
-            employee={employee}
-            is2faActive={is2faActive}
-            onOpen2faModal={() => setIs2faModalOpen(true)}
-            onOpenChangePasswordModal={() => setIsChangePasswordOpen(true)}
-          />
-
-          <RoleGovernanceCard
-            isSuperAdminRole={isSuperAdminRole}
-            isHRRole={isHRRole}
-            isDeptManagerRole={isDeptManagerRole}
-          />
-
-          {!isSuperAdminRole && (
             <SkillsQualificationsCard
               skills={employee?.skills || []}
               onAddSkill={handleAddSkill}
               onRemoveSkill={handleRemoveSkill}
               isUpdating={isUpdatingSkills}
             />
-          )}
-        </div>
+          </>
+        )}
       </div>
 
       {/* Self-Service Change Requests History Section */}

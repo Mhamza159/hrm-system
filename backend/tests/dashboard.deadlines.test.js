@@ -19,8 +19,8 @@ const oid = () => new mongoose.Types.ObjectId();
 const inDays = (n) => dayjs().tz('Asia/Karachi').startOf('day').add(n, 'day').add(12, 'hour').toDate();
 
 describe('Dashboard upcoming deadlines', () => {
-  const deptA = oid(), deptB = oid(), mgrE = oid(), staffE = oid(), otherE = oid();
-  const team = { managerEmpId: mgrE, teamEmployeeIds: [mgrE, staffE], managedDeptIds: [deptA] };
+  const deptA = oid(), deptB = oid(), mgrE = oid(), mgrU = oid(), staffE = oid(), otherE = oid();
+  const team = { managerEmpId: mgrE, managerUserId: mgrU, teamEmployeeIds: [mgrE, staffE], managedDeptIds: [deptA] };
   const cols = [Employee, Job, Project, ReviewCycle, Checklist];
 
   // Raw inserts: only fields the service reads, so skip model validation.
@@ -57,7 +57,7 @@ describe('Dashboard upcoming deadlines', () => {
   });
 
   it('manager sees only team probation/checklists, own-dept jobs, own/member projects', async () => {
-    const mine = await seedSet({ dept: deptA, emp: staffE, mgr: mgrE, days: [1, 2, 3, 4] });
+    const mine = await seedSet({ dept: deptA, emp: staffE, mgr: mgrU, days: [1, 2, 3, 4] });
     await seedSet({ dept: deptB, emp: otherE, mgr: otherE, days: [1, 2, 3, 4] });
     // probation is scoped by employee _id, so make the team's probation employee a team member
     await Employee.collection.deleteMany({});
@@ -68,6 +68,14 @@ describe('Dashboard upcoming deadlines', () => {
     const teamItemIds = [staffE, mine.job, mine.project, mine.checklistTask].map(String);
     expect(items.filter((i) => i.type !== 'review').map((i) => String(i._id)).sort()).toEqual(teamItemIds.sort());
     expect(items.some((i) => i.type === 'review')).toBe(true);
+  });
+
+  it('matches the project manager by User id (Project.managerId refs User)', async () => {
+    const managed = oid();
+    await Project.collection.insertOne({ _id: managed, code: 'MINE', name: 'Mine', managerId: mgrU, members: [], status: 'active', isDeleted: false, endDate: inDays(3) });
+    await Project.collection.insertOne({ _id: oid(), code: 'EMPONLY', name: 'EmpIdOnly', managerId: mgrE, members: [], status: 'active', isDeleted: false, endDate: inDays(3) });
+    const items = await getUpcomingDeadlines({ team });
+    expect(items.map((i) => String(i._id))).toEqual([String(managed)]);
   });
 
   it('ignores completed checklists, closed jobs, completed projects', async () => {

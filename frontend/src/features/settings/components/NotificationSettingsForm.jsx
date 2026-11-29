@@ -9,8 +9,8 @@
  * - Dark Mode: #111D17 card, #0A110D canvas, #1A3125 hairline border, #F8FAFC text
  * - Master Accent: #00C471 Emerald active indicators & toggles
  * - Multi-Channel: In-App (WebSockets + Bell), Email (Queue Worker), WhatsApp Business (Cloud API)
- * - Full 11-Module Matrix Coverage: Leaves, Attendance, Payroll, Loans, Expenses, Assets,
- *   Onboarding, Performance, Projects, Security, Profile.
+ * - Full Module Matrix Coverage (see backend utils/notificationCategories.js): Leaves, Attendance, Payroll, Loans, Expenses, Assets,
+ *   Onboarding, Performance, Projects, Recruitment, Rewards, Feedback, Chat, Security, Profile.
  */
 
 import React, { useState, useEffect, useMemo } from 'react';
@@ -36,13 +36,16 @@ import {
   RefreshCw,
   CheckCheck,
   SlidersHorizontal,
-  Info
+  Info,
+  Briefcase,
+  Gift,
+  Bot
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useUpdateSettingMutation } from '../settingsApi.js';
 
 /**
- * Standardized metadata for all 11 enterprise operational modules
+ * Standardized metadata for every operational module that sends notifications
  */
 const MODULE_REGISTRY = [
   {
@@ -109,6 +112,34 @@ const MODULE_REGISTRY = [
     accent: 'sky'
   },
   {
+    key: 'recruitment',
+    label: 'Recruitment & Hiring',
+    description: 'Job requisitions, approval decisions, candidate pipeline updates, and interview schedules',
+    icon: Briefcase,
+    accent: 'indigo'
+  },
+  {
+    key: 'rewards',
+    label: 'Rewards & Celebrations',
+    description: 'Awards, peer kudos, birthday wishes, and work anniversary celebrations',
+    icon: Gift,
+    accent: 'amber'
+  },
+  {
+    key: 'feedback',
+    label: 'Feedback & Grievances',
+    description: 'Confidential complaints, grievance escalations, and case resolution updates',
+    icon: MessageSquare,
+    accent: 'rose'
+  },
+  {
+    key: 'chat',
+    label: 'Chat & HR Assistant',
+    description: 'Team chat mentions, group conversations, and HR assistant query escalations and answers',
+    icon: Bot,
+    accent: 'sky'
+  },
+  {
     key: 'security',
     label: 'Security & Compliance',
     description: '2FA verification codes, password change notices, suspicious logins, and account lockouts',
@@ -139,7 +170,7 @@ export function NotificationSettingsForm({ initialData = {}, onSaved }) {
     whatsapp: initialData.announcements?.whatsapp ?? false
   });
 
-  // 11-Module Categories Matrix State
+  // Module Categories Matrix State
   const [categories, setCategories] = useState(() => {
     const initialCategories = initialData.categories || {};
     const state = {};
@@ -290,7 +321,7 @@ export function NotificationSettingsForm({ initialData = {}, onSaved }) {
       await updateSetting({
         key: 'notifications',
         value: payload,
-        description: 'Updated system notification & announcement delivery channels across all 11 modules'
+        description: 'Updated system notification & announcement delivery channels across all modules'
       }).unwrap();
 
       toast.success('Notification & announcement matrix saved successfully');
@@ -562,7 +593,7 @@ export function NotificationSettingsForm({ initialData = {}, onSaved }) {
       </div>
 
       {/* =========================================================================
-          CARD 3: Full 11-Module Event Delivery Routing Matrix
+          CARD 3: Full Module Event Delivery Routing Matrix
           ========================================================================= */}
       <div className="bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] rounded-2xl p-5 sm:p-6 shadow-2xs transition-all">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pb-4 border-b border-slate-100 dark:border-[#1A3125]">
@@ -575,7 +606,7 @@ export function NotificationSettingsForm({ initialData = {}, onSaved }) {
                 Module Event Delivery Routing Matrix
               </h3>
               <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
-                11 Modules Active
+                {MODULE_REGISTRY.length} Modules Active
               </span>
             </div>
             <p className="text-xs text-slate-500 dark:text-[#7E9E8F] mt-1">

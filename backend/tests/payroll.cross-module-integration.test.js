@@ -59,7 +59,7 @@ describe('Module M9 — Cross-Module Integration & Bug Verification', { timeout:
     });
 
     testDept = await Department.findOne({ isDeleted: false }) || await Department.create({ name: 'Engineering', code: 'ENG' });
-    testDesig = await Designation.findOne({ isDeleted: false }) || await Designation.create({ title: 'Staff Engineer', code: 'SE' });
+    testDesig = await Designation.findOne({ isDeleted: false }) || await Designation.create({ title: 'Staff Engineer', code: 'SE', departmentId: testDept._id, grade: 'Senior' });
 
     testEmp = await Employee.create({
       firstName: 'Integration',
@@ -157,7 +157,8 @@ describe('Module M9 — Cross-Module Integration & Bug Verification', { timeout:
 
     // Verify Bug 2: attendanceSummary populated
     expect(slip.attendanceSummary).toBeDefined();
-    expect(slip.attendanceSummary.workingDays).toBe(30);
+    // Scheduled working days (Mon–Fri) in October 2026 = 22; the daily-rate divisor stays 30 (see below)
+    expect(slip.attendanceSummary.workingDays).toBe(22);
     expect(slip.attendanceSummary.presentDays).toBe(2); // 1 present + 1 late
     expect(slip.attendanceSummary.unpaidLeaves).toBe(1); // 1 unexcused absence
     expect(slip.attendanceSummary.overtimeHours).toBe(2); // 120 mins = 2 hrs

@@ -1073,7 +1073,7 @@ export const sendWelcomeEmail = async ({ id, user }) => {
   await emailService.sendWelcomeOnboardingEmail(
     email,
     employee.name,
-    'Welcome123!'
+    null // resend: never email a placeholder password the account doesn't actually have
   );
 
   return { message: `Welcome email sent successfully to ${email}` };

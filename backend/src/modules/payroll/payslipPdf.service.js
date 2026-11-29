@@ -279,10 +279,8 @@ export async function generatePayslipPdf(payslip) {
  */
 export async function generateAnnualTaxCertificate(employee, taxYear, payslips = []) {
   let company = null;
-  let tax = null;
   try {
     company = await SettingService.getSetting('company');
-    tax = await SettingService.getSetting('tax');
   } catch {
     // fallback
   }
@@ -290,7 +288,8 @@ export async function generateAnnualTaxCertificate(employee, taxYear, payslips =
   return new Promise((resolve, reject) => {
     try {
       const compName = company?.legalName || company?.name || 'HRM Tech Enterprise Ltd';
-      const employerNtn = tax?.ntnNumber || company?.registrationNumber || '9876543-2';
+      // NTN is captured in Settings → Company Profile (there is no separate 'tax' setting key)
+      const employerNtn = company?.ntn || company?.registrationNumber || '9876543-2';
       const compAddress = [company?.address, company?.city, company?.country].filter(Boolean).join(', ') || 'Business Avenue, Shahrah-e-Faisal, Karachi';
       const jurisdiction = company?.city ? `RTO ${company.city}` : 'RTO-I Karachi';
 

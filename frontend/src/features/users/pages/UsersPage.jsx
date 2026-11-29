@@ -9,6 +9,7 @@
 import React, { useState, useMemo, useCallback } from "react";
 import { Users, ShieldCheck, RefreshCw } from "lucide-react";
 import { PageHeader } from "../../../components/common/PageHeader.jsx";
+import { BackButton } from "../../../components/common/BackButton.jsx";
 import { ErrorState } from "../../../components/common/ErrorState.jsx";
 import { useAuth } from "../../../hooks/useAuth.js";
 import { useGetUsersQuery, useGetUserStatsQuery } from "../usersApi.js";
@@ -182,6 +183,7 @@ export default function UsersPage() {
   return (
     <div className="space-y-6 pb-12">
       {/* Top Header */}
+      <BackButton />
       <PageHeader
         title="User Accounts & Access Control"
         subtitle="Forensic identity governance, role delegations, account security, and active session monitoring."

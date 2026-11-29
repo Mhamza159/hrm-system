@@ -27,7 +27,10 @@ import {
   Megaphone,
   Save,
   RotateCcw,
-  Loader2
+  Loader2,
+  Briefcase,
+  Gift,
+  Bot
 } from 'lucide-react';
 import { PageHeader } from '../../../components/common/PageHeader.jsx';
 import {
@@ -97,6 +100,34 @@ const CATEGORY_ITEMS = [
     title: 'Projects & Timesheets',
     description: 'New project/task assignments, deadline reminders, timesheet submission receipts, and approvals.',
     icon: FolderKanban,
+    color: 'text-sky-600 dark:text-sky-400 bg-sky-50 dark:bg-sky-950/40 border-sky-200 dark:border-sky-800/60'
+  },
+  {
+    key: 'recruitment',
+    title: 'Recruitment & Hiring',
+    description: 'Requisition decisions, candidate pipeline updates, and interview schedules you are part of.',
+    icon: Briefcase,
+    color: 'text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/40 border-indigo-200 dark:border-indigo-800/60'
+  },
+  {
+    key: 'rewards',
+    title: 'Rewards & Celebrations',
+    description: 'Awards, peer kudos, birthday wishes, and work anniversary celebrations.',
+    icon: Gift,
+    color: 'text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800/60'
+  },
+  {
+    key: 'feedback',
+    title: 'Feedback & Grievances',
+    description: 'Updates on feedback and grievance cases you filed or are assigned to resolve.',
+    icon: MessageSquare,
+    color: 'text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800/60'
+  },
+  {
+    key: 'chat',
+    title: 'Chat & HR Assistant',
+    description: 'Team chat activity and answers to your HR assistant questions.',
+    icon: Bot,
     color: 'text-sky-600 dark:text-sky-400 bg-sky-50 dark:bg-sky-950/40 border-sky-200 dark:border-sky-800/60'
   },
   {

@@ -8,6 +8,7 @@ import { Notification } from '../../models/notification.model.js';
 import { User } from '../../models/user.model.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { getModuleUnreadCounts } from '../../services/notify.service.js';
+import { NOTIFICATION_CATEGORIES } from '../../utils/notificationCategories.js';
 
 /**
  * Escape special characters in string for safe regular expression querying
@@ -310,15 +311,13 @@ export const getPreferences = async (userId) => {
     throw new ApiError(404, 'User account not found');
   }
 
-  const defaultPrefs = {
-    attendance: { inApp: true, email: true, whatsapp: false },
-    leave: { inApp: true, email: true, whatsapp: false },
-    payroll: { inApp: true, email: true, whatsapp: false },
-    announcement: { inApp: true, email: true, whatsapp: false }
-  };
-
-  return user.notificationPrefs || defaultPrefs;
+  // Every category, with saved choices layered over the defaults
+  return Object.fromEntries(
+    NOTIFICATION_CATEGORIES.map((key) => [key, { ...DEFAULT_CHANNEL_PREF, ...(user.notificationPrefs?.[key] || {}) }])
+  );
 };
+
+const DEFAULT_CHANNEL_PREF = { inApp: true, email: true, whatsapp: false };
 
 /**
  * Update user notification channel preferences
@@ -332,13 +331,14 @@ export const updatePreferences = async (userId, prefs) => {
     throw new ApiError(404, 'User account not found');
   }
 
+  // Previously only 4 of the page's categories were persisted; the rest were silently dropped
   const currentPrefs = user.notificationPrefs || {};
-  const mergedPrefs = {
-    attendance: { ...(currentPrefs.attendance || { inApp: true, email: true, whatsapp: false }), ...(prefs.attendance || {}) },
-    leave: { ...(currentPrefs.leave || { inApp: true, email: true, whatsapp: false }), ...(prefs.leave || {}) },
-    payroll: { ...(currentPrefs.payroll || { inApp: true, email: true, whatsapp: false }), ...(prefs.payroll || {}) },
-    announcement: { ...(currentPrefs.announcement || { inApp: true, email: true, whatsapp: false }), ...(prefs.announcement || {}) }
-  };
+  const mergedPrefs = Object.fromEntries(
+    NOTIFICATION_CATEGORIES.map((key) => [
+      key,
+      { ...DEFAULT_CHANNEL_PREF, ...(currentPrefs[key] || {}), ...(prefs?.[key] || {}) }
+    ])
+  );
 
   user.set('notificationPrefs', mergedPrefs);
   user.markModified('notificationPrefs');

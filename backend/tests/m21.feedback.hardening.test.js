@@ -13,6 +13,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import request from 'supertest';
 import mongoose from 'mongoose';
+import { seedRolesAndAdmin } from '../src/seed/roles.seed.js';
 import app from '../src/app.js';
 import { env } from '../src/config/env.js';
 import { User } from '../src/models/user.model.js';
@@ -46,6 +47,7 @@ describe('Module M21 — Security Hardening & Edge Cases', () => {
     if (mongoose.connection.readyState === 0) {
       await mongoose.connect(env.MONGO_URI);
     }
+    await seedRolesAndAdmin();
 
     // Ensure departments
     engineeringDept = await Department.findOneAndUpdate(

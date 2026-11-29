@@ -17,6 +17,7 @@ import {
   Database,
   RefreshCw,
   Bell,
+  Send,
   Search,
   Sparkles,
   ShieldCheck,
@@ -25,6 +26,7 @@ import {
   ChevronRight
 } from 'lucide-react';
 import { PageHeader } from '../../../components/common/PageHeader.jsx';
+import { BackButton } from '../../../components/common/BackButton.jsx';
 import { CompanyForm } from '../components/CompanyForm.jsx';
 import { WorkingHoursForm } from '../components/WorkingHoursForm.jsx';
 import { AttendanceRulesForm } from '../components/AttendanceRulesForm.jsx';
@@ -35,6 +37,7 @@ import { GeoFenceMapEditor } from '../components/GeoFenceMapEditor.jsx';
 import { TemplatesForm } from '../components/TemplatesForm.jsx';
 import { BackupTab } from '../components/BackupTab.jsx';
 import { NotificationSettingsForm } from '../components/NotificationSettingsForm.jsx';
+import { DeliveryChannelsForm } from '../components/DeliveryChannelsForm.jsx';
 import { useGetSettingsQuery } from '../settingsApi.js';
 import { useAuth } from '../../../hooks/useAuth.js';
 
@@ -60,7 +63,8 @@ const SETTINGS_CATEGORIES = [
     category: 'Communications & Disaster Recovery',
     items: [
       { id: 'templates', label: 'Templates Studio', desc: 'Email & WhatsApp dynamic message drafts', icon: Mail },
-      { id: 'notifications', label: 'Notifications & Alerts', desc: '11-module omnichannel dispatch matrix', icon: Bell },
+      { id: 'notifications', label: 'Notifications & Alerts', desc: 'Per-module omnichannel dispatch matrix', icon: Bell },
+      { id: 'delivery', label: 'Email & WhatsApp API', desc: 'Your own SMTP / Brevo / Resend & WhatsApp keys', icon: Send, superAdminOnly: true },
       { id: 'backup', label: 'Disaster Recovery', desc: 'Database snapshots & secure downloads', icon: Database, superAdminOnly: true }
     ]
   }
@@ -107,6 +111,7 @@ export default function SettingsPage() {
 
   return (
     <div className="space-y-6">
+      <BackButton />
       <PageHeader
         title="Settings & System Governance"
         description="Enterprise configuration command center: legal identity, work schedules, statutory tax, and disaster recovery."
@@ -269,6 +274,10 @@ export default function SettingsPage() {
                   initialData={settings.notifications}
                   onSaved={refetch}
                 />
+              )}
+
+              {activeTab === 'delivery' && isSuperAdmin && (
+                <DeliveryChannelsForm />
               )}
 
               {activeTab === 'backup' && isSuperAdmin && (

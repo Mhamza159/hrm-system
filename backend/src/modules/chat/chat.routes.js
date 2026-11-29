@@ -21,7 +21,8 @@ const upload = multer({
 const router = Router();
 
 // All chat endpoints require JWT authentication
-router.use(authenticate);
+// Also mounted at /api/v1: scope auth to own prefixes so later public routes (e.g. /files/download) stay reachable
+router.use(['/chat', '/messages', '/conversations'], authenticate);
 
 // 0. Attachment upload endpoint
 router.post(

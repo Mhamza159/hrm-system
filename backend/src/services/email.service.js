@@ -14,6 +14,8 @@
 
 import nodemailer from 'nodemailer';
 import { env } from '../config/env.js';
+import { renderTemplate, escapeHtml } from './template.service.js';
+import { getDeliveryConfig } from '../modules/settings/deliveryChannels.service.js';
 
 class EmailService {
   constructor() {
@@ -64,93 +66,130 @@ class EmailService {
   }
 
   /**
-   * Universal email dispatcher
+   * SMTP transporter built from Settings → Email & WhatsApp API, reused until those settings change.
+   */
+  getSettingsTransporter(smtp) {
+    const key = JSON.stringify([smtp.host, smtp.port, smtp.secure, smtp.user, smtp.pass]);
+    if (this.settingsTransport?.key !== key) {
+      this.settingsTransport = {
+        key,
+        transporter: nodemailer.createTransport({
+          host: smtp.host,
+          port: smtp.port || 587,
+          secure: smtp.secure || smtp.port === 465,
+          auth: { user: smtp.user, pass: smtp.pass },
+          connectionTimeout: 8000,
+          greetingTimeout: 8000,
+          socketTimeout: 10000
+        })
+      };
+    }
+    return this.settingsTransport.transporter;
+  }
+
+  async sendViaBrevo({ apiKey, sender, to, subject, html, text }) {
+    try {
+      const response = await fetch('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        headers: { accept: 'application/json', 'api-key': apiKey, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          sender,
+          to: Array.isArray(to) ? to.map((e) => ({ email: e })) : [{ email: to }],
+          subject,
+          htmlContent: html,
+          textContent: text
+        })
+      });
+      const data = await response.json();
+      if (response.ok && data.messageId) {
+        console.log(`📧 [BREVO] Dispatched email to ${to} (ID: ${data.messageId})`);
+        return { success: true, messageId: data.messageId, provider: 'brevo' };
+      }
+      return { success: false, error: data.message || 'Brevo API error', provider: 'brevo' };
+    } catch (err) {
+      return { success: false, error: err.message, provider: 'brevo' };
+    }
+  }
+
+  async sendViaResend({ apiKey, from, to, subject, html, text }) {
+    try {
+      const response = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ from, to: Array.isArray(to) ? to : [to], subject, html, text })
+      });
+      const data = await response.json();
+      if (response.ok && data.id) {
+        console.log(`📧 [RESEND] Dispatched email to ${to} (ID: ${data.id})`);
+        return { success: true, messageId: data.id, provider: 'resend' };
+      }
+      return { success: false, error: data.message || 'Resend API error', provider: 'resend' };
+    } catch (err) {
+      return { success: false, error: err.message, provider: 'resend' };
+    }
+  }
+
+  async sendViaSmtp({ transporter, from, to, subject, html, text }) {
+    try {
+      const info = await transporter.sendMail({ from, to, subject, html, text });
+      return { success: true, messageId: info.messageId, provider: 'smtp' };
+    } catch (error) {
+      console.error('Email sending failed:', error.message);
+      return { success: false, error: error.message, provider: 'smtp' };
+    }
+  }
+
+  /**
+   * Universal email dispatcher.
+   * Order: owner credentials from Settings → Email & WhatsApp API, else the server .env chain
+   * (Brevo → Resend → SMTP), else the development mock logger.
    * @param {Object} options
    * @param {string} options.to - Recipient email address
    * @param {string} options.subject - Email subject line
    * @param {string} options.html - HTML body
    * @param {string} [options.text] - Plaintext fallback
-   * @returns {Promise<{ success: boolean, messageId?: string, error?: string }>}
+   * @returns {Promise<{ success: boolean, messageId?: string, error?: string, provider?: string }>}
    */
   async sendMail({ to, subject, html, text }) {
-    // 1. If Brevo API key is configured, use Brevo HTTPS REST API (allows sending to ANY recipient without domain restriction)
-    if (env.BREVO_API_KEY) {
-      try {
-        const response = await fetch('https://api.brevo.com/v3/smtp/email', {
-          method: 'POST',
-          headers: {
-            accept: 'application/json',
-            'api-key': env.BREVO_API_KEY,
-            'content-type': 'application/json'
-          },
-          body: JSON.stringify({
-            sender: {
-              name: 'HRM Enterprise',
-              email: env.SMTP_USER || 'mhamzaofficial159@gmail.com'
-            },
-            to: Array.isArray(to) ? to.map((e) => ({ email: e })) : [{ email: to }],
-            subject,
-            htmlContent: html,
-            textContent: text || html.replace(/<[^>]+>/g, '')
-          })
-        });
+    const msg = { to, subject, html, text: text || html.replace(/<[^>]+>/g, '') };
 
-        const data = await response.json();
-        if (response.ok && data.messageId) {
-          console.log(`📧 [BREVO] Dispatched email to ${to} (ID: ${data.messageId})`);
-          return { success: true, messageId: data.messageId };
-        }
-        console.error('Brevo API error (falling back to Resend/SMTP):', data);
-      } catch (err) {
-        console.error('Brevo dispatch exception (falling back to Resend/SMTP):', err.message);
-      }
+    // 1. Owner-configured provider (Settings)
+    const cfg = (await getDeliveryConfig().catch(() => ({})))?.email || {};
+    const fromName = cfg.fromName || 'HRM Enterprise';
+    if (cfg.provider === 'brevo' && cfg.apiKey) {
+      return this.sendViaBrevo({ apiKey: cfg.apiKey, sender: { name: fromName, email: cfg.fromEmail }, ...msg });
     }
-
-    // 2. If Resend API key is configured, use Resend HTTPS REST API
-    if (env.RESEND_API_KEY) {
-      try {
-        const response = await fetch('https://api.resend.com/emails', {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${env.RESEND_API_KEY}`,
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify({
-            from: env.RESEND_FROM || 'HRM Enterprise <onboarding@resend.dev>',
-            to: Array.isArray(to) ? to : [to],
-            subject,
-            html,
-            text: text || html.replace(/<[^>]+>/g, '')
-          })
-        });
-
-        const data = await response.json();
-        if (response.ok && data.id) {
-          console.log(`📧 [RESEND] Dispatched email to ${to} (ID: ${data.id})`);
-          return { success: true, messageId: data.id };
-        }
-        console.error('Resend API error:', data);
-        return { success: false, error: data.message || 'Resend API error' };
-      } catch (err) {
-        console.error('Resend dispatch failed:', err.message);
-        return { success: false, error: err.message };
-      }
+    if (cfg.provider === 'resend' && cfg.apiKey) {
+      return this.sendViaResend({ apiKey: cfg.apiKey, from: `${fromName} <${cfg.fromEmail}>`, ...msg });
     }
-
-    // 2. Otherwise fall back to SMTP transporter
-    try {
-      const info = await this.transporter.sendMail({
-        from: env.SMTP_FROM,
-        to,
-        subject,
-        html,
-        text: text || html.replace(/<[^>]+>/g, '')
+    if (cfg.provider === 'smtp' && cfg.smtp?.host && cfg.smtp?.user) {
+      return this.sendViaSmtp({
+        transporter: this.getSettingsTransporter(cfg.smtp),
+        from: `${fromName} <${cfg.fromEmail || cfg.smtp.user}>`,
+        ...msg
       });
-      return { success: true, messageId: info.messageId };
-    } catch (error) {
-      console.error('Email sending failed:', error.message);
-      return { success: false, error: error.message };
     }
+
+    // 2. Server environment (.env) chain
+    if (env.BREVO_API_KEY) {
+      const res = await this.sendViaBrevo({
+        apiKey: env.BREVO_API_KEY,
+        sender: { name: 'HRM Enterprise', email: env.SMTP_FROM || env.SMTP_USER },
+        ...msg
+      });
+      if (res.success) return res;
+      console.error('Brevo API error (falling back to Resend/SMTP):', res.error);
+    }
+    if (env.RESEND_API_KEY) {
+      return this.sendViaResend({
+        apiKey: env.RESEND_API_KEY,
+        from: env.RESEND_FROM || 'HRM Enterprise <onboarding@resend.dev>',
+        ...msg
+      });
+    }
+
+    // 3. Env SMTP transporter (or the mock logger when no SMTP is configured)
+    return this.sendViaSmtp({ transporter: this.transporter, from: env.SMTP_FROM, ...msg });
   }
 
   /**
@@ -160,16 +199,22 @@ class EmailService {
    * @param {string} [purpose='Password Reset'] - Context of OTP request
    * @returns {Promise<Object>}
    */
-  async sendOtpEmail(to, otp, purpose = 'Password Reset') {
-    const subject = `HRM System — ${purpose} Code: ${otp}`;
+  async sendOtpEmail(to, otp, purpose = 'Password Reset', name = '') {
+    // Wording comes from Settings → Template Studio ("passwordReset"); the OTP box below is always shown
+    const tpl = await renderTemplate('passwordReset', {
+      name: name || 'User',
+      otp,
+      date: new Date().toLocaleDateString('en-PK', { day: 'numeric', month: 'long', year: 'numeric' })
+    });
+    const subject = tpl?.subject || `HRM System — ${purpose} Code: ${otp}`;
+    const intro = tpl?.html || `You have requested a <strong>${escapeHtml(purpose)}</strong> verification code.`;
     const html = `
       <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 520px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 8px;">
         <h2 style="color: #0f172a; margin-top: 0;">HRM Enterprise Security</h2>
-        <p style="color: #475569; font-size: 14px;">You have requested a <strong>${purpose}</strong> verification code.</p>
+        <p style="color: #475569; font-size: 14px;">${intro}</p>
         <div style="background-color: #f1f5f9; padding: 18px; border-radius: 6px; text-align: center; margin: 24px 0;">
           <span style="font-size: 32px; font-weight: 700; letter-spacing: 6px; color: #4f46e5; font-family: monospace;">${otp}</span>
         </div>
-        <p style="color: #64748b; font-size: 12px; margin-bottom: 0;">This code is valid for 10 minutes. If you did not request this, please notify your HR administrator immediately.</p>
       </div>
     `;
     return this.sendMail({ to, subject, html });
@@ -203,18 +248,24 @@ class EmailService {
    * @param {string} tempPassword - Generated initial temporary password
    * @returns {Promise<Object>}
    */
-  async sendWelcomeOnboardingEmail(to, name, tempPassword) {
-    const subject = 'Welcome to the Team — Your HRM Portal Login Credentials';
+  async sendWelcomeOnboardingEmail(to, name, tempPassword = null, designation = '') {
+    // Wording from Settings → Template Studio ("welcomeEmail"); the login block below is always appended
+    const tpl = await renderTemplate('welcomeEmail', { name, designation });
+    const subject = tpl?.subject || 'Welcome to the Team — Your HRM Portal Login Credentials';
+    const intro = tpl?.html || `Welcome, ${escapeHtml(name)}! Your HRM self-service account has been set up successfully.`;
+    // Without a freshly issued password (e.g. a resend) never print a placeholder one
+    const credentialLine = tempPassword
+      ? `<p style="margin: 0; font-size: 13px; color: #64748b;"><strong>Temporary Password:</strong> <code style="font-weight: 600; color: #0f172a;">${escapeHtml(tempPassword)}</code></p>`
+      : `<p style="margin: 0; font-size: 13px; color: #64748b;">Use the password shared at account creation, or choose <strong>Forgot Password</strong> on the sign-in page.</p>`;
     const html = `
       <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 520px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 8px;">
-        <h2 style="color: #00C471; margin-top: 0;">Welcome to the Company, ${name}!</h2>
-        <p style="color: #334155; font-size: 14px;">Your employee profile and HRM self-service account have been set up successfully.</p>
+        <p style="color: #334155; font-size: 14px;">${intro}</p>
         <div style="background-color: #f8fafc; border: 1px solid #eaecf0; padding: 16px; border-radius: 6px; margin: 20px 0;">
           <p style="margin: 0 0 8px 0; font-size: 13px; color: #64748b;"><strong>Portal URL:</strong> <a href="${env.CLIENT_URL}" style="color: #00C471;">${env.CLIENT_URL}</a></p>
-          <p style="margin: 0 0 8px 0; font-size: 13px; color: #64748b;"><strong>Username:</strong> ${to}</p>
-          <p style="margin: 0; font-size: 13px; color: #64748b;"><strong>Temporary Password:</strong> <code style="font-weight: 600; color: #0f172a;">${tempPassword}</code></p>
+          <p style="margin: 0 0 8px 0; font-size: 13px; color: #64748b;"><strong>Username:</strong> ${escapeHtml(to)}</p>
+          ${credentialLine}
         </div>
-        <p style="color: #b45309; font-size: 13px;">For security, you will be prompted to change your password immediately upon your first sign in.</p>
+        ${tempPassword ? '<p style="color: #b45309; font-size: 13px;">For security, you will be prompted to change your password immediately upon your first sign in.</p>' : ''}
       </div>
     `;
     return this.sendMail({ to, subject, html });

@@ -38,6 +38,9 @@ const isActorHR = (actor) => {
   return false;
 };
 
+// Search text is user input: match it literally, never as a regex pattern
+const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 /**
  * Retrieve paginated and filtered user access list with PBAC scoping and deep employee population
  * @param {Object} query
@@ -71,8 +74,10 @@ export const getUsers = async (query = {}, actor = null) => {
   if (query.departmentId && query.departmentId !== 'all') {
     const deptEmployees = await Employee.find({ departmentId: query.departmentId, isDeleted: false }).select('userId');
     const deptUserIds = deptEmployees.map((e) => e.userId).filter(Boolean);
-    if (filter._id && filter._id.$in) {
-      const existing = new Set(filter._id.$in.map(String));
+    if (filter._id) {
+      // keep the PBAC scope: intersect with it ({ $in: [...] } for managers, a single own id for staff)
+      const scoped = filter._id.$in ? filter._id.$in : [filter._id];
+      const existing = new Set(scoped.map(String));
       filter._id = { $in: deptUserIds.filter((id) => existing.has(String(id))) };
     } else {
       filter._id = { $in: deptUserIds };
@@ -92,13 +97,14 @@ export const getUsers = async (query = {}, actor = null) => {
   }
 
   // 4. Role Filter
+  // Role and access-status both constrain `roles`: separate clauses so neither overwrites the other
   if (query.roleId && query.roleId !== 'all') {
-    filter.roles = query.roleId;
+    andClauses.push({ roles: query.roleId });
   }
 
   // 5. Access Status Filter (Assigned vs Unassigned Roles)
   if (query.accessStatus === 'assigned') {
-    filter.roles = { $exists: true, $not: { $size: 0 } };
+    andClauses.push({ roles: { $exists: true, $not: { $size: 0 } } });
   } else if (query.accessStatus === 'unassigned') {
     andClauses.push({ $or: [{ roles: { $exists: false } }, { roles: { $size: 0 } }] });
   }
@@ -112,7 +118,7 @@ export const getUsers = async (query = {}, actor = null) => {
 
   // 7. Multi-field Search (Name, Email, Employee Code)
   if (query.search && query.search.trim()) {
-    const searchRegex = new RegExp(query.search.trim(), 'i');
+    const searchRegex = new RegExp(escapeRegex(query.search.trim()), 'i');
     const matchedEmployees = await Employee.find({
       $or: [
         { name: searchRegex },

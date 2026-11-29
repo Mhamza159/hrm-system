@@ -488,7 +488,7 @@ export function PayrollRunsPage() {
                                 <Eye className="w-3.5 h-3.5 text-slate-500" />
                                 <span>Details</span>
                               </button>
-                              {(isSuperAdmin || can('payroll.manage')) && (
+                              {(isSuperAdmin || can('payroll.manage')) && run.status !== 'paid' && (
                                 <button
                                   type="button"
                                   onClick={() => setArchiveTarget(run)}

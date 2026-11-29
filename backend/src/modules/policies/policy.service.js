@@ -410,6 +410,7 @@ export const submitPolicyForApproval = async (id, _user) => {
   if (approverIds.length > 0) {
     await notify(approverIds, {
       type: 'system',
+      module: 'policies', // preference category (was falling under Security)
       title: 'Policy Submitted for Approval',
       body: `"${policy.title}" (${policy.policyCode}) has been submitted for governance review.`,
       link: `/policies?id=${policy._id}`
@@ -441,6 +442,7 @@ export const approvePolicy = async (id, { notes: _notes = '' } = {}, user) => {
   if (policy.ownerId) {
     await notify(policy.ownerId, {
       type: 'system',
+      module: 'policies', // preference category (was falling under Security)
       title: 'Policy Approved',
       body: `Your policy proposal "${policy.title}" has been approved and is ready to be published.`,
       link: `/policies?id=${policy._id}`
@@ -471,6 +473,7 @@ export const rejectPolicy = async (id, { reason }, _user) => {
   if (policy.ownerId) {
     await notify(policy.ownerId, {
       type: 'system',
+      module: 'policies', // preference category (was falling under Security)
       title: 'Policy Proposal Returned',
       body: `"${policy.title}" was not approved: "${reason}"`,
       link: `/policies?id=${policy._id}`

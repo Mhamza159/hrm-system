@@ -35,9 +35,9 @@ export function PersonalInfoCard({ employee, user, isSuperAdminRole, onRequestCh
     : null;
 
   return (
-    <Card className="p-5 border-slate-200 dark:border-[#1A3125] dark:bg-[#111D17] space-y-4">
+    <Card className="p-5 h-full gap-4 border-[#EAECF0] dark:border-[#1A3125] dark:bg-[#111D17]">
       {/* Header */}
-      <div className="flex items-center justify-between border-b border-slate-100 dark:border-[#1A3125] pb-3">
+      <div className="flex items-center justify-between">
         <div className="flex items-center gap-2 text-slate-900 dark:text-white font-bold text-xs">
           <User className="w-4 h-4 text-[#00C471]" />
           <span>Personal & Identity Details</span>
@@ -48,7 +48,7 @@ export function PersonalInfoCard({ employee, user, isSuperAdminRole, onRequestCh
       </div>
 
       {/* Details List */}
-      <div className="space-y-2.5 text-xs divide-y divide-slate-100 dark:divide-[#1A3125]/60">
+      <div className="space-y-2.5 text-xs">
         <div className="flex justify-between items-center py-1">
           <span className="text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
             <User className="w-3.5 h-3.5 text-slate-400" /> Full Name
@@ -119,7 +119,7 @@ export function PersonalInfoCard({ employee, user, isSuperAdminRole, onRequestCh
 
       {/* Change Request Notice for regular staff */}
       {!isSuperAdminRole && onRequestChange && (
-        <div className="pt-2 border-t border-slate-100 dark:border-[#1A3125] flex items-center justify-between text-[11px]">
+        <div className="mt-auto pt-2 flex items-center justify-between text-[11px]">
           <span className="text-slate-400 dark:text-slate-500">Need to update your address?</span>
           <button
             type="button"

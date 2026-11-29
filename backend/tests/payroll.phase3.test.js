@@ -11,9 +11,9 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import request from 'supertest';
 import mongoose from 'mongoose';
+import { seedRolesAndAdmin } from '../src/seed/roles.seed.js';
 import jwt from 'jsonwebtoken';
 import app from '../src/app.js';
-import { connectDB } from '../src/config/db.js';
 import { env } from '../src/config/env.js';
 import { User } from '../src/models/user.model.js';
 import { Role } from '../src/models/role.model.js';
@@ -35,7 +35,8 @@ describe('Module M9 — Phase 3: Payslip PDF, Security & Bank Advice Suite', { t
   let employeePayslip;
 
   beforeAll(async () => {
-    await connectDB();
+    await mongoose.connect(env.MONGO_URI.replace('hrm_development', 'hrm_test_payroll_phase3'));
+    await seedRolesAndAdmin();
 
     const timestamp = Date.now();
 

@@ -31,6 +31,7 @@ import {
   BarChart3
 } from 'lucide-react';
 import { PageHeader } from '../../../components/common/PageHeader.jsx';
+import { BackButton } from '../../../components/common/BackButton.jsx';
 import { DataTable } from '../../../components/common/DataTable.jsx';
 import { StatusBadge } from '../../../components/common/StatusBadge.jsx';
 import { Can } from '../../../components/common/Can.jsx';
@@ -51,6 +52,23 @@ import { DepartmentDetailModal } from '../components/DepartmentDetailModal.jsx';
 import { DepartmentArchiveModal } from '../components/DepartmentArchiveModal.jsx';
 import { DepartmentRestoreModal } from '../components/DepartmentRestoreModal.jsx';
 import { DepartmentPermanentDeleteModal } from '../components/DepartmentPermanentDeleteModal.jsx';
+import { cn } from '../../../lib/utils.js';
+import { PersonAvatar } from '../../../components/common/Person.jsx';
+
+// Fixed column widths + no wrapping so every row lines up; applied to both <th> and <td>.
+const COLUMN_CLASSES = {
+  Department: 'min-w-[240px] whitespace-normal',
+  'Parent Division': 'w-[180px]',
+  'Department Head': 'w-[200px]',
+  'Staff Headcount': 'w-[140px]',
+  Status: 'w-[100px]',
+  'Created Date': 'w-[120px]',
+  'Assigned Personnel': 'w-[230px]',
+  'Archived Date': 'w-[190px]',
+  Actions: 'w-[120px] text-right'
+};
+const alignColumns = (cols) =>
+  cols.map((c) => ({ ...c, className: cn('align-middle whitespace-nowrap', COLUMN_CLASSES[c.header], c.className) }));
 
 export function DepartmentsPage() {
   const [activeTab, setActiveTab] = useState('ACTIVE');
@@ -244,7 +262,7 @@ export function DepartmentsPage() {
               </span>
             </div>
             {row.description && (
-              <p className="text-xs text-slate-400 truncate max-w-xs">{row.description}</p>
+              <p className="text-xs text-slate-400 truncate max-w-[220px]" title={row.description}>{row.description}</p>
             )}
           </div>
         </div>
@@ -269,10 +287,8 @@ export function DepartmentsPage() {
       cell: (row) =>
         row.headName ? (
           <div className="flex items-center gap-2">
-            <div className="w-6 h-6 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-[#00C471] dark:text-emerald-400 flex items-center justify-center text-xs font-bold shrink-0">
-              {row.headName.charAt(0).toUpperCase()}
-            </div>
-            <span className="text-xs font-medium text-slate-800 dark:text-slate-200 truncate max-w-[140px]">
+            <PersonAvatar name={row.headName} src={row.headAvatar} size="sm" />
+            <span className="text-xs font-medium text-slate-800 dark:text-slate-200 truncate max-w-[170px]">
               {row.headName}
             </span>
           </div>
@@ -313,7 +329,7 @@ export function DepartmentsPage() {
       header: 'Actions',
       accessor: '_id',
       cell: (row) => (
-        <div className="flex items-center gap-1">
+        <div className="flex items-center justify-end gap-1">
           <button
             type="button"
             onClick={() => {
@@ -372,7 +388,7 @@ export function DepartmentsPage() {
               </span>
             </div>
             {row.description && (
-              <p className="text-xs text-slate-400 truncate max-w-xs">{row.description}</p>
+              <p className="text-xs text-slate-400 truncate max-w-[220px]" title={row.description}>{row.description}</p>
             )}
           </div>
         </div>
@@ -417,7 +433,7 @@ export function DepartmentsPage() {
       header: 'Actions',
       accessor: '_id',
       cell: (row) => (
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center justify-end gap-1.5">
           <button
             type="button"
             onClick={() => {
@@ -462,6 +478,7 @@ export function DepartmentsPage() {
   return (
     <div className="space-y-6">
       {/* Header */}
+      <BackButton />
       <PageHeader
         title="Departments & Corporate Hierarchy"
         subtitle="Manage business units, divisional reporting lines, and organizational structure."
@@ -527,13 +544,13 @@ export function DepartmentsPage() {
             }}
             className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-xl transition-all cursor-pointer ${
               activeTab === 'ACTIVE'
-                ? 'bg-slate-900 text-white dark:bg-[#1A3125] dark:text-[#00C471] shadow-xs'
-                : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'
+                ? 'bg-[#00C471] text-white shadow-sm'
+                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-[#15241C] dark:hover:text-white'
             }`}
           >
             <Building2 className="w-3.5 h-3.5" />
             <span>Active Departments</span>
-            <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-slate-800 dark:bg-[#234232] text-slate-200">
+            <span className={cn('px-1.5 py-0.5 rounded-full text-[10px] font-mono tabular-nums', activeTab === 'ACTIVE' ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600 dark:bg-[#1A3125] dark:text-slate-300')}>
               {stats.active || rawActiveDepartments.length}
             </span>
           </button>
@@ -546,13 +563,13 @@ export function DepartmentsPage() {
             }}
             className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-xl transition-all cursor-pointer ${
               activeTab === 'ARCHIVED'
-                ? 'bg-slate-900 text-white dark:bg-[#1A3125] dark:text-amber-400 shadow-xs'
-                : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'
+                ? 'bg-[#00C471] text-white shadow-sm'
+                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-[#15241C] dark:hover:text-white'
             }`}
           >
             <Archive className="w-3.5 h-3.5" />
             <span>Archived Units</span>
-            <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-slate-800 dark:bg-[#234232] text-slate-200">
+            <span className={cn('px-1.5 py-0.5 rounded-full text-[10px] font-mono tabular-nums', activeTab === 'ARCHIVED' ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600 dark:bg-[#1A3125] dark:text-slate-300')}>
               {stats.archived || 0}
             </span>
           </button>
@@ -615,16 +632,13 @@ export function DepartmentsPage() {
             <ScreenSkeleton variant="table" />
           </div>
         ) : viewMode === 'TABLE' ? (
-          <div className="bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] rounded-2xl p-6 shadow-xs">
-            <DataTable
-              columns={activeColumns}
-              data={displayedActiveDepartments}
-              isLoading={isActiveLoading}
-              searchPlaceholder="Filter current view..."
-              searchField="name"
-              emptyMessage="No active departments found matching your criteria."
-            />
-          </div>
+          <DataTable
+            columns={alignColumns(activeColumns)}
+            data={displayedActiveDepartments}
+            isLoading={isActiveLoading}
+            showSearch={false}
+            emptyMessage="No active departments found matching your criteria."
+          />
         ) : (
           <DepartmentCardView
             departments={displayedActiveDepartments}
@@ -647,16 +661,13 @@ export function DepartmentsPage() {
           <ScreenSkeleton variant="table" />
         </div>
       ) : (
-        <div className="bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] rounded-2xl p-6 shadow-xs">
-          <DataTable
-            columns={archivedColumns}
-            data={archivedDepartments}
-            isLoading={isArchivedLoading}
-            searchPlaceholder="Filter archived view..."
-            searchField="name"
-            emptyMessage="No archived departments found. Inactive or retired units will appear here."
-          />
-        </div>
+        <DataTable
+          columns={alignColumns(archivedColumns)}
+          data={archivedDepartments}
+          isLoading={isArchivedLoading}
+          showSearch={false}
+          emptyMessage="No archived departments found. Inactive or retired units will appear here."
+        />
       )}
 
       {/* Suite of Modals */}

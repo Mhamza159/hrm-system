@@ -107,6 +107,7 @@ export const createRequisition = async (payload, actor) => {
     if (recipientIds.length > 0) {
       await notify(recipientIds, {
         type: 'system',
+        module: 'recruitment', // preference category (was falling under Security)
         title: 'New Job Requisition Submitted',
         body: `Headcount requisition submitted for ${payload.openingsCount} position(s).`,
         link: '/recruitment/jobs'
@@ -235,6 +236,7 @@ export const decideRequisition = async (id, { decision, remarks }, actor) => {
     try {
       await notify([requisition.requestedBy.userId], {
         type: 'system',
+        module: 'recruitment', // preference category (was falling under Security)
         title: `Requisition ${isApproved ? 'Approved' : 'Rejected'}`,
         body: `Your requisition for ${requisition.designationId?.title || 'headcount'} was ${requisition.status.toLowerCase()}.${remarks ? ` Remarks: ${remarks}` : ''}`,
         link: '/recruitment/jobs'
@@ -534,10 +536,12 @@ export const applyForJob = async (jobId, candidateData, file) => {
   let cvUrl = candidateData.cvUrl || '';
   let rawCvText = candidateData.cvText || '';
 
+  // Declared out here: the MongoDB CV backup further down also names the file with it
+  let safeExt = '.pdf';
   if (file && file.buffer) {
     const rawExt = (file.originalname ? file.originalname.slice(file.originalname.lastIndexOf('.')) : '').toLowerCase();
     const safeExts = ['.pdf', '.doc', '.docx', '.txt'];
-    const safeExt = safeExts.includes(rawExt) ? rawExt : '.pdf';
+    safeExt = safeExts.includes(rawExt) ? rawExt : '.pdf';
 
     // Magic bytes check for PDF
     if (safeExt === '.pdf') {
@@ -948,6 +952,7 @@ export const scheduleInterview = async (candidateId, payload, actor) => {
     if (recipientUserIds.length > 0) {
       await notify(recipientUserIds, {
         type: 'system',
+        module: 'recruitment', // preference category (was falling under Security)
         title: `Interview Scheduled: ${candidate.name}`,
         body: `Round ${interview.roundNumber} (${interview.roundType}) scheduled for ${targetDate.toLocaleString('en-PK')}.`,
         link: `/recruitment/pipeline`

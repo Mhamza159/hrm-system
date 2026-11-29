@@ -26,6 +26,8 @@ import { Announcement } from '../../models/announcement.model.js';
 import { Designation } from '../../models/designation.model.js';
 import { LeaveType } from '../../models/leaveType.model.js';
 import { Expense } from '../../models/expense.model.js';
+import { Team } from '../../models/team.model.js';
+import { Project } from '../../models/project.model.js';
 import { getEmployeeLeaveBalance } from '../leaves/leave.service.js';
 import { getRecentActivity } from './dashboard.activity.js';
 import { getUpcomingDeadlines } from './dashboard.deadlines.js';
@@ -518,6 +520,71 @@ export const resolveManagerTeam = async (user) => {
 };
 
 /**
+ * Project-module assignments for the manager: teams they lead or belong to, and live projects they
+ * manage, are a member of, or that belong to one of those teams. Separate from the reporting-line
+ * team above. Project.managerId references User; Team.leaderId / members reference Employee.
+ */
+export const getManagerAssignments = async (user, managerEmpId) => {
+  const teams = managerEmpId
+    ? await Team.find({
+        isDeleted: false,
+        status: 'active',
+        $or: [{ leaderId: managerEmpId }, { members: { $elemMatch: { employeeId: managerEmpId, status: 'active' } } }]
+      })
+        .select('name code leaderId members departmentId')
+        .populate('leaderId', 'name')
+        .populate('departmentId', 'name')
+        .lean()
+    : [];
+
+  const projectOr = [];
+  if (teams.length) projectOr.push({ teamId: { $in: teams.map((t) => t._id) } });
+  if (user?._id) projectOr.push({ managerId: user._id });
+  if (managerEmpId) projectOr.push({ 'members.employeeId': managerEmpId });
+
+  const projects = projectOr.length
+    ? await Project.find({ isDeleted: false, status: { $nin: ['completed', 'cancelled', 'archived'] }, $or: projectOr })
+        .select('name code status progress endDate managerId teamId members')
+        .populate('teamId', 'name')
+        .sort({ endDate: 1 })
+        .limit(20)
+        .lean()
+    : [];
+
+  const mine = String(managerEmpId);
+  return {
+    assignedTeams: teams.map((t) => {
+      const leaderId = String(t.leaderId?._id ?? t.leaderId);
+      const active = (t.members || []).filter((m) => m.status !== 'inactive');
+      const self = active.find((m) => String(m.employeeId) === mine);
+      return {
+        _id: t._id,
+        name: t.name,
+        code: t.code,
+        department: t.departmentId?.name || null,
+        myRole: leaderId === mine ? 'Team Leader' : self?.role || 'Member',
+        leaderName: t.leaderId?.name || null,
+        // the leader counts even when not listed in members
+        memberCount: new Set([leaderId, ...active.map((m) => String(m.employeeId))]).size
+      };
+    }),
+    managedProjects: projects.map((p) => {
+      const self = (p.members || []).find((m) => String(m.employeeId) === mine);
+      return {
+        _id: p._id,
+        name: p.name,
+        code: p.code,
+        status: p.status,
+        progress: p.progress || 0,
+        endDate: p.endDate,
+        teamName: p.teamId?.name || null,
+        myRole: String(p.managerId) === String(user?._id) ? 'Project Manager' : self?.projectRole || 'Team project'
+      };
+    })
+  };
+};
+
+/**
  * 7.3-BE: Department Manager Team Overview Dashboard (Salaries Strictly Redacted)
  */
 export const getManagerDashboardData = async (user) => {
@@ -534,6 +601,7 @@ export const getManagerDashboardData = async (user) => {
   // If no team found, return safe empty state
   if (!resolved) {
     return {
+      ...(await getManagerAssignments(user, null)),
       kpis: { teamCount: 0, todayPresent: 0, todayLate: 0, todayAbsent: 0, todayOnLeave: 0, pendingApprovals: 0, teamOvertimeHours: 0 },
       teamMembers: [],
       pendingApprovals: [],
@@ -546,9 +614,9 @@ export const getManagerDashboardData = async (user) => {
   const { teamMembers, teamEmployeeIds, teamUserIds, managedDeptIds, managerEmpId } = resolved;
   const teamMemberIds = teamMembers.map((m) => m._id);
 
-  const team = { managerEmpId, teamEmployeeIds, managedDeptIds, teamUserIds };
+  const team = { managerEmpId, managerUserId: user?._id, teamEmployeeIds, managedDeptIds, teamUserIds };
 
-  const [todayAttendanceRaw, pendingLeaves, pendingCorrections, pendingWFH, pendingExpenses, overtimeData, attendanceTrend, todayRows, recentActivity, upcomingDeadlines] = await Promise.all([
+  const [todayAttendanceRaw, pendingLeaves, pendingCorrections, pendingWFH, pendingExpenses, overtimeData, attendanceTrend, todayRows, recentActivity, upcomingDeadlines, assignments] = await Promise.all([
     Attendance.aggregate([
       {
         $match: {
@@ -607,7 +675,8 @@ export const getManagerDashboardData = async (user) => {
       ]
     }).select('employeeId status').lean(),
     getRecentActivity({ team }),
-    getUpcomingDeadlines({ team })
+    getUpcomingDeadlines({ team }),
+    getManagerAssignments(user, managerEmpId)
   ]);
   const statusByEmp = new Map(todayRows.map((r) => [String(r.employeeId), r.status]));
 
@@ -677,7 +746,8 @@ export const getManagerDashboardData = async (user) => {
     }),
     attendanceTrend,
     recentActivity,
-    upcomingDeadlines
+    upcomingDeadlines,
+    ...assignments
   };
 };
 

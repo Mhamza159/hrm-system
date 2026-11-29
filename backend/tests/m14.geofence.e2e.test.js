@@ -294,7 +294,7 @@ describe('Module M14 — GPS / Geo-fencing Attendance End-to-End Test Suite', ()
   // Slice 14.3: Accuracy & Mock GPS Detection
   // ============================================================================
   describe('Slice 14.3: Accuracy & Mock GPS Detection', () => {
-    it('flags punch when GPS signal accuracy is excessively weak (> 100m)', async () => {
+    it('flags punch when GPS signal accuracy is excessively weak (> 250m, MAX_ALLOWED_ACCURACY_METERS)', async () => {
       const res = await request(app)
         .post('/api/v1/attendance/check-in')
         .set('Authorization', `Bearer ${superAdminToken}`)
@@ -303,7 +303,7 @@ describe('Module M14 — GPS / Geo-fencing Attendance End-to-End Test Suite', ()
           location: {
             latitude: OFFICE_LAT,
             longitude: OFFICE_LON,
-            accuracy: 180, // Weak accuracy
+            accuracy: 400, // Weaker than the 250m threshold
             isMock: false
           }
         });

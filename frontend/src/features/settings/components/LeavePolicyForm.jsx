@@ -135,15 +135,10 @@ export function LeavePolicyForm({ initialData = {}, onSaved }) {
     <form onSubmit={handleSubmit} className="space-y-6">
       {/* Leave Accrual & Governance Rules Card */}
       <div className="bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] rounded-2xl p-6 shadow-2xs space-y-4">
-        <div className="flex items-center justify-between">
-          <h3 className="text-base font-semibold text-slate-900 dark:text-white flex items-center gap-2">
-            <CalendarRange className="w-4 h-4 text-emerald-500" />
-            Leave Accrual & Fiscal Cycle Governance
-          </h3>
-          <span className="text-xs font-mono font-medium text-slate-500">
-            Module M6 Policy
-          </span>
-        </div>
+        <h3 className="text-base font-semibold text-slate-900 dark:text-white flex items-center gap-2">
+          <CalendarRange className="w-4 h-4 text-emerald-500" />
+          Leave Accrual & Fiscal Cycle Governance
+        </h3>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5 pt-2">
           <div>

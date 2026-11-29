@@ -14,8 +14,7 @@ import {
   KeyRound,
   History,
   Lock,
-  Smartphone,
-  ExternalLink
+  Smartphone
 } from 'lucide-react';
 import { Card } from '../../../../components/common/Card.jsx';
 import { formatDate } from '../../../../lib/formatters.js';
@@ -32,9 +31,9 @@ export function AccountSecurityCard({
   const lastLogin = user?.lastLoginAt || employee?.userId?.lastLoginAt;
 
   return (
-    <Card className="p-5 border-slate-200 dark:border-[#1A3125] dark:bg-[#111D17] space-y-4">
+    <Card className="p-5 h-full gap-4 border-[#EAECF0] dark:border-[#1A3125] dark:bg-[#111D17]">
       {/* Header */}
-      <div className="flex items-center justify-between border-b border-slate-100 dark:border-[#1A3125] pb-3">
+      <div className="flex items-center justify-between">
         <div className="flex items-center gap-2 text-slate-900 dark:text-white font-bold text-xs">
           <ShieldCheck className="w-4 h-4 text-[#00C471]" />
           <span>Security & Authentication Credentials</span>
@@ -102,7 +101,7 @@ export function AccountSecurityCard({
       </div>
 
       {/* Session & Sign-In History Link */}
-      <div className="pt-2 border-t border-slate-100 dark:border-[#1A3125] flex flex-wrap items-center justify-between gap-2 text-xs">
+      <div className="mt-auto pt-2 flex flex-wrap items-center justify-between gap-2 text-xs">
         <span className="text-slate-500 dark:text-slate-400">
           Last authenticated:{' '}
           <span className="font-semibold text-slate-700 dark:text-slate-200">
@@ -116,7 +115,6 @@ export function AccountSecurityCard({
           className="text-xs font-semibold text-emerald-700 dark:text-[#00C471] hover:underline flex items-center gap-1 cursor-pointer"
         >
           <History className="w-3.5 h-3.5" /> View Login History
-          <ExternalLink className="w-3 h-3" />
         </button>
       </div>
     </Card>

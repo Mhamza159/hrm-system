@@ -306,7 +306,7 @@ export class AuthService {
         failureReason: 'Two-factor authentication challenge issued'
       });
 
-      await emailService.sendOtpEmail(user.email, otp, 'Two-Factor Authentication');
+      await emailService.sendOtpEmail(user.email, otp, 'Two-Factor Authentication', user.name);
 
       const tempToken = jwt.sign(
         { userId: user._id, stage: '2fa_pending' },
@@ -652,7 +652,7 @@ export class AuthService {
     await user.save();
 
     // 5. Dispatch branded email with OTP
-    await emailService.sendOtpEmail(user.email, otp, 'Password Reset');
+    await emailService.sendOtpEmail(user.email, otp, 'Password Reset', user.name);
 
     return {
       message: 'If an account exists with this email, a verification code has been sent.'
@@ -985,7 +985,7 @@ export class AuthService {
     user.twoFactorOtpExpires = new Date(Date.now() + 10 * 60 * 1000);
     await user.save();
 
-    const mailResult = await emailService.sendOtpEmail(user.email, otp, 'Two-Factor Authentication Setup');
+    const mailResult = await emailService.sendOtpEmail(user.email, otp, 'Two-Factor Authentication Setup', user.name);
     if (mailResult && mailResult.success === false) {
       throw new ApiError(500, `Failed to dispatch 2FA email: ${mailResult.error || 'SMTP delivery failure'}`);
     }
@@ -1109,6 +1109,7 @@ export class AuthService {
     role,
     search,
     sortBy = 'newest',
+    sortOrder = 'desc',
     email,
     filterEmail = null
   }) {

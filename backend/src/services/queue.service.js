@@ -13,6 +13,7 @@
  */
 
 import { emailService } from './email.service.js';
+import { renderTemplate, escapeHtml } from './template.service.js';
 import { env } from '../config/env.js';
 
 class QueueService {
@@ -48,9 +49,10 @@ class QueueService {
    * @returns {string}
    */
   buildNotificationEmailHtml({ employeeName, actionTitle, details, portalUrl }) {
-    const safeName = employeeName || 'Team Member';
-    const safeTitle = actionTitle || 'System Notification';
-    const safeDetails = details || '';
+    // Escape: names, titles and details can carry user input (e.g. a rejection reason)
+    const safeName = escapeHtml(employeeName || 'Team Member');
+    const safeTitle = escapeHtml(actionTitle || 'System Notification');
+    const safeDetails = escapeHtml(details || '').replace(/\r?\n/g, '<br>');
     const safeUrl = portalUrl || env.CLIENT_URL || 'http://localhost:5173';
 
     return `
@@ -123,7 +125,7 @@ class QueueService {
    * @param {string} [jobData.link] - Deep link target
    * @returns {Promise<{ jobId: string, status: string }>}
    */
-  async addNotificationEmailJob({ to, employeeName, actionTitle, details, link }) {
+  async addNotificationEmailJob({ to, employeeName, actionTitle, details, link, emailTemplate = null }) {
     const portalUrl = link
       ? (link.startsWith('http') ? link : `${env.CLIENT_URL || 'http://localhost:5173'}${link.startsWith('/') ? '' : '/'}${link}`)
       : (env.CLIENT_URL || 'http://localhost:5173');
@@ -136,7 +138,8 @@ class QueueService {
         employeeName,
         actionTitle,
         details,
-        portalUrl
+        portalUrl,
+        emailTemplate
       },
       createdAt: new Date()
     };
@@ -162,7 +165,21 @@ class QueueService {
 
     try {
       if (job.type === 'notification_email') {
-        const { to, employeeName, actionTitle, details, portalUrl } = job.data;
+        const { to, employeeName, actionTitle, portalUrl, emailTemplate } = job.data;
+        let { details } = job.data;
+        let subject = `HRM Alert: ${actionTitle}`;
+
+        // Settings → Template Studio wording, when the event is mapped to a template
+        if (emailTemplate?.key) {
+          const tpl = await renderTemplate(emailTemplate.key, { name: employeeName, ...(emailTemplate.vars || {}) });
+          // requireTag: skip a template that can't express this event (e.g. an "approved"-only text on a rejection)
+          const usable = tpl && (!emailTemplate.requireTag || new RegExp(`\\{\\{\\s*${emailTemplate.requireTag}\\s*\\}\\}`).test(tpl.rawBody));
+          if (usable) {
+            subject = tpl.subject || subject;
+            details = tpl.body;
+          }
+        }
+
         const html = this.buildNotificationEmailHtml({
           employeeName,
           actionTitle,
@@ -172,7 +189,7 @@ class QueueService {
 
         await emailService.sendMail({
           to,
-          subject: `HRM Alert: ${actionTitle}`,
+          subject,
           html,
           text: `${actionTitle}\n\n${details}\n\nOpen portal: ${portalUrl}`
         });

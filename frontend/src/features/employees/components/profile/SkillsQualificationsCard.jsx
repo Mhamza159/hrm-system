@@ -27,9 +27,9 @@ export function SkillsQualificationsCard({
   };
 
   return (
-    <Card className="p-5 border-slate-200 dark:border-[#1A3125] dark:bg-[#111D17] space-y-4">
+    <Card className="p-5 h-full gap-4 border-[#EAECF0] dark:border-[#1A3125] dark:bg-[#111D17]">
       {/* Header */}
-      <div className="flex items-center justify-between border-b border-slate-100 dark:border-[#1A3125] pb-3">
+      <div className="flex items-center justify-between">
         <div className="flex items-center gap-2 text-slate-900 dark:text-white font-bold text-xs">
           <Tag className="w-4 h-4 text-[#00C471]" />
           <span>Professional Skills & Competencies</span>

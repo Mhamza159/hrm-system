@@ -7,6 +7,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import request from 'supertest';
 import mongoose from 'mongoose';
+import { seedRolesAndAdmin } from '../src/seed/roles.seed.js';
 import jwt from 'jsonwebtoken';
 import app from '../src/app.js';
 import { env } from '../src/config/env.js';
@@ -37,6 +38,7 @@ describe('Module M24 — Security Hardening & Edge-Case Stress Tests', () => {
     if (mongoose.connection.readyState === 0) {
       await mongoose.connect(env.MONGO_URI);
     }
+    await seedRolesAndAdmin();
 
     const empRole = await Role.findOne({ name: 'Employee' });
 

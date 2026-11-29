@@ -9,6 +9,7 @@ describe('User Model (Slice 1.1-TEST)', () => {
     // Connect to test database
     const testDbUri = env.MONGO_URI.replace('hrm_development', 'hrm_test_m1');
     await mongoose.connect(testDbUri);
+    await User.init(); // unique email index must exist before the duplicate-insert assertion
     await User.deleteMany({});
   });
 

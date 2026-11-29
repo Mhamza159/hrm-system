@@ -160,28 +160,25 @@ describe('Module X1.2 — Soft Delete & Finalized Payroll Immutability Lock', ()
     await mongoose.connection.close();
   });
 
-  it('X1.2-TEST: Rejects deleting an APPROVED payroll run with 400 Bad Request (Immutability Lock)', async () => {
+  // Policy: an APPROVED (not yet paid) run may be withdrawn by Super Admin only; PAID is immutable
+  it('X1.2-TEST: Super Admin may soft delete an APPROVED (unpaid) payroll run', async () => {
     const res = await request(app)
       .delete(`/api/v1/payroll/runs/${approvedRunId}`)
       .set('Authorization', `Bearer ${superAdminToken}`);
 
-    expect(res.status).toBe(400);
-    expect(res.body.success).toBe(false);
-    expect(res.body.message).toMatch(/cannot delete an approved, paid, or locked payroll run/i);
-
-    // Verify still exists in DB
+    expect(res.status).toBe(200);
     const runInDb = await PayrollRun.findById(approvedRunId);
-    expect(runInDb.isDeleted).toBe(false);
+    expect(runInDb.isDeleted).toBe(true);
   });
 
-  it('X1.2-TEST: Rejects deleting a PAID payroll run with 400 Bad Request (Immutability Lock)', async () => {
+  it('X1.2-TEST: Rejects deleting a PAID payroll run with 400 — even for Super Admin (Immutability Lock)', async () => {
     const res = await request(app)
       .delete(`/api/v1/payroll/runs/${paidRunId}`)
       .set('Authorization', `Bearer ${superAdminToken}`);
 
     expect(res.status).toBe(400);
     expect(res.body.success).toBe(false);
-    expect(res.body.message).toMatch(/cannot delete an approved, paid, or locked payroll run/i);
+    expect(res.body.message).toMatch(/cannot delete a paid payroll run/i);
 
     const runInDb = await PayrollRun.findById(paidRunId);
     expect(runInDb.isDeleted).toBe(false);

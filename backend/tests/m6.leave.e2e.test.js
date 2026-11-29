@@ -292,11 +292,11 @@ describe('Module M6 — Multi-Role End-to-End Verification (E2E-M6)', () => {
     });
 
     it('1.3 Initializes employee leave balances and performs manual quota adjustment with audit log', async () => {
-      // Create initial balance doc
-      annualBalanceDoc = await LeaveBalance.create({
-        employeeId: staffEmp._id,
-        year: 2026,
-        balances: [
+      // Set a known initial balance. Upsert: creating leave types in 1.1/1.2 already auto-allocates
+      // a 2026 balance for every employee (quota sync), so a plain create would hit the unique index.
+      annualBalanceDoc = await LeaveBalance.findOneAndUpdate(
+        { employeeId: staffEmp._id, year: 2026 },
+        { $set: { balances: [
           {
             leaveTypeId: annualType._id,
             allocatedDays: 14,
@@ -321,8 +321,9 @@ describe('Module M6 — Multi-Role End-to-End Verification (E2E-M6)', () => {
             pendingDays: 0,
             encashedDays: 0
           }
-        ]
-      });
+        ] } },
+        { upsert: true, new: true }
+      );
 
       // Super Admin manual override
       const overrideRes = await request(app)

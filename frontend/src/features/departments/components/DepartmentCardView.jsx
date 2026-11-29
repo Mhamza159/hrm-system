@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { StatusBadge } from '../../../components/common/StatusBadge.jsx';
 import { Can } from '../../../components/common/Can.jsx';
+import { PersonAvatar } from '../../../components/common/Person.jsx';
 
 export function DepartmentCardView({
   departments = [],
@@ -87,9 +88,7 @@ export function DepartmentCardView({
                 <span className="text-[11px] text-slate-400 font-medium">Head</span>
                 {dept.headName ? (
                   <div className="flex items-center gap-1.5 truncate max-w-[160px]">
-                    <div className="w-5 h-5 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-[#00C471] dark:text-emerald-400 flex items-center justify-center font-bold text-[9px] shrink-0">
-                      {dept.headName.charAt(0).toUpperCase()}
-                    </div>
+                    <PersonAvatar name={dept.headName} src={dept.headAvatar} size="xs" />
                     <span className="font-semibold text-slate-800 dark:text-slate-200 truncate text-[11px]">
                       {dept.headName}
                     </span>

@@ -24,9 +24,9 @@ export function PayrollBankCard({
   onRequestChange
 }) {
   return (
-    <Card className="p-5 border-slate-200 dark:border-[#1A3125] dark:bg-[#111D17] space-y-4">
+    <Card className="p-5 h-full gap-4 border-[#EAECF0] dark:border-[#1A3125] dark:bg-[#111D17]">
       {/* Header */}
-      <div className="flex items-center justify-between border-b border-slate-100 dark:border-[#1A3125] pb-3">
+      <div className="flex items-center justify-between">
         <div className="flex items-center gap-2 text-slate-900 dark:text-white font-bold text-xs">
           <CreditCard className="w-4 h-4 text-[#00C471]" />
           <span>Payroll Coordinates & Emergency Contacts</span>
@@ -40,7 +40,7 @@ export function PayrollBankCard({
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
         {/* Bank Information */}
         <div className="p-3.5 rounded-xl border border-slate-100 dark:border-[#1A3125] bg-slate-50/50 dark:bg-[#162820]/40 space-y-2">
-          <div className="flex items-center gap-1.5 font-bold text-slate-800 dark:text-slate-100 border-b border-slate-200/60 dark:border-[#1A3125] pb-1.5">
+          <div className="flex items-center gap-1.5 font-bold text-slate-800 dark:text-slate-100">
             <Building className="w-3.5 h-3.5 text-[#00C471]" />
             <span>Bank Coordinates</span>
           </div>
@@ -78,7 +78,7 @@ export function PayrollBankCard({
 
         {/* Emergency Contact */}
         <div className="p-3.5 rounded-xl border border-slate-100 dark:border-[#1A3125] bg-slate-50/50 dark:bg-[#162820]/40 space-y-2">
-          <div className="flex items-center gap-1.5 font-bold text-slate-800 dark:text-slate-100 border-b border-slate-200/60 dark:border-[#1A3125] pb-1.5">
+          <div className="flex items-center gap-1.5 font-bold text-slate-800 dark:text-slate-100">
             <PhoneCall className="w-3.5 h-3.5 text-[#00C471]" />
             <span>Emergency Contact</span>
           </div>
@@ -109,7 +109,7 @@ export function PayrollBankCard({
       </div>
 
       {/* Change Request Action Callout */}
-      <div className="pt-2 border-t border-slate-100 dark:border-[#1A3125] flex flex-wrap items-center justify-between gap-3 text-xs">
+      <div className="mt-auto pt-2 flex flex-wrap items-center justify-between gap-3 text-xs">
         <div className="flex items-center gap-1.5 text-slate-500 dark:text-slate-400">
           <AlertCircle className="w-3.5 h-3.5 text-amber-500 shrink-0" />
           <span>Financial coordinates require formal HR review before modification.</span>

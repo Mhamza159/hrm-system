@@ -86,7 +86,7 @@ describe('Self-Service Password Change (Slice 1.9-TEST)', () => {
     // Verify security audit log entry was written
     const audit = await AuditLog.findOne({ targetId: userId, action: 'PASSWORD_CHANGE' });
     expect(audit).toBeDefined();
-    expect(audit.module).toBe('AUTH');
+    expect(audit.module).toBe('auth') // recordAuditLog stores module names lowercase;
   });
 
   it('should reject password change with incorrect current password with 400 Bad Request', async () => {

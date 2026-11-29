@@ -356,8 +356,8 @@ describe('Module M8 — Announcements API & Scoping Suite (Slices 8.6, 8.7, 8.8)
 
       expect(res.status).toBe(200);
       expect(res.body.success).toBe(true);
-      expect(res.body.data.totalReads).toBe(1);
-      expect(res.body.data.readers[0].userId._id.toString()).toBe(employeeUser._id.toString());
+      expect(res.body.data.seenCount).toBe(1); // API field renamed totalReads → seenCount
+      expect(String(res.body.data.readers[0].userId?._id || res.body.data.readers[0].userId)).toBe(employeeUser._id.toString());
     });
 
     it('8.8.3: Employee receives HTTP 403 when attempting to view read receipts of another author', async () => {

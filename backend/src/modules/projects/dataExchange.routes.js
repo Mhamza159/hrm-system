@@ -21,7 +21,8 @@ const upload = multer({
 
 export const dataExchangeRouter = Router();
 
-dataExchangeRouter.use(authenticate);
+// Mounted at /api/v1: scope auth to own prefixes so later public routes (careers, signed downloads) stay reachable
+dataExchangeRouter.use(['/projects', '/tasks'], authenticate);
 
 // ---------------------------------------------------------------------------
 // 1. PROJECT EXPORT & IMPORT

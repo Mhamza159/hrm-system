@@ -103,8 +103,8 @@ export const getAllDepartments = async ({ search = '', parentId, isActive, isArc
     .populate('parentId', 'name code')
     .populate({
       path: 'headId',
-      select: 'email roles employeeId',
-      populate: { path: 'employeeId', select: 'name employeeCode' }
+      select: 'email roles employeeId avatar',
+      populate: { path: 'employeeId', select: 'name employeeCode avatar' }
     })
     .sort({ name: 1 });
 
@@ -148,6 +148,8 @@ export const getAllDepartments = async ({ search = '', parentId, isActive, isArc
     return {
       ...dept,
       headName,
+      // Employee photo first, then the User avatar (same fallback as the topbar)
+      headAvatar: dept.headId?.employeeId?.avatar || dept.headId?.avatar || null,
       headcount: countMap.get(dept._id.toString()) || 0
     };
   });
@@ -169,7 +171,7 @@ export const getDepartmentById = async (id) => {
     .populate('parentId', 'name code')
     .populate({
       path: 'headId',
-      select: 'email roles employeeId',
+      select: 'email roles employeeId avatar',
       populate: {
         path: 'employeeId',
         select: 'name employeeCode avatar designationId',
@@ -198,7 +200,7 @@ export const getDepartmentById = async (id) => {
       name: headName,
       email: department.headId.email,
       employeeCode: department.headId.employeeId?.employeeCode || '—',
-      avatar: department.headId.employeeId?.avatar || null,
+      avatar: department.headId.employeeId?.avatar || department.headId.avatar || null,
       designation: department.headId.employeeId?.designationId?.title || 'Department Head'
     };
   }
@@ -575,8 +577,8 @@ export const getArchivedDepartments = async ({
       .populate('parentId', 'name code')
       .populate({
         path: 'headId',
-        select: 'email roles employeeId',
-        populate: { path: 'employeeId', select: 'name employeeCode' }
+        select: 'email roles employeeId avatar',
+        populate: { path: 'employeeId', select: 'name employeeCode avatar' }
       })
       .populate('archivedBy', 'email name')
       .sort(sortObj)
@@ -604,6 +606,8 @@ export const getArchivedDepartments = async ({
     return {
       ...dept,
       headName,
+      // Employee photo first, then the User avatar (same fallback as the topbar)
+      headAvatar: dept.headId?.employeeId?.avatar || dept.headId?.avatar || null,
       archivedByName,
       headcount: countMap.get(dept._id.toString()) || 0
     };
@@ -2290,8 +2294,8 @@ export const getOrgChart = async (requestingUserId, permissionScope = 'all', act
     userEmployeeId = userEmp._id.toString();
   }
 
-  // If user is restricted to team or department but has no employee profile, return empty
-  if ((permissionScope === 'team' || permissionScope === 'department') && !userEmp) {
+  // If user is restricted to own/team/department but has no employee profile, return empty
+  if ((permissionScope === 'own' || permissionScope === 'team' || permissionScope === 'department') && !userEmp) {
     return {
       tree: [],
       reportingChain: [],
@@ -2333,6 +2337,18 @@ export const getOrgChart = async (requestingUserId, permissionScope = 'all', act
       const empDeptId = emp.departmentId?._id?.toString() || emp.departmentId?.toString();
       return empDeptId === userDeptId;
     });
+  }
+
+  // 'own' scope: only the user's own position and the managers above them (their reporting line)
+  if (permissionScope === 'own') {
+    const byId = new Map(employees.map((e) => [e._id.toString(), e]));
+    const keep = new Set();
+    let cur = userEmp;
+    while (cur && !keep.has(cur._id.toString())) {
+      keep.add(cur._id.toString());
+      cur = cur.managerId ? byId.get(cur.managerId.toString()) : null;
+    }
+    scopedEmployees = employees.filter((e) => keep.has(e._id.toString()));
   }
 
   // Helpers for PBAC contact masking
@@ -2414,14 +2430,25 @@ export const getOrgChart = async (requestingUserId, permissionScope = 'all', act
   const requestedViewMode = options.viewMode || 'company';
 
   if (permissionScope === 'team' || requestedViewMode === 'team') {
-    // For team scope / view: Root at target manager or user
+    // Team scope may only re-root at the user or someone who reports (directly or indirectly) to them
+    const isInMyTeam = (id) => {
+      const seen = new Set();
+      let cur = employeeMap.get(id);
+      while (cur && !seen.has(cur.id)) {
+        if (cur.id === userEmployeeId) return true;
+        seen.add(cur.id);
+        cur = cur.managerId ? employeeMap.get(cur.managerId) : null;
+      }
+      return false;
+    };
     const targetManagerId = options.employeeId && employeeMap.has(options.employeeId)
+      && (permissionScope !== 'team' || isInMyTeam(options.employeeId))
       ? options.employeeId
       : userEmployeeId;
 
     if (targetManagerId && employeeMap.has(targetManagerId)) {
       rootIds.push(targetManagerId);
-    } else {
+    } else if (permissionScope !== 'team') {
       // Fallback to top-level roots
       for (const [id, node] of employeeMap.entries()) {
         if (!node.managerId || !employeeMap.has(node.managerId)) {

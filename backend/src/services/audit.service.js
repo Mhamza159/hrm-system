@@ -161,8 +161,9 @@ export class AuditService {
       });
 
       // Payload-free ping; auth entries (logins) are noise for dashboard counters
-      if (String(module).toLowerCase() !== 'auth') {
-        emitToCompany('dashboard:changed', { module });
+      // Emit the same normalized key that is stored (e.g. 'WFHRequest' → 'wfhrequest')
+      if (log.module !== 'auth') {
+        emitToCompany('dashboard:changed', { module: log.module });
       }
 
       return log;

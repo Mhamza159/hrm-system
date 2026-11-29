@@ -203,7 +203,7 @@ describe('Slice E2E-M8: Multi-Role Live End-to-End Verification (All 4 Default R
       expect(notifyRes.count).toBe(2);
 
       // Verify records in DB
-      const notifs = await Notification.find({ type: 'leave', title: 'Public Holiday Alert — Iqbal Day' });
+      const notifs = await Notification.find({ type: 'leaves', title: 'Public Holiday Alert — Iqbal Day' });
       expect(notifs.length).toBe(2);
 
       // 2. HR Manager inspects read receipts on the Super Admin announcement
@@ -213,7 +213,7 @@ describe('Slice E2E-M8: Multi-Role Live End-to-End Verification (All 4 Default R
 
       expect(receiptsRes.status).toBe(200);
       expect(receiptsRes.body.success).toBe(true);
-      expect(receiptsRes.body.data.totalReads).toBeDefined();
+      expect(receiptsRes.body.data.seenCount).toBeDefined();
     });
   });
 

@@ -8,6 +8,7 @@
  */
 
 import { z } from "zod";
+import { NOTIFICATION_CATEGORIES } from "../../utils/notificationCategories.js";
 
 // Time string regex (HH:mm)
 const timeRegex = /^([0-1]?[0-9]|2[0-3]):[0-5][0-9]$/;
@@ -170,7 +171,11 @@ export const payrollCycleSchema = z.object({
   startDay: z.number().int().min(1).max(31).default(1),
   endDay: z.number().int().min(1).max(31).default(30),
   disbursementDay: z.number().int().min(1).max(31).default(5),
-});
+}).refine(
+  // Cycles must be contiguous: a 26→25 cycle starts the day after the cut-off
+  (c) => c.cycleType !== "custom_range" || c.startDay === (c.endDay % 31) + 1,
+  { message: "Custom cycle start day must be the day after the cut-off day (e.g. 26 → 25)", path: ["startDay"] }
+);
 
 // 2.7: Pakistan Statutory Compliance Schemas
 export const taxSlabItemSchema = z.object({
@@ -251,37 +256,16 @@ export const notificationsSettingSchema = z.object({
       whatsapp: z.boolean().default(false),
     })
     .default({ inApp: true, email: true, whatsapp: false }),
+  // Every module that sends notifications (see utils/notificationCategories.js)
   categories: z
-    .object({
-      attendance: z
-        .object({
-          inApp: z.boolean(),
-          email: z.boolean(),
-          whatsapp: z.boolean(),
-        })
-        .optional(),
-      leave: z
-        .object({
-          inApp: z.boolean(),
-          email: z.boolean(),
-          whatsapp: z.boolean(),
-        })
-        .optional(),
-      payroll: z
-        .object({
-          inApp: z.boolean(),
-          email: z.boolean(),
-          whatsapp: z.boolean(),
-        })
-        .optional(),
-      announcement: z
-        .object({
-          inApp: z.boolean(),
-          email: z.boolean(),
-          whatsapp: z.boolean(),
-        })
-        .optional(),
-    })
+    .object(
+      Object.fromEntries(
+        NOTIFICATION_CATEGORIES.map((key) => [
+          key,
+          z.object({ inApp: z.boolean(), email: z.boolean(), whatsapp: z.boolean() }).optional(),
+        ])
+      )
+    )
     .optional(),
 });
 

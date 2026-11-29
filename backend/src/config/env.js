@@ -29,9 +29,19 @@ if (!loadedEnv) {
   dotenv.config();
 }
 
-const rawMongoUri =
-  process.env.MONGO_URI ||
-  'mongodb+srv://mhamzaofficial159_db_user:Cpc5Q5IS3RWA4o23@clusterhrm.pkwysxb.mongodb.net/hrm_production?retryWrites=true&w=majority';
+// Credentials live only in .env (never in source). Fail fast instead of silently using a baked-in database.
+const rawMongoUri = process.env.MONGO_URI;
+if (!rawMongoUri) {
+  throw new Error('MONGO_URI is not set. Add it to backend/.env (see .env.example).');
+}
+
+const isProduction = process.env.NODE_ENV === 'production';
+// Dev/test-only fallbacks; production must provide real secrets or refuse to start.
+const secretOrDevFallback = (name, devValue) => {
+  if (process.env[name]) return process.env[name];
+  if (isProduction) throw new Error(`${name} must be set in production.`);
+  return devValue;
+};
 
 // Test isolation safeguard: when running under Vitest, keep 'hrm_development' token so tests safely replace to 'hrm_test_*'
 const mongoUri =
@@ -44,17 +54,11 @@ export const env = {
   PORT: parseInt(process.env.PORT || '5000', 10),
   MONGO_URI: mongoUri,
   CLIENT_URL: process.env.CLIENT_URL || 'http://localhost:5173',
-  JWT_ACCESS_SECRET:
-    process.env.JWT_ACCESS_SECRET ||
-    'dev_access_secret_hrm_system_2026_super_secure_key_12345',
-  JWT_REFRESH_SECRET:
-    process.env.JWT_REFRESH_SECRET ||
-    'dev_refresh_secret_hrm_system_2026_super_secure_key_67890',
+  JWT_ACCESS_SECRET: secretOrDevFallback('JWT_ACCESS_SECRET', 'dev_access_secret_hrm_system_2026_super_secure_key_12345'),
+  JWT_REFRESH_SECRET: secretOrDevFallback('JWT_REFRESH_SECRET', 'dev_refresh_secret_hrm_system_2026_super_secure_key_67890'),
   JWT_ACCESS_EXPIRES_IN: process.env.JWT_ACCESS_EXPIRES_IN || '15m',
   JWT_REFRESH_EXPIRES_IN: process.env.JWT_REFRESH_EXPIRES_IN || '7d',
-  ENCRYPTION_KEY:
-    process.env.ENCRYPTION_KEY ||
-    '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+  ENCRYPTION_KEY: secretOrDevFallback('ENCRYPTION_KEY', '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'),
   SMTP_HOST: process.env.SMTP_HOST || 'localhost',
   SMTP_PORT: parseInt(process.env.SMTP_PORT || '587', 10),
   SMTP_USER: process.env.SMTP_USER || '',

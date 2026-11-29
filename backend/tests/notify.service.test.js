@@ -63,7 +63,7 @@ describe('Module M8 — Centralized notify() Service Suite (Slice 8.1-TEST)', ()
     expect(res.success).toBe(true);
     expect(res.count).toBe(1);
 
-    const saved = await Notification.findOne({ userId: testUser1._id, type: 'leave' });
+    const saved = await Notification.findOne({ userId: testUser1._id, type: 'leaves' }); // notify() normalizes 'leave' → 'leaves'
     expect(saved).toBeDefined();
     expect(saved.title).toBe('Leave Approved');
     expect(saved.body).toContain('approved');
@@ -83,8 +83,8 @@ describe('Module M8 — Centralized notify() Service Suite (Slice 8.1-TEST)', ()
     expect(res.success).toBe(true);
     expect(res.count).toBe(2);
 
-    const countUser1 = await Notification.countDocuments({ userId: testUser1._id, type: 'announcement' });
-    const countUser2 = await Notification.countDocuments({ userId: testUser2._id, type: 'announcement' });
+    const countUser1 = await Notification.countDocuments({ userId: testUser1._id, type: 'announcements' });
+    const countUser2 = await Notification.countDocuments({ userId: testUser2._id, type: 'announcements' });
     expect(countUser1).toBe(1);
     expect(countUser2).toBe(1);
   });

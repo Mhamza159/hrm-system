@@ -250,10 +250,14 @@ export const createEmployee = async (payload, actor) => {
 
     // 6. Dispatch welcome email with temporary password
     try {
+      const designation = employee.designationId
+        ? (await Designation.findById(employee.designationId).select('title name').lean())
+        : null;
       await emailService.sendWelcomeOnboardingEmail(
         payload.email,
         payload.name,
-        tempPassword
+        tempPassword,
+        designation?.title || designation?.name || ''
       );
     } catch (mailErr) {
       console.error('Welcome email dispatch failed:', mailErr.message);

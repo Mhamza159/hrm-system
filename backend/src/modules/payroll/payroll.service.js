@@ -19,6 +19,7 @@ import { ApiError } from '../../utils/ApiError.js';
 import { paginate } from '../../utils/paginate.js';
 import { recordAuditLog } from '../../services/audit.service.js';
 import { decrypt } from '../../utils/crypto.js';
+import { resolvePayrollCycle } from './payrollCycle.js';
 
 const safeDecrypt = (val) => {
   if (!val || typeof val !== 'string' || !val.includes(':')) return val;
@@ -693,7 +694,8 @@ export class PayrollService {
           body: `Your salary slip for ${monthName} ${run.year} is now available in your portal.`,
           link: '/payroll/my-payslips',
           metadata: { runId: run._id, month: run.month, year: run.year },
-          channels: ['inApp', 'email']
+          channels: ['inApp', 'email'],
+          emailTemplate: { key: 'payslipDispatch', vars: { date: `${monthName} ${run.year}` } }
         });
       }
     } catch (notifErr) {
@@ -1204,8 +1206,13 @@ export class PayrollService {
     }
     const isEmptyRun = (run.totalEmployees === 0 || !run.totalEmployees);
 
-    // If finalized (approved or paid), allow Super Admin or empty shell runs to be deleted
-    if (['approved', 'paid'].includes(run.status) || run.isLocked) {
+    // PAID runs are immutable for everyone: salaries are disbursed and bank/tax records exist
+    if (run.status === 'paid') {
+      throw new ApiError(400, 'Cannot delete a paid payroll run. Disbursed payroll is immutable for audit and tax compliance.');
+    }
+
+    // Approved (not yet paid) or locked: only Super Admin, or an empty shell run
+    if (run.status === 'approved' || run.isLocked) {
       if (!isSuperAdmin && !isEmptyRun) {
         throw new ApiError(400, 'Cannot delete an approved, paid, or locked payroll run. Only Super Admin can authorize removal.');
       }
@@ -1256,8 +1263,7 @@ export class PayrollService {
     const isMonthLocked = Boolean(lock);
 
     // 2. Define date boundaries
-    const cycleStartDate = new Date(Date.UTC(year, month - 1, 1, 0, 0, 0));
-    const cycleEndDate = new Date(Date.UTC(year, month, 0, 23, 59, 59, 999));
+    const { cycleStartDate, cycleEndDate } = await resolvePayrollCycle({ month, year });
 
     // 3. Query active salary structures
     const activeStructures = await SalaryStructure.find({

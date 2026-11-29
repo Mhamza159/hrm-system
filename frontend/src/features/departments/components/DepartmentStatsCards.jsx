@@ -129,8 +129,8 @@ export function DepartmentStatsCards({ stats = {}, isLoading = false, onFilterCl
                 : ''
             }`}
           >
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold tracking-wide text-slate-500 dark:text-slate-400 uppercase truncate">
+            <div className="flex items-start justify-between gap-1.5 min-h-[2.25rem]">
+              <span title={card.title} className="text-[11px] font-semibold tracking-normal leading-[1.15rem] text-slate-500 dark:text-slate-400 uppercase line-clamp-2">
                 {card.title}
               </span>
               <div

@@ -99,6 +99,7 @@ export async function submitFeedback(data, user) {
       for (const adminId of superAdminIds) {
         await notify(adminId, {
           type: 'system',
+          module: 'feedback', // preference category (was falling under Security)
           title: 'Urgent: Harassment Complaint Filed',
           body: `A new harassment complaint (${trackingCode}) has been filed and quarantined.`,
           link: '/feedback/committee'
@@ -430,6 +431,7 @@ export async function escalateFeedback(id, escalateData, user) {
     for (const adminId of superAdminIds) {
       await notify(adminId, {
         type: 'system',
+        module: 'feedback', // preference category (was falling under Security)
         title: 'Grievance Escalated to Super Admin',
         body: `Case ${feedback.trackingCode} ("${feedback.title}") has been escalated: ${reason}`,
         link: '/feedback/admin'

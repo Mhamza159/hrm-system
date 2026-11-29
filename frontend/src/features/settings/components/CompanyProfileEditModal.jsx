@@ -130,20 +130,25 @@ export function CompanyProfileEditModal({
   ];
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/15 backdrop-blur-xs animate-in fade-in duration-150">
-      <div className="w-full max-w-2xl bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6 bg-slate-900/40 backdrop-blur-sm animate-in fade-in duration-150">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="company-edit-title"
+        className="w-full max-w-4xl h-[85vh] bg-white dark:bg-[#111D17] border border-[#EAECF0] dark:border-[#1A3125] rounded-2xl shadow-2xl overflow-hidden flex flex-col"
+      >
         {/* Modal Header */}
-        <div className="p-6 border-b border-slate-100 dark:border-[#1A3125] bg-slate-50/50 dark:bg-[#0A110D] flex items-center justify-between">
+        <div className="px-6 pt-6 pb-4 flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-[#00C471] flex items-center justify-center font-bold border border-emerald-200/80 dark:border-emerald-800/60">
               <Building2 className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                Edit Corporate Profile Coordinates
+              <h3 id="company-edit-title" className="text-base font-bold text-slate-900 dark:text-white">
+                Edit Company Details
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Primary corporate coordinates, statutory tax numbers & physical offices
+                Company identity, contact, tax registration, address and regional settings
               </p>
             </div>
           </div>
@@ -151,37 +156,46 @@ export function CompanyProfileEditModal({
             type="button"
             onClick={onClose}
             disabled={isLoading}
+            aria-label="Close"
             className="p-2 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/5 transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Tab Sub-Navigation */}
-        <div className="flex items-center gap-1 px-6 border-b border-slate-100 dark:border-[#1A3125] bg-white dark:bg-[#111D17] text-xs font-semibold overflow-x-auto">
-          {tabs.map((tab) => {
-            const Icon = tab.icon;
-            const isSelected = activeTab === tab.id;
-            return (
-              <button
-                type="button"
-                key={tab.id}
-                onClick={() => setActiveTab(tab.id)}
-                className={`py-3 px-3 border-b-2 font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
-                  isSelected
-                    ? 'border-[#00C471] text-[#00C471]'
-                    : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-300'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5" />
-                <span>{tab.label}</span>
-              </button>
-            );
-          })}
+        {/* Tabs: equal segments, the selected section's fields render below */}
+        <div className="px-6 pb-4 border-b border-slate-100 dark:border-[#1A3125]">
+          <div
+            role="tablist"
+            aria-label="Company detail sections"
+            className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-[#0A110D] border border-slate-200 dark:border-[#1A3125] text-xs font-semibold"
+          >
+            {tabs.map((tab) => {
+              const Icon = tab.icon;
+              const isSelected = activeTab === tab.id;
+              return (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={isSelected}
+                  key={tab.id}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg whitespace-nowrap transition-colors ${
+                    isSelected
+                      ? 'bg-white dark:bg-[#111D17] text-emerald-700 dark:text-[#00C471] shadow-sm'
+                      : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+                  }`}
+                >
+                  <Icon className="w-4 h-4" aria-hidden="true" />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
 
-        {/* Form Body: Scrollable */}
-        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-6 space-y-4 text-xs">
+        {/* Form Body: fills the fixed-height modal, scrolls without a visible bar */}
+        <form id="company-edit-form" role="tabpanel" onSubmit={handleSubmit} className="flex-1 overflow-y-auto no-scrollbar p-6 space-y-4 text-xs">
           {/* TAB 1: General Identity */}
           {activeTab === 'general' && (
             <div className="space-y-4">
@@ -529,7 +543,7 @@ export function CompanyProfileEditModal({
         </form>
 
         {/* Modal Footer Controls */}
-        <div className="p-6 border-t border-slate-100 dark:border-[#1A3125] bg-slate-50/50 dark:bg-[#0A110D] flex items-center justify-end gap-3">
+        <div className="px-6 py-4 border-t border-slate-100 dark:border-[#1A3125] bg-slate-50 dark:bg-[#13221B] flex items-center justify-end gap-3">
           <button
             type="button"
             onClick={onClose}
@@ -552,7 +566,7 @@ export function CompanyProfileEditModal({
             ) : (
               <>
                 <CheckCircle2 className="w-3.5 h-3.5" />
-                <span>Save Coordinates</span>
+                <span>Save Details</span>
               </>
             )}
           </button>

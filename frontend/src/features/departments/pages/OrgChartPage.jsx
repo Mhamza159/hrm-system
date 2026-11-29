@@ -79,7 +79,19 @@ export const OrgChartPage = () => {
     }
   };
 
-  const { tree = [], reportingChain = [], totalNodes = 0, stats = {} } = orgData;
+  const { tree: fullTree = [], reportingChain = [], totalNodes = 0, stats = {} } = orgData;
+
+  // Department filter replaces the chart in place: keep only that department's people, each
+  // re-attached under their nearest same-department manager (one chart, not one per branch)
+  const tree = useMemo(() => {
+    if (!selectedDept || selectedDept === 'ALL') return fullTree;
+    const prune = (nodes) =>
+      nodes.flatMap((n) => {
+        const children = prune(n.children || []);
+        return n.department === selectedDept ? [{ ...n, children, directReportsCount: children.length }] : children;
+      });
+    return prune(fullTree);
+  }, [fullTree, selectedDept]);
 
   // Build high-performance lookup map of all nodes in tree for instant complete retrieval
   const nodeMap = useMemo(() => {
@@ -105,9 +117,9 @@ export const OrgChartPage = () => {
         if (node.children?.length) extractDepts(node.children);
       });
     };
-    extractDepts(tree);
+    extractDepts(fullTree);
     return Array.from(deptSet).sort();
-  }, [tree]);
+  }, [fullTree]);
 
   // Real-time search matches and ancestral branch lighting
   const { searchMatchIds, searchAncestorIds } = useMemo(() => {
@@ -373,7 +385,12 @@ export const OrgChartPage = () => {
           if (m !== 'employee') setFocalEmployeeId(null);
         }}
         selectedDept={selectedDept}
-        onChangeDept={setSelectedDept}
+        onChangeDept={(dept) => {
+          setSelectedDept(dept);
+          setSelectedEmployee(null);
+          setHighlightedNodeId(null);
+          setPan({ x: 0, y: 20 });
+        }}
         departments={departments}
         statusFilter={statusFilter}
         onChangeStatus={setStatusFilter}
@@ -439,7 +456,7 @@ export const OrgChartPage = () => {
               transformOrigin: 'top center',
               transition: isDragging ? 'none' : 'transform 0.15s ease-out'
             }}
-            className="flex flex-col items-center gap-14 pt-8 pb-32"
+            className={`flex items-start gap-14 pt-8 pb-32 ${selectedDept !== 'ALL' ? 'flex-row justify-center' : 'flex-col items-center'}`}
           >
             {tree.map((rootNode) => (
               <OrgChartNode
@@ -459,7 +476,7 @@ export const OrgChartPage = () => {
         )}
 
         {/* Floating Navigation Controls HUD */}
-        <div className="absolute bottom-5 right-5 z-20">
+        <div className="absolute bottom-5 left-1/2 -translate-x-1/2 z-20 max-w-[calc(100%-2rem)]">
           <OrgChartCanvasControls
             zoom={zoom}
             onZoomIn={() => setZoom((prev) => Math.min(prev + 0.15, 2.0))}

@@ -141,7 +141,16 @@ describe('Module X1.6 — Ephemeral Signed File Streaming', { timeout: 30000 }, 
       expect(res.status).toBe(200);
       expect(res.body.success).toBe(true);
       expect(res.body.data.url).toContain('/api/v1/files/download?path=');
-      expect(res.body.data.expiresIn).toBe(300);
+      expect(res.body.data.expiresIn).toBe(3600);
+    });
+
+    it('X1.6-TEST: clamps an oversized expiresIn to the 1h ceiling', async () => {
+      const res = await request(app)
+        .get('/api/v1/files/signed-url')
+        .query({ path: relativeTestPath, expiresIn: 99999999 })
+        .set('Authorization', `Bearer ${authToken}`);
+      expect(res.status).toBe(200);
+      expect(res.body.data.expiresIn).toBe(3600);
     });
 
     it('X1.6-TEST: GET /api/v1/files/download streams file contents with valid signature', async () => {

@@ -11,6 +11,7 @@
     "test:watch": "vitest",
     "clean:test-dbs": "node src/scripts/cleanTestDbs.js",
     "clean:prod-db": "node src/scripts/cleanProductionDb.js",
+    "backup:restore": "node src/scripts/restoreBackup.js",
     "seed:roles": "node src/seed/roles.seed.js"
   },
   "dependencies": {

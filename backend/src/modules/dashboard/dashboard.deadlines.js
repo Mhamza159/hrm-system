@@ -27,7 +27,7 @@ export const getUpcomingDeadlines = async ({ team = null, days = 30, limit = 8 }
   const empScope = team ? { _id: { $in: team.teamEmployeeIds } } : {};
   const jobScope = team ? { departmentId: { $in: team.managedDeptIds } } : {};
   const projectScope = team
-    ? { $or: [{ managerId: team.managerEmpId }, { 'members.employeeId': { $in: team.teamEmployeeIds } }] }
+    ? { $or: [{ managerId: team.managerUserId }, { 'members.employeeId': { $in: team.teamEmployeeIds } }] }
     : {};
   const checklistScope = team ? { employeeId: { $in: team.teamEmployeeIds } } : {};
 

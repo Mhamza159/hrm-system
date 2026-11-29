@@ -421,7 +421,7 @@ describe('Module M12 — Face Recognition Attendance E2E Test Suite', () => {
         });
 
       expect(res.status).toBe(400);
-      expect(res.body.message).toMatch(/Face enrollment is not approved/i);
+      expect(res.body.message).toMatch(/enrollment (is required|is pending|was rejected)/i); // status-specific messages
     });
 
     it('should successfully clock in with matching face descriptor (distance < threshold)', async () => {

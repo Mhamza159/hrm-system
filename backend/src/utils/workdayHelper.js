@@ -129,16 +129,40 @@ export const calculateWorkingDaysInMonth = (
   effectiveWorkDays = DEFAULT_WORKING_DAYS,
   holidayDatesSet = new Set(),
   timeZone = 'Asia/Karachi'
+) =>
+  calculateWorkingDaysInRange(
+    new Date(Date.UTC(year, month - 1, 1)),
+    new Date(Date.UTC(year, month, 0)),
+    effectiveWorkDays,
+    holidayDatesSet,
+    timeZone
+  );
+
+/**
+ * Counts scheduled working days between two dates (inclusive, by UTC calendar day),
+ * excluding weekly offs and gazetted holidays. Used for custom payroll cycles (e.g. 26→25).
+ */
+export const calculateWorkingDaysInRange = (
+  startDate,
+  endDate,
+  effectiveWorkDays = DEFAULT_WORKING_DAYS,
+  holidayDatesSet = new Set(),
+  timeZone = 'Asia/Karachi'
 ) => {
-  const daysInMonth = new Date(year, month, 0).getDate();
   const activeDaysSet = new Set(normalizeWorkDays(effectiveWorkDays));
   const holidays = holidayDatesSet instanceof Set ? holidayDatesSet : new Set(holidayDatesSet);
+  const s = new Date(startDate);
+  const e = new Date(endDate);
 
   let workingDaysCount = 0;
 
-  for (let day = 1; day <= daysInMonth; day++) {
-    const dateKey = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-    const dayDate = new Date(Date.UTC(year, month - 1, day, 12, 0, 0));
+  for (
+    let cur = Date.UTC(s.getUTCFullYear(), s.getUTCMonth(), s.getUTCDate(), 12);
+    cur <= Date.UTC(e.getUTCFullYear(), e.getUTCMonth(), e.getUTCDate(), 12);
+    cur += 86400000
+  ) {
+    const dayDate = new Date(cur);
+    const dateKey = dayDate.toISOString().slice(0, 10);
 
     let dayName = '';
     try {

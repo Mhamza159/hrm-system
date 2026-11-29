@@ -460,7 +460,8 @@ describe('Module M12 Security & Hardening Suite (Doubt-Driven Stress Test)', () 
       expect(flaggedRecord).toBeDefined();
       expect(flaggedRecord.isFlagged).toBe(true);
       expect(flaggedRecord.flagReason).toBe('face_match_failed');
-      expect(flaggedRecord.snapshotUrl).toBe('data:image/jpeg;base64,spoofedsnapshot123');
+      // Snapshots are persisted to disk (not inlined base64) so the flagged record keeps evidence cheaply
+      expect(flaggedRecord.snapshotUrl).toMatch(/^\/uploads\/attendance\/punch_/);
       expect(flaggedRecord.confidenceDistance).toBeGreaterThan(0.50);
     });
 

@@ -232,11 +232,15 @@ describe('Recruitment & ATS Enhancements (US1 - US6)', () => {
     expect(deleteRes.status).toBe(200);
     expect(deleteRes.body.success).toBe(true);
 
-    // Verify soft-deleted from active list
+    // Delete = archive (commit 203d383): the record stays viewable/restorable but leaves the active list
     const getRes = await request(app)
       .get(`/api/v1/recruitment/jobs/${createdJobId}`)
       .set('Authorization', `Bearer ${hrManagerToken}`);
-    expect(getRes.status).toBe(404);
+    expect(getRes.status).toBe(200);
+    expect(getRes.body.data.isDeleted).toBe(true);
+
+    const archived = await Job.findById(createdJobId).lean();
+    expect(archived.isDeleted).toBe(true);
   });
 
   // =========================================================================

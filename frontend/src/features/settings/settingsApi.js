@@ -101,6 +101,25 @@ export const settingsApi = baseApi.injectEndpoints({
     getPublicPolicies: builder.query({
       query: () => '/settings/public-policies',
       providesTags: ['Policies']
+    }),
+
+    // Email & WhatsApp delivery credentials (Super Admin; secrets are masked server-side)
+    getDeliveryChannels: builder.query({
+      query: () => '/settings/integrations/delivery',
+      providesTags: [{ type: 'Settings', id: 'deliveryChannels' }]
+    }),
+
+    updateDeliveryChannels: builder.mutation({
+      query: (body) => ({ url: '/settings/integrations/delivery', method: 'PUT', body }),
+      invalidatesTags: [{ type: 'Settings', id: 'deliveryChannels' }]
+    }),
+
+    testEmailDelivery: builder.mutation({
+      query: (body) => ({ url: '/settings/integrations/delivery/test-email', method: 'POST', body })
+    }),
+
+    testWhatsAppDelivery: builder.mutation({
+      query: (body) => ({ url: '/settings/integrations/delivery/test-whatsapp', method: 'POST', body })
     })
   })
 });
@@ -116,5 +135,9 @@ export const {
   useTriggerBackupMutation,
   useVerifyBackupIntegrityMutation,
   useGetPublicBrandingQuery,
-  useGetPublicPoliciesQuery
+  useGetPublicPoliciesQuery,
+  useGetDeliveryChannelsQuery,
+  useUpdateDeliveryChannelsMutation,
+  useTestEmailDeliveryMutation,
+  useTestWhatsAppDeliveryMutation
 } = settingsApi;

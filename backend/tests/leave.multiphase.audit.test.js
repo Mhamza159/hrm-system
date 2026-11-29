@@ -3,7 +3,7 @@
  * @description Integration Tests for Two-Phase Leave Approval, Applicant Audit Dossier, and HR Notification Workflow.
  */
 
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import request from 'supertest';
 import mongoose from 'mongoose';
 import jwt from 'jsonwebtoken';
@@ -270,29 +270,45 @@ describe('Module M6 — Multi-Phase Leave Workflow & Applicant Audit (Slice 6.7-
     });
 
     it('Rule 1 & 3: User CAN apply for 1st half leave today when they have NOT punched attendance', async () => {
-      const todayStr = new Date().toISOString().split('T')[0];
+      // "Today" must be a working day or the API correctly rejects it as weekend-only, and it must not
+      // overlap test 1's leave (real today +2..+5). Pin the clock (Date only, real timers) to the first
+      // Wednesday at least 8 days out, 08:00 PKT.
+      // shortcut: assumes no gazetted holiday on that Wednesday in the test DB; seed one there and this needs a skip-ahead.
+      const pinned = new Date();
+      pinned.setUTCDate(pinned.getUTCDate() + 8);
+      pinned.setUTCDate(pinned.getUTCDate() + ((3 - pinned.getUTCDay() + 7) % 7));
+      pinned.setUTCHours(3, 0, 0, 0);
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(pinned);
+      try {
+        const todayStr = new Date().toISOString().split('T')[0];
+        // Token signed at the pinned time so its expiry is checked against the same clock
+        const token = jwt.sign({ userId: employeeUser._id, email: employeeUser.email }, env.JWT_ACCESS_SECRET, { expiresIn: '1h' });
 
-      // Ensure no attendance record exists for applicantEmp today
-      const todayUtc = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate()));
-      await Attendance.deleteOne({ employeeId: applicantEmp._id, date: todayUtc });
+        // Ensure no attendance record exists for applicantEmp today
+        const todayUtc = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate()));
+        await Attendance.deleteOne({ employeeId: applicantEmp._id, date: todayUtc });
 
-      const res = await request(app)
-        .post('/api/v1/leaves')
-        .set('Authorization', `Bearer ${employeeToken}`)
-        .send({
-          leaveTypeId: annualType._id,
-          startDate: todayStr,
-          endDate: todayStr,
-          halfDay: 'first_half',
-          reason: 'Personal morning work, applying 1st half before clock in'
-        });
+        const res = await request(app)
+          .post('/api/v1/leaves')
+          .set('Authorization', `Bearer ${token}`)
+          .send({
+            leaveTypeId: annualType._id,
+            startDate: todayStr,
+            endDate: todayStr,
+            halfDay: 'first_half',
+            reason: 'Personal morning work, applying 1st half before clock in'
+          });
 
-      expect(res.status).toBe(201);
-      expect(res.body.data.halfDay).toBe('first_half');
-      expect(res.body.data.days).toBe(0.5);
+        expect(res.status).toBe(201);
+        expect(res.body.data.halfDay).toBe('first_half');
+        expect(res.body.data.days).toBe(0.5);
 
-      // Clean up for next test
-      await Leave.deleteOne({ _id: res.body.data._id });
+        // Clean up for next test
+        await Leave.deleteOne({ _id: res.body.data._id });
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it('Rule 1: 1st half leave for today is REJECTED if user has already punched attendance', async () => {

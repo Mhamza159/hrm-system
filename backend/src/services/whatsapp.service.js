@@ -11,6 +11,11 @@
  */
 
 import { env } from '../config/env.js';
+import { getDeliveryConfig } from '../modules/settings/deliveryChannels.service.js';
+
+// WhatsApp template parameters reject newlines/tabs and >4 consecutive spaces; cap at 1024 chars
+export const toTemplateParam = (text = '') =>
+  String(text).replace(/\s*[\r\n\t]+\s*/g, ' · ').replace(/ {4,}/g, '   ').trim().slice(0, 1024);
 
 class WhatsAppService {
   constructor() {
@@ -59,6 +64,26 @@ class WhatsAppService {
    * @param {Array} [options.templateData] - Template parameter components
    * @returns {Promise<{ success: boolean, messageId?: string, formattedPhone: string, error?: string }>}
    */
+  /**
+   * Credentials: Settings → Email & WhatsApp API first, then server .env, else null (mock mode).
+   */
+  async resolveCredentials() {
+    const w = (await getDeliveryConfig().catch(() => ({})))?.whatsapp || {};
+    if (w.enabled && w.phoneNumberId && w.accessToken) {
+      return { token: w.accessToken, phoneId: w.phoneNumberId, templateName: w.templateName || '', templateLanguage: w.templateLanguage || 'en', source: 'settings' };
+    }
+    if (this.token && this.phoneId) {
+      return {
+        token: this.token,
+        phoneId: this.phoneId,
+        templateName: process.env.WHATSAPP_TEMPLATE_NAME || '',
+        templateLanguage: process.env.WHATSAPP_TEMPLATE_LANG || 'en',
+        source: 'environment'
+      };
+    }
+    return null;
+  }
+
   async sendWhatsAppMessage({ to, message, templateName, templateData = [] }) {
     const formattedPhone = this.formatPhoneNumber(to);
 
@@ -70,18 +95,26 @@ class WhatsAppService {
       };
     }
 
+    const creds = await this.resolveCredentials();
+
     // If Cloud API credentials are configured, execute external HTTPS dispatch
-    if (this.token && this.phoneId) {
+    if (creds) {
+      // Business-initiated messages outside the 24h service window must use an approved template;
+      // the alert text goes into the template's single body variable {{1}}.
+      const effectiveTemplate = templateName || creds.templateName;
+      const effectiveData = templateName
+        ? templateData
+        : [{ type: 'body', parameters: [{ type: 'text', text: toTemplateParam(message) }] }];
       try {
-        const payload = templateName
+        const payload = effectiveTemplate
           ? {
               messaging_product: 'whatsapp',
               to: formattedPhone.replace('+', ''),
               type: 'template',
               template: {
-                name: templateName,
-                language: { code: 'en' },
-                components: templateData
+                name: effectiveTemplate,
+                language: { code: creds.templateLanguage || 'en' },
+                components: effectiveData
               }
             }
           : {
@@ -92,11 +125,11 @@ class WhatsAppService {
               text: { preview_url: false, body: message }
             };
 
-        const res = await fetch(`${this.apiUrl}/${this.phoneId}/messages`, {
+        const res = await fetch(`${this.apiUrl}/${creds.phoneId}/messages`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${this.token}`
+            Authorization: `Bearer ${creds.token}`
           },
           body: JSON.stringify(payload)
         });
@@ -109,7 +142,9 @@ class WhatsAppService {
         return {
           success: true,
           messageId: data.messages?.[0]?.id || `wa-${Date.now()}`,
-          formattedPhone
+          formattedPhone,
+          source: creds.source,
+          mode: effectiveTemplate ? 'template' : 'text'
         };
       } catch (err) {
         console.error('[WhatsAppService] API dispatch error:', err.message);
@@ -125,6 +160,7 @@ class WhatsAppService {
     console.log(`📱 [MOCK WHATSAPP SANDBOX] To: ${formattedPhone} | Message: ${message}`);
     return {
       success: true,
+      mock: true, // nothing configured: logged only, not delivered
       messageId: `wa-mock-${Date.now()}`,
       formattedPhone
     };

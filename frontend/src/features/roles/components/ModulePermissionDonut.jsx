@@ -20,29 +20,29 @@ const CATEGORY_CONFIGS = [
     key: 'time_attendance',
     label: 'Time & Leaves',
     modules: ['attendance', 'shift', 'wfh', 'leave', 'holiday'],
-    color: '#10B981',
-    lightColor: 'text-[#10B981]'
+    color: '#3B82F6',
+    lightColor: 'text-[#3B82F6]'
   },
   {
     key: 'payroll_finance',
     label: 'Payroll & Loans',
     modules: ['payroll', 'loan', 'salary_structure', 'expense'],
-    color: '#14B8A6',
-    lightColor: 'text-[#14B8A6]'
+    color: '#F59E0B',
+    lightColor: 'text-[#F59E0B]'
   },
   {
     key: 'talent_operations',
     label: 'Talent & Assets',
     modules: ['recruitment', 'job', 'candidate', 'interview', 'performance', 'asset'],
-    color: '#06B6D4',
-    lightColor: 'text-[#06B6D4]'
+    color: '#8B5CF6',
+    lightColor: 'text-[#8B5CF6]'
   },
   {
     key: 'governance',
     label: 'Governance & Comms',
     modules: ['policy', 'announcement', 'notification', 'audit', 'settings', 'reports'],
-    color: '#6366F1',
-    lightColor: 'text-[#6366F1]'
+    color: '#06B6D4',
+    lightColor: 'text-[#06B6D4]'
   }
 ];
 

@@ -368,7 +368,9 @@ describe('Module M5 — Attendance & Shifts Integration Test Suite', { timeout: 
 
   // 5.14-TEST: Month Lock
   it('5.14-TEST: Lock monthly attendance blocks subsequent mutations with 423', async () => {
-    const currentMonth = new Date().toISOString().slice(0, 7);
+    // WFH needs 1-day advance notice; +2 days stays valid across the PKT/UTC offset and month-end
+    const advanceDate = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+    const currentMonth = advanceDate.slice(0, 7);
 
     // Lock month
     const lockRes = await request(app)
@@ -386,7 +388,7 @@ describe('Module M5 — Attendance & Shifts Integration Test Suite', { timeout: 
       .post('/api/v1/attendance/wfh')
       .set('Authorization', `Bearer ${employeeToken}`)
       .send({
-        date: new Date().toISOString().split('T')[0],
+        date: advanceDate,
         reason: 'Cannot apply on locked month'
       });
 

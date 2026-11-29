@@ -4,6 +4,7 @@
  */
 
 import { z } from 'zod';
+import { NOTIFICATION_CATEGORIES } from '../../utils/notificationCategories.js';
 
 export const getNotificationsQuerySchema = z.object({
   query: z.object({
@@ -18,27 +19,12 @@ export const getNotificationsQuerySchema = z.object({
   })
 });
 
+const channelPrefSchema = z.object({
+  inApp: z.boolean().optional(),
+  email: z.boolean().optional(),
+  whatsapp: z.boolean().optional()
+}).optional();
+
 export const updatePreferencesSchema = z.object({
-  body: z.object({
-    attendance: z.object({
-      inApp: z.boolean().optional(),
-      email: z.boolean().optional(),
-      whatsapp: z.boolean().optional()
-    }).optional(),
-    leave: z.object({
-      inApp: z.boolean().optional(),
-      email: z.boolean().optional(),
-      whatsapp: z.boolean().optional()
-    }).optional(),
-    payroll: z.object({
-      inApp: z.boolean().optional(),
-      email: z.boolean().optional(),
-      whatsapp: z.boolean().optional()
-    }).optional(),
-    announcement: z.object({
-      inApp: z.boolean().optional(),
-      email: z.boolean().optional(),
-      whatsapp: z.boolean().optional()
-    }).optional()
-  }).passthrough()
+  body: z.object(Object.fromEntries(NOTIFICATION_CATEGORIES.map((key) => [key, channelPrefSchema])))
 });

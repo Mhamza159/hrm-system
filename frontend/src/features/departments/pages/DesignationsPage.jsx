@@ -32,6 +32,7 @@ import {
   BarChart3
 } from 'lucide-react';
 import { PageHeader } from '../../../components/common/PageHeader.jsx';
+import { BackButton } from '../../../components/common/BackButton.jsx';
 import { DataTable } from '../../../components/common/DataTable.jsx';
 import { StatusBadge } from '../../../components/common/StatusBadge.jsx';
 import { Can } from '../../../components/common/Can.jsx';
@@ -526,6 +527,7 @@ export function DesignationsPage() {
   return (
     <div className="space-y-5">
       {/* Page Header */}
+      <BackButton />
       <PageHeader
         title="Job Designations & Grade Tiers"
         subtitle="Manage corporate titles, grade seniority levels, employee allocations, and archival records."

@@ -18,7 +18,6 @@ import {
   Briefcase,
   Users,
   RotateCcw,
-  Sparkles,
   GitBranch,
   ShieldAlert
 } from 'lucide-react';
@@ -47,8 +46,7 @@ export const OrgChartFilterBar = ({
           {[
             { id: 'company', label: 'Company Wide', icon: GitBranch, desc: 'Full corporate hierarchy' },
             { id: 'department', label: 'Department View', icon: Building, desc: 'Units & department heads' },
-            { id: 'team', label: 'My Team', icon: Users, desc: 'Direct reporting lines' },
-            { id: 'employee', label: 'Focal 360°', icon: Sparkles, desc: 'Manager, peers & reports' }
+            { id: 'team', label: 'My Team', icon: Users, desc: 'Direct reporting lines' }
           ].map((mode) => {
             const Icon = mode.icon;
             const isActive = viewMode === mode.id;

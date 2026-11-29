@@ -22,6 +22,7 @@ import {
   Globe
 } from 'lucide-react';
 import { PageHeader } from '../../../components/common/PageHeader.jsx';
+import { BackButton } from '../../../components/common/BackButton.jsx';
 import { DataTable } from '../../../components/common/DataTable.jsx';
 import { StatusBadge } from '../../../components/common/StatusBadge.jsx';
 import { RoleBadge } from '../../../components/common/RoleBadge.jsx';
@@ -320,6 +321,7 @@ export default function LoginHistoryPage() {
   return (
     <div className="space-y-6">
       {/* Page Header */}
+      <BackButton />
       <PageHeader
         title={canViewAll ? 'Authentication Audit Log' : 'My Login Activity & Security'}
         description={

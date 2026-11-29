@@ -23,6 +23,7 @@ import {
   ChevronRight
 } from 'lucide-react';
 import { PageHeader } from '../../../components/common/PageHeader.jsx';
+import { BackButton } from '../../../components/common/BackButton.jsx';
 import { Can } from '../../../components/common/Can.jsx';
 import {
   useGetRolesQuery,
@@ -162,6 +163,8 @@ export default function RolesListPage() {
 
   return (
     <div className="space-y-6">
+      <BackButton />
+
       {/* 1. Page Header */}
       <PageHeader
         title="Roles & Access Governance"

@@ -366,7 +366,7 @@ describe('Phase 42 Plan 42-04: Task & Subtask Lifecycle, Cascading Progress & Ap
 
       expect(res.status).toBe(200);
       expect(res.body.data.status).toBe('in_review');
-      expect(res.body.data.approvalNotes).toContain('Completed KMS key rotation');
+      expect(res.body.data.submissionNotes).toContain('Completed KMS key rotation');
     });
 
     it('manager reviews and approves task, transitioning it to completed with audit metadata', async () => {

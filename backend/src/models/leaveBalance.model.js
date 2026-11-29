@@ -42,6 +42,11 @@ const singleCategoryBalanceSchema = new mongoose.Schema(
       type: Number,
       min: 0,
       default: 0
+    },
+    // Set when an admin manually overrides allocatedDays; quota reconciliation then leaves it alone
+    allocationOverridden: {
+      type: Boolean,
+      default: false
     }
   },
   { _id: false }

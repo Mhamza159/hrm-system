@@ -13,7 +13,6 @@ import { useDispatch } from "react-redux";
 import { CalendarDays, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "../../components/common/PageHeader.jsx";
-import { RoleBadge } from "../../components/common/RoleBadge.jsx";
 import { useAuth } from "../../hooks/useAuth.js";
 import { getUserDisplayName } from "../../lib/formatters.js";
 import { useSmartPolling } from "../../hooks/useSmartPolling.js";
@@ -100,6 +99,8 @@ export default function DashboardPage() {
         <PageHeader
           title={`Welcome back, ${userName} 👋`}
           description="Here's your live operational overview and daily updates."
+          // DateClockCapsule below is the dashboard's clock; PageHeader's own would duplicate it
+          showClock={false}
           actions={
             <div className="flex flex-wrap items-center gap-3">
               <DateClockCapsule />

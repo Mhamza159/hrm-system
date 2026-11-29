@@ -38,14 +38,16 @@ export async function verifyRestorePipeline() {
   const TargetUser = targetConn.model('User', User.schema);
   const TargetDept = targetConn.model('Department', Department.schema);
 
+  // Raw driver inserts: a restore must be byte-faithful. Model.insertMany re-validates against the
+  // current schema and, with ordered:false, silently drops legacy documents that no longer validate.
   if (sourceRoles.length > 0) {
-    await TargetRole.insertMany(sourceRoles, { ordered: false });
+    await TargetRole.collection.insertMany(sourceRoles);
   }
   if (sourceUsers.length > 0) {
-    await TargetUser.insertMany(sourceUsers, { ordered: false });
+    await TargetUser.collection.insertMany(sourceUsers);
   }
   if (sourceDepts.length > 0) {
-    await TargetDept.insertMany(sourceDepts, { ordered: false });
+    await TargetDept.collection.insertMany(sourceDepts);
   }
 
   // Step 3: Count and Integrity Verification

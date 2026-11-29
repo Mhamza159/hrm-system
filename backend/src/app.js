@@ -7,7 +7,7 @@
  * - Middleware Order:
  *   1. helmet(): Configures secure HTTP response headers against clickjacking and MIME-sniffing.
  *   2. cors(): Restricts requests strictly to CLIENT_URL with credentials (cookies) enabled.
- *   3. parsers: JSON & urlencoded limits capped at 16kb to prevent payload memory exhaustion.
+ *   3. parsers: /api/v1/auth capped at 16kb (unauthenticated); other JSON at 50mb for base64 document/photo payloads.
  *   4. cookieParser(): Extracts signed/httpOnly cookies (such as refreshToken).
  *   5. /health: Standard container liveness & monitoring probe.
  *   6. /api/v1/*: Module domain routes.
@@ -116,7 +116,10 @@ app.use(
   })
 );
 
-// 3. Body parsers with defensive size caps
+// 3. Body parsers with defensive size caps.
+// Unauthenticated auth endpoints (login, OTP, reset) never need large bodies: cap them at 16kb
+// so anonymous callers can't make the server buffer huge payloads. The parser that runs first wins.
+app.use('/api/v1/auth', express.json({ limit: '16kb' }));
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 

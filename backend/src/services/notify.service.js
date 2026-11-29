@@ -23,6 +23,8 @@ import { User } from '../models/user.model.js';
 import { emitToUser } from './socket.service.js';
 import { queueService } from './queue.service.js';
 import { whatsappService } from './whatsapp.service.js';
+import { composeWhatsAppMessage } from './template.service.js';
+import { resolveNotificationCategory } from '../utils/notificationCategories.js';
 import { SettingService } from '../modules/settings/setting.service.js';
 
 // Module mapping for alias normalization across 16 domains
@@ -63,6 +65,7 @@ const MODULE_MAP = {
   feedback: 'feedback',
   grievance: 'feedback',
   chat: 'chat',
+  chatbot: 'chat',
   attrition: 'attrition',
   report: 'reports',
   reports: 'reports',
@@ -73,6 +76,7 @@ const MODULE_MAP = {
   system: 'system',
   security: 'system'
 };
+
 
 // Phase 41: Real-time RTK Query tag mapping for automated client cache synchronization
 const MODULE_TAGS_MAP = {
@@ -169,7 +173,8 @@ export const notify = async (userIds, payload) => {
       body = targetPayload.message,
       link = null,
       metadata = {},
-      channels = ['inApp', 'email', 'whatsapp']
+      channels = ['inApp', 'email', 'whatsapp'],
+      emailTemplate = null // optional { key, vars } → Settings → Template Studio
     } = targetPayload;
 
     const normalizedType = MODULE_MAP[type?.toLowerCase()] || type?.toLowerCase() || 'system';
@@ -182,6 +187,9 @@ export const notify = async (userIds, payload) => {
       throw new Error('Notification requires both title and body content');
     }
 
+    // Preference category shared by the admin matrix and each user's own preferences
+    const category = resolveNotificationCategory(rawModule, type, normalizedModule, normalizedType);
+
     // 2. Resolve Admin Channel Configuration (System-wide method selection)
     let adminChannels = { inApp: true, email: true, whatsapp: false };
     try {
@@ -191,10 +199,10 @@ export const notify = async (userIds, payload) => {
           const globalChannels = adminNotifSetting.channels || { inApp: true, email: true, whatsapp: false };
 
           let targetConfig = null;
-          if (normalizedModule === 'announcements' && adminNotifSetting.announcements) {
+          if (category === 'announcement' && adminNotifSetting.announcements) {
             targetConfig = adminNotifSetting.announcements;
-          } else if (normalizedModule && adminNotifSetting.categories?.[normalizedModule]) {
-            targetConfig = adminNotifSetting.categories[normalizedModule];
+          } else if (category && adminNotifSetting.categories?.[category]) {
+            targetConfig = adminNotifSetting.categories[category];
           }
 
           adminChannels = {
@@ -212,10 +220,31 @@ export const notify = async (userIds, payload) => {
     const effectiveEmail = channels.includes('email') && adminChannels.email === true;
     const effectiveWhatsapp = channels.includes('whatsapp') && adminChannels.whatsapp === true;
 
+    // Recipients' own channel preferences (Notifications → Preferences page)
+    let users = [];
+    if (effectiveInApp || effectiveEmail || effectiveWhatsapp) {
+      try {
+        const userQuery = User.find(
+          { _id: { $in: uniqueIds } },
+          'name email phone notificationPrefs employeeId'
+        );
+        if (typeof userQuery.populate === 'function') {
+          userQuery.populate('employeeId', 'name phone');
+        }
+        users = (await userQuery.lean()) || [];
+      } catch (prefErr) {
+        console.warn(`[notify.service] User preferences lookup warning: ${prefErr.message}`);
+      }
+    }
+    const prefsOf = (u) => (category && u?.notificationPrefs?.[category]) || {};
+    const userById = new Map(users.map((u) => [u._id.toString(), u]));
+
     // 3. In-App Notification Storage & Real-Time WebSocket Emission
     let savedNotifications = [];
-    if (effectiveInApp) {
-      const documentsToInsert = uniqueIds.map((uid) => ({
+    // Unknown users keep receiving (no prefs to honour); a user who switched in-app off is skipped
+    const inAppIds = uniqueIds.filter((uid) => prefsOf(userById.get(uid)).inApp !== false);
+    if (effectiveInApp && inAppIds.length > 0) {
+      const documentsToInsert = inAppIds.map((uid) => ({
         userId: new mongoose.Types.ObjectId(uid),
         type: normalizedType,
         module: normalizedModule,
@@ -261,54 +290,37 @@ export const notify = async (userIds, payload) => {
 
     // 4. Asynchronous Email & WhatsApp Delivery
     if (effectiveEmail || effectiveWhatsapp) {
-      const userQuery = User.find(
-        { _id: { $in: uniqueIds } },
-        'name email phone notificationPrefs employeeId'
-      );
-      if (typeof userQuery.populate === 'function') {
-        userQuery.populate('employeeId', 'name phone');
+      for (const u of users) {
+        const prefs = prefsOf(u);
+
+        const employeeName = u.employeeId?.name || u.name || 'Team Member';
+        const employeePhone = u.employeeId?.phone || u.phone;
+
+        // Email Channel Dispatch
+        if (effectiveEmail && prefs.email !== false && u.email) {
+          queueService.addNotificationEmailJob({
+            to: u.email,
+            employeeName,
+            actionTitle: title,
+            details: body,
+            link,
+            emailTemplate
+          }).catch((qErr) => {
+            console.warn(`[notify.service] Email job queueing error for ${u.email}: ${qErr.message}`);
+          });
+        }
+
+        // WhatsApp Channel Dispatch
+        // WhatsApp is opt-in per category (the preferences page defaults it OFF), unlike in-app/email
+        if (effectiveWhatsapp && prefs.whatsapp === true && employeePhone) {
+          // Settings → Template Studio ("whatsappAlert") wording
+          composeWhatsAppMessage({ name: employeeName, title, details: body })
+            .then((message) => whatsappService.sendWhatsAppMessage({ to: employeePhone, message }))
+            .catch((wErr) => {
+              console.warn(`[notify.service] WhatsApp dispatch error for ${employeePhone}: ${wErr.message}`);
+            });
+        }
       }
-
-      userQuery
-        .lean()
-        .then((users) => {
-          for (const u of users) {
-            const prefs = u.notificationPrefs?.[normalizedModule] ||
-              u.notificationPrefs?.[normalizedType] || {
-              email: true,
-              whatsapp: true
-            };
-
-            const employeeName = u.employeeId?.name || u.name || 'Team Member';
-            const employeePhone = u.employeeId?.phone || u.phone;
-
-            // Email Channel Dispatch
-            if (effectiveEmail && prefs.email !== false && u.email) {
-              queueService.addNotificationEmailJob({
-                to: u.email,
-                employeeName,
-                actionTitle: title,
-                details: body,
-                link
-              }).catch((qErr) => {
-                console.warn(`[notify.service] Email job queueing error for ${u.email}: ${qErr.message}`);
-              });
-            }
-
-            // WhatsApp Channel Dispatch
-            if (effectiveWhatsapp && prefs.whatsapp !== false && employeePhone) {
-              whatsappService.sendWhatsAppMessage({
-                to: employeePhone,
-                message: `${title}: ${body}`
-              }).catch((wErr) => {
-                console.warn(`[notify.service] WhatsApp dispatch error for ${employeePhone}: ${wErr.message}`);
-              });
-            }
-          }
-        })
-        .catch((prefErr) => {
-          console.warn(`[notify.service] User preferences lookup warning: ${prefErr.message}`);
-        });
     }
 
     return {

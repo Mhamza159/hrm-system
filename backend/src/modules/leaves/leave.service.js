@@ -15,7 +15,7 @@ import { Employee } from '../../models/employee.model.js';
 import { Attendance } from '../../models/attendance.model.js';
 import { Delegation } from '../../models/delegation.model.js';
 import { LeaveEncashment } from '../../models/leaveEncashment.model.js';
-import { SettingService } from '../settings/setting.service.js';
+import { SettingService, DEFAULT_SETTINGS } from '../settings/setting.service.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { recordAuditLog } from '../../services/audit.service.js';
 import { notify } from '../../services/notify.service.js';
@@ -26,6 +26,7 @@ import { checkApprovalLimit } from '../../utils/approvalLimit.js';
 import ExcelJS from 'exceljs';
 import { calculateDeductibleDays } from './leaveCalculator.js';
 import {
+  assertSuperAdminIfApplicantIsHR,
   assertSuperAdminIfApplicantIsManagerOrHR,
   isApplicantManagerOrHR,
   notifySuperAdmins
@@ -71,6 +72,14 @@ export const isUserAdminOrHR = (user) => {
 export const normalizeToUtcMidnight = (dateInput) => {
   const d = new Date(dateInput);
   return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 0, 0, 0, 0));
+};
+
+// "{{date}}" for leave email templates, e.g. "3 Dec 2026" or "3 Dec 2026 – 5 Dec 2026"
+const leaveDateLabel = (leave) => {
+  const fmt = (d) => new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+  const start = fmt(leave.startDate);
+  const end = fmt(leave.endDate || leave.startDate);
+  return start === end ? start : `${start} – ${end}`;
 };
 
 /**
@@ -616,7 +625,8 @@ export const reconcileEmployeeLeaveBalance = async (employeeId, year = new Date(
     const matchedType = eligibleTypeMap.get(typeIdStr);
 
     if (matchedType) {
-      if (cat.allocatedDays !== matchedType.daysPerYear) {
+      // Keep the leave type's quota in sync, except where an admin set this category's quota by hand
+      if (!cat.allocationOverridden && cat.allocatedDays !== matchedType.daysPerYear) {
         cat.allocatedDays = matchedType.daysPerYear;
         isDirty = true;
       }
@@ -712,7 +722,7 @@ export const syncAllEmployeesLeaveBalances = async (year = new Date().getUTCFull
       const matchedType = eligibleTypeMap.get(typeIdStr);
 
       if (matchedType) {
-        if (cat.allocatedDays !== matchedType.daysPerYear) {
+        if (!cat.allocationOverridden && cat.allocatedDays !== matchedType.daysPerYear) {
           cat.allocatedDays = matchedType.daysPerYear;
           isDirty = true;
         }
@@ -1252,9 +1262,14 @@ export const buildApprovalChain = async (employee, netDays) => {
     }
   }
 
-  // If structured approvalChains are configured in leavePolicy, evaluate dynamic tiers
-  if (Array.isArray(leavePolicy.approvalChains) && leavePolicy.approvalChains.length > 0) {
-    const sortedTiers = [...leavePolicy.approvalChains].sort((a, b) => a.tier - b.tier);
+  // Tiers come from Settings > Leave Policy; until that is saved, use the same defaults the settings screen shows
+  const configuredTiers =
+    Array.isArray(leavePolicy.approvalChains) && leavePolicy.approvalChains.length > 0
+      ? leavePolicy.approvalChains
+      : DEFAULT_SETTINGS.leavePolicy.approvalChains;
+
+  if (configuredTiers.length > 0) {
+    const sortedTiers = [...configuredTiers].sort((a, b) => a.tier - b.tier);
     let stepNumber = 1;
 
     for (const tierDef of sortedTiers) {
@@ -1265,7 +1280,8 @@ export const buildApprovalChain = async (employee, netDays) => {
       }
 
       const approverRole = tierDef.role || 'Department Manager';
-      const approverId = (stepNumber === 1 && approverRole === 'Department Manager') ? level1ApproverUserId : null;
+      // The applicant's own line manager owns the Department Manager tier wherever it sits in the chain
+      const approverId = approverRole === 'Department Manager' ? level1ApproverUserId : null;
 
       approvalChain.push({
         step: stepNumber,
@@ -1372,24 +1388,20 @@ export const getPendingApprovals = async (user, query = {}) => {
     filter.status = statusParam;
   }
 
-  if (statusParam === 'pending') {
-    if (!isSuperAdmin && !isHR) {
-      // Department manager / team lead: view direct approvals or unassigned department queue where step is currently pending
-      filter.$or = [
-        { approvalChain: { $elemMatch: { approverId: { $in: authorizedUserIds }, status: 'pending' } } },
-        { approvalChain: { $elemMatch: { approverId: null, approverRole: 'Department Manager', status: 'pending' } } }
-      ];
-    } else if (isHR && !isSuperAdmin) {
-      // HR Manager: only view leaves where HR review stage has arrived:
-      // 1) Step 1 Dept Manager is approved AND Step 2 HR Manager is pending
-      // 2) OR Step 1 is HR Manager directly and is pending
-      // 3) OR HR user is also the direct manager for Step 1
-      filter.$or = [
-        { 'approvalChain.0.status': 'approved', 'approvalChain.1.approverRole': 'HR Manager', 'approvalChain.1.status': 'pending' },
-        { 'approvalChain.0.approverRole': 'HR Manager', 'approvalChain.0.status': 'pending' },
-        { approvalChain: { $elemMatch: { step: 1, approverId: { $in: authorizedUserIds }, status: 'pending' } } }
-      ];
-    }
+  if (statusParam === 'pending' && !isSuperAdmin) {
+    // A leave belongs in the queue only when its CURRENT step (first pending one) is this user's turn,
+    // wherever that step sits in the configured chain.
+    const currentStep = {
+      $arrayElemAt: [{ $filter: { input: '$approvalChain', as: 's', cond: { $eq: ['$$s.status', 'pending'] } } }, 0]
+    };
+    const mine = { $in: ['$$cur.approverId', authorizedUserIds] };
+    const unassignedManagerStep = {
+      $and: [{ $eq: [{ $ifNull: ['$$cur.approverId', null] }, null] }, { $eq: ['$$cur.approverRole', 'Department Manager'] }]
+    };
+    const turn = isHR
+      ? { $or: [mine, { $eq: ['$$cur.approverRole', 'HR Manager'] }] }
+      : { $or: [mine, unassignedManagerStep] };
+    filter.$expr = { $let: { vars: { cur: currentStep }, in: turn } };
   } else {
     // Non-pending status (history / all / approved / rejected):
     // Dept managers see their subordinates and any leaves in their approval/decision trail
@@ -1588,7 +1600,12 @@ export const decideLeave = async (leaveId, action, reason, user) => {
         type: 'leave',
         title: 'Leave Request Rejected',
         body: `Your leave application for ${leave.days} day(s) was rejected. Reason: ${reason.trim()}`,
-        link: '/leaves/my'
+        link: '/leaves/my',
+        emailTemplate: {
+          key: 'leaveApproval',
+          requireTag: 'status',
+          vars: { status: 'rejected', date: leaveDateLabel(leave), reason: reason.trim() }
+        }
       }).catch((err) => console.error('[Notification Error]', err.message));
     }
   } else if (action === 'approve') {
@@ -1629,7 +1646,11 @@ export const decideLeave = async (leaveId, action, reason, user) => {
           type: 'leave',
           title: 'Leave Request Approved',
           body: `Your leave request for ${leave.days} day(s) starting ${leave.startDate.toISOString().split('T')[0]} has been approved.`,
-          link: '/leaves/my'
+          link: '/leaves/my',
+          emailTemplate: {
+            key: 'leaveApproval',
+            vars: { status: 'approved', date: leaveDateLabel(leave), reason: leave.decisionReason || '' }
+          }
         }).catch((err) => console.error('[Notification Error]', err.message));
       }
     } else {
@@ -2182,7 +2203,10 @@ export const adjustLeaveBalance = async (id, { balances: updatedCategories, over
     );
 
     if (existing) {
-      if (upd.allocatedDays !== undefined) existing.allocatedDays = upd.allocatedDays;
+      if (upd.allocatedDays !== undefined) {
+        existing.allocatedDays = upd.allocatedDays;
+        existing.allocationOverridden = true;
+      }
       if (upd.carriedForwardDays !== undefined) existing.carriedForwardDays = upd.carriedForwardDays;
       if (upd.usedDays !== undefined) existing.usedDays = upd.usedDays;
       if (upd.pendingDays !== undefined) existing.pendingDays = upd.pendingDays;
@@ -2194,7 +2218,8 @@ export const adjustLeaveBalance = async (id, { balances: updatedCategories, over
         carriedForwardDays: upd.carriedForwardDays || 0,
         usedDays: upd.usedDays || 0,
         pendingDays: upd.pendingDays || 0,
-        encashedDays: upd.encashedDays || 0
+        encashedDays: upd.encashedDays || 0,
+        allocationOverridden: upd.allocatedDays !== undefined
       });
     }
   }

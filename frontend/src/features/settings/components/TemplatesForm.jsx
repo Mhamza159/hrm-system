@@ -35,7 +35,7 @@ const CANONICAL_DEFAULTS = {
   },
   leaveApproval: {
     subject: 'Leave Request Update — {{company}}',
-    body: 'Dear {{name}},\n\nYour leave application for {{date}} has been reviewed and approved by management. Your leave balance has been updated accordingly.'
+    body: 'Dear {{name}},\n\nYour leave application for {{date}} has been {{status}} by management. {{reason}}'
   },
   payslipDispatch: {
     subject: 'Monthly Salary Advice for {{date}}',
@@ -46,7 +46,7 @@ const CANONICAL_DEFAULTS = {
     body: 'Dear {{name}},\n\nYour security verification code is {{otp}}. This code expires in 10 minutes. If you did not initiate this request, please alert HR immediately.'
   },
   whatsappAlert: {
-    body: 'HRM Alert: Dear {{name}}, your request for {{date}} has been processed by {{company}}. Check your portal for details.'
+    body: 'HRM Alert: Dear {{name}}, {{title}} — {{details}} Check your {{company}} portal for more.'
   }
 };
 
@@ -55,7 +55,11 @@ const AVAILABLE_PLACEHOLDERS = [
   { tag: '{{company}}', desc: 'Company Legal Name' },
   { tag: '{{date}}', desc: 'Formatted Date / Period' },
   { tag: '{{otp}}', desc: '6-Digit Verification Code' },
-  { tag: '{{designation}}', desc: 'Job Title / Designation' }
+  { tag: '{{designation}}', desc: 'Job Title / Designation' },
+  { tag: '{{status}}', desc: 'Leave Decision (approved / rejected)' },
+  { tag: '{{reason}}', desc: 'Leave Decision Remarks' },
+  { tag: '{{title}}', desc: 'WhatsApp: Event Title' },
+  { tag: '{{details}}', desc: 'WhatsApp: Event Details' }
 ];
 
 export function TemplatesForm({ initialData = {}, onSaved }) {
@@ -138,7 +142,11 @@ export function TemplatesForm({ initialData = {}, onSaved }) {
       .replace(/{{company}}/g, 'Starlight Software Ltd')
       .replace(/{{date}}/g, 'October 2026')
       .replace(/{{otp}}/g, '489201')
-      .replace(/{{designation}}/g, 'Senior Software Engineer');
+      .replace(/{{designation}}/g, 'Senior Software Engineer')
+      .replace(/{{status}}/g, 'approved')
+      .replace(/{{reason}}/g, 'Enjoy your time off.')
+      .replace(/{{title}}/g, 'Leave Request Approved')
+      .replace(/{{details}}/g, 'Your leave for 3 Dec 2026 has been approved.');
   };
 
   const currentDef = TEMPLATE_KEYS.find((t) => t.id === selectedKey) || TEMPLATE_KEYS[0];

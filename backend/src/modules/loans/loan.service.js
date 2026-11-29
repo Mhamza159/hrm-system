@@ -377,11 +377,20 @@ export async function decideLoan(id, decisionData, actor, { ip, userAgent } = {}
     throw new ApiError(404, 'Loan record not found');
   }
 
-  await assertSuperAdminIfApplicantIsHR(loan.employeeId, actor, 'loan application');
-
   const isSuperAdminActor = Array.isArray(actor?.roles)
     ? actor.roles.some((r) => (typeof r === 'object' ? r.name : r) === 'Super Admin')
     : actor?.role === 'Super Admin';
+
+  // Separation of duties first, so a self-decision gets the precise reason (Super Admin path unchanged)
+  if (!isSuperAdminActor) {
+    const selfEmpId = (actor?.employeeId?._id || actor?.employeeId)?.toString();
+    const ownerEmpId = (loan.employeeId?._id || loan.employeeId)?.toString();
+    if (selfEmpId && ownerEmpId && selfEmpId === ownerEmpId) {
+      throw new ApiError(403, 'Separation of duties: You cannot approve or recommend your own loan application');
+    }
+  }
+
+  await assertSuperAdminIfApplicantIsHR(loan.employeeId, actor, 'loan application');
   const isHrApplicant = await isApplicantHR(loan.employeeId);
 
   // When applicant is HR, Super Admin can directly approve or reject from any stage
@@ -451,7 +460,7 @@ export async function decideLoan(id, decisionData, actor, { ip, userAgent } = {}
         comments: sanitizedComments
       };
       await notifyHRManagers({
-        type: 'leave',
+        type: 'loan', // was 'leave' (copy-paste): routed loan alerts to the Leaves tab and leave preferences
         title: 'Loan Recommendation Awaiting HR',
         body: `Loan ${loan.loanId} was recommended by department manager. Awaiting HR verification.`,
         link: '/loans/approvals'

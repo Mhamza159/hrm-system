@@ -148,7 +148,8 @@ shiftSchema.pre('save', function (next) {
     } else {
       this.isCrossMidnight = false;
     }
-    this.durationMinutes = diff;
+    // Net working time, matching calculateShiftTiming() in the shifts service (gross span minus break)
+    this.durationMinutes = Math.max(0, diff - (this.breakMinutes || 0));
   }
 
   next();

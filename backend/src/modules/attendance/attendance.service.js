@@ -2339,15 +2339,16 @@ export const updateWfhLocationStatus = async (id, { status, remarks }, actor) =>
     throw new ApiError(404, 'WFH location not found');
   }
 
-  await assertSuperAdminIfApplicantIsHR(location.employeeId, actor, 'WFH location request');
-
   const isSuperAdmin = actor.role === 'Super Admin' || actor.roles?.some((r) => r.name === 'Super Admin');
   const isHR = actor.role === 'HR Manager' || actor.roles?.some((r) => r.name === 'HR Manager');
   const actorEmployeeId = actor.employeeId?._id?.toString() || actor.employeeId?.toString();
 
+  // Self-approval check first (same order as expenses) so the precise reason is returned
   if (location.employeeId?.toString() === actorEmployeeId) {
     throw new ApiError(403, 'Separation of duties violation: You cannot approve your own WFH location request.');
   }
+
+  await assertSuperAdminIfApplicantIsHR(location.employeeId, actor, 'WFH location request');
 
   if (!isSuperAdmin && !isHR) {
     const emp = await Employee.findById(location.employeeId);

@@ -15,6 +15,7 @@ import { ChatMessage } from '../../models/chatMessage.model.js';
 import { UnansweredQuestion } from '../../models/unanswered.model.js';
 import { Setting } from '../../models/setting.model.js';
 import { Notification } from '../../models/notification.model.js';
+import { notify } from '../../services/notify.service.js';
 import { User } from '../../models/user.model.js';
 import { Role } from '../../models/role.model.js';
 import { ApiError } from '../../utils/ApiError.js';
@@ -549,14 +550,14 @@ export async function escalateQuestion({ question, userLanguage = 'en' }, user) 
     const hrRole = await Role.findOne({ name: 'HR Manager' }).lean();
     if (hrRole) {
       const hrUsers = await User.find({ roles: hrRole._id, isActive: true }).select('_id').lean();
-      for (const hrUser of hrUsers) {
-        await Notification.create({
-          userId: hrUser._id,
+      // Via notify(): the old direct create used "message" (model requires "body") and always failed silently
+      if (hrUsers.length > 0) {
+        await notify(hrUsers.map((u) => u._id), {
+          type: 'system',
+          module: 'chatbot',
           title: 'New Chatbot Query Escalated',
-          message: `Employee submitted an unanswered query: "${cleanQuestion.substring(0, 80)}${cleanQuestion.length > 80 ? '...' : ''}"`,
-          type: 'announcement',
-          link: '/chatbot/unanswered',
-          isRead: false
+          body: `Employee submitted an unanswered query: "${cleanQuestion.substring(0, 80)}${cleanQuestion.length > 80 ? '...' : ''}"`,
+          link: '/chatbot/unanswered'
         });
       }
     }
@@ -621,13 +622,12 @@ export async function answerUnansweredQuestion(id, { answer }, user) {
 
   // Send in-app notification back to inquiring employee
   try {
-    await Notification.create({
-      userId: questionDoc.userId,
+    await notify(questionDoc.userId, {
+      type: 'system',
+      module: 'chatbot',
       title: 'HR Answered Your Chatbot Question',
-      message: `HR response: "${answer.trim().substring(0, 90)}${answer.length > 90 ? '...' : ''}"`,
-      type: 'announcement',
-      link: '/',
-      isRead: false
+      body: `HR response: "${answer.trim().substring(0, 90)}${answer.length > 90 ? '...' : ''}"`,
+      link: '/'
     });
   } catch {
     // Non-blocking

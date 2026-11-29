@@ -130,7 +130,7 @@ const attendanceSchema = new mongoose.Schema(
     },
     flags: {
       type: [String],
-      enum: ['earlyDeparture', 'graceApplied', 'wfh', 'field', 'manualAdjustment', 'flexible_executive'],
+      enum: ['earlyDeparture', 'graceApplied', 'wfh', 'field', 'manualAdjustment', 'flexible_executive', 'rest_day_work'],
       default: []
     },
     source: {

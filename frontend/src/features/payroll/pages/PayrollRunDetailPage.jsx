@@ -249,7 +249,8 @@ export function PayrollRunDetailPage() {
           )}
 
           {/* Delete / Archive Run */}
-          {(isSuperAdmin || can('payroll.manage')) && (
+          {/* Paid runs are immutable (backend rejects deletion) */}
+          {(isSuperAdmin || can('payroll.manage')) && run.status !== 'paid' && (
             <button
               type="button"
               onClick={() => setIsDeleteDialogOpen(true)}

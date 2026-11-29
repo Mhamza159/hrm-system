@@ -77,36 +77,39 @@ export async function calculateStatutoryContributions({
   // 1. EOBI Contribution (Mandatory on Minimum Wage)
   let eobiEmployee = 0;
   let eobiEmployer = 0;
+  // Company setting = master switch, salary-structure flag = per-employee opt-in (all three schemes).
+  // `??` (not `||`) so an explicit 0% rate configured in Settings is honoured.
   if (eobiEnabled && eobiConfig.enabled) {
-    const minWage = eobiConfig.minWagePaisa || 3700000;
-    eobiEmployee = Math.round((minWage * (eobiConfig.employeeRatePercent || 1)) / 100);
-    eobiEmployer = Math.round((minWage * (eobiConfig.employerRatePercent || 5)) / 100);
+    const minWage = eobiConfig.minWagePaisa ?? 3700000;
+    eobiEmployee = Math.round((minWage * (eobiConfig.employeeRatePercent ?? 1)) / 100);
+    eobiEmployer = Math.round((minWage * (eobiConfig.employerRatePercent ?? 5)) / 100);
   }
 
   // 2. PESSI Contribution (Employer-only on basic wage up to ceiling)
   let pessiEmployee = 0;
   let pessiEmployer = 0;
-  if (pessiEnabled) {
+  if (pessiEnabled && pessiConfig.enabled) {
     const assessableWage = pessiConfig.wageCeilingPaisa > 0
       ? Math.min(basic, pessiConfig.wageCeilingPaisa)
       : basic;
-    pessiEmployer = Math.round((assessableWage * (pessiConfig.employerRatePercent || 6)) / 100);
+    pessiEmployer = Math.round((assessableWage * (pessiConfig.employerRatePercent ?? 6)) / 100);
   }
 
-  // 3. Provident Fund (Matched percentage on basic salary)
+  // 3. Provident Fund on basic salary; a custom per-employee rate is matched by the employer
   let pfEmployee = 0;
   let pfEmployer = 0;
-  if (pfEnabled || pfConfig.enabled) {
-    const rate = pfRate > 0 ? pfRate : (pfConfig.employeePercent || 8.33);
-    pfEmployee = Math.round((basic * rate) / 100);
-    pfEmployer = Math.round((basic * rate) / 100);
+  if (pfEnabled && pfConfig.enabled) {
+    const employeeRate = pfRate > 0 ? pfRate : (pfConfig.employeePercent ?? 8.33);
+    const employerRate = pfRate > 0 ? pfRate : (pfConfig.employerPercent ?? 8.33);
+    pfEmployee = Math.round((basic * employeeRate) / 100);
+    pfEmployer = Math.round((basic * employerRate) / 100);
   }
 
   return {
     eobi: {
       employee: eobiEmployee,
       employer: eobiEmployer,
-      minWagePaisa: eobiConfig.minWagePaisa || 3700000
+      minWagePaisa: eobiConfig.minWagePaisa ?? 3700000
     },
     pessi: {
       employee: pessiEmployee,

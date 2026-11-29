@@ -21,7 +21,8 @@ import {
 
 export const milestoneRouter = Router({ mergeParams: true });
 
-milestoneRouter.use(authenticate);
+// Mounted at /api/v1: scope auth to own prefixes so later public routes stay reachable
+milestoneRouter.use(['/projects', '/milestones'], authenticate);
 
 // List milestones under a project
 milestoneRouter.get(

@@ -23,7 +23,9 @@ export const getSignedUrl = asyncHandler(async (req, res) => {
     throw new ApiError(400, 'File path is required');
   }
 
-  const duration = expiresIn ? parseInt(expiresIn, 10) : 3600;
+  // Clamp caller-supplied lifetime (1s..1h) so a signed link can never be minted near-permanent
+  const requested = parseInt(expiresIn, 10);
+  const duration = Number.isFinite(requested) && requested > 0 ? Math.min(requested, 3600) : 3600;
 
   // Handle Cloudinary URLs or public IDs directly
   if (rawPath.includes('cloudinary.com') || rawPath.startsWith('hrm/')) {

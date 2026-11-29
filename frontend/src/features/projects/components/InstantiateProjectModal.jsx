@@ -25,7 +25,7 @@ import { useInstantiateProjectMutation } from '../templatesApi.js';
 import { useGetClientsQuery } from '../projectsApi.js';
 import { useGetDepartmentsQuery } from '../../departments/departmentsApi.js';
 import { useGetTeamsQuery } from '../teamsApi.js';
-import { useGetUsersQuery } from '../../auth/authApi.js';
+import { useGetUsersQuery } from '../../users/usersApi.js';
 import { toast } from 'sonner';
 import { useModalDismiss } from '../../../hooks/useModalDismiss.js';
 

@@ -22,7 +22,7 @@ import {
 import { toast } from 'sonner';
 import { PageHeader } from '../../../components/common/PageHeader.jsx';
 import { useAuth } from '../../../hooks/useAuth.js';
-import { useGetUsersQuery } from '../../auth/authApi.js';
+import { useGetUsersQuery } from '../../users/usersApi.js';
 import {
   useGetDelegationsQuery,
   useCreateDelegationMutation,
@@ -31,7 +31,7 @@ import {
 
 export default function DelegationPage() {
   const { user: currentUser } = useAuth();
-  const { data: usersResponse, isLoading: isLoadingUsers } = useGetUsersQuery();
+  const { data: usersResponse, isLoading: isLoadingUsers } = useGetUsersQuery({ limit: 100 });
   const { data: delegationsResponse, isLoading: isLoadingDelegations } = useGetDelegationsQuery();
 
   const [createDelegation, { isLoading: isCreating }] = useCreateDelegationMutation();

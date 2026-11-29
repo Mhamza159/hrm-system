@@ -11,6 +11,7 @@ import { asyncHandler } from '../../utils/asyncHandler.js';
 import { apiResponse } from '../../utils/apiResponse.js';
 import { ApiError } from '../../utils/ApiError.js';
 import * as employeeService from './employee.service.js';
+import { Employee } from '../../models/employee.model.js';
 import { checkProbationExpiry } from '../../jobs/probation.job.js';
 import { uploadBufferToCloudinary, isCloudinaryConfigured } from '../../config/cloudinary.js';
 

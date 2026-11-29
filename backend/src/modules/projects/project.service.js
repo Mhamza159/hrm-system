@@ -1248,17 +1248,17 @@ export const decideTimesheet = async ({ id, decision, rejectionReason, user, sco
     throw new ApiError(404, 'Timesheet not found');
   }
 
-  await assertSuperAdminIfApplicantIsHR(timesheet.employeeId, user, 'timesheet submission');
-
   if (timesheet.status === 'approved') {
     throw new ApiError(400, 'Timesheet is already approved and locked');
   }
 
-  // 1. Invariant Check: Segregation of Duties (No Self-Approval)
+  // 1. Invariant Check: Segregation of Duties (No Self-Approval) — before the HR guard so the precise reason is returned
   const actorEmployee = await Employee.findOne({ userId: user._id, isDeleted: false });
   if (actorEmployee && actorEmployee._id.toString() === timesheet.employeeId.toString()) {
     throw new ApiError(403, 'You cannot approve or reject your own timesheet submission');
   }
+
+  await assertSuperAdminIfApplicantIsHR(timesheet.employeeId, user, 'timesheet submission');
 
   // 2. Invariant Check: Department / Reporting Hierarchy Scope for non-Admin/HR
   const hasElevatedAccess = user?.roles?.some((r) =>

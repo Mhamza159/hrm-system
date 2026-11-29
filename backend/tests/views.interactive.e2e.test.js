@@ -234,7 +234,7 @@ describe('Phase 42 Plan 42-09: Interactive Views (Kanban, Calendar, Gantt) E2E S
       status: 'todo',
       priority: 'urgent',
       reporterId: adminUser._id,
-      assigneeIds: [adminEmp._id],
+      assigneeIds: [staffEmp._id], // assignee ≠ approver: self-approval is blocked by design
       requiresApproval: true,
       startDate: new Date('2026-11-10'),
       dueDate: new Date('2026-11-20')

@@ -25,7 +25,8 @@ import { Loan } from '../../models/loan.model.js';
 import { Expense } from '../../models/expense.model.js';
 import { Holiday } from '../../models/holiday.model.js';
 import { SettingService } from '../settings/setting.service.js';
-import { calculateWorkingDaysInMonth, getEffectiveWorkDays, isWeeklyOff } from '../../utils/workdayHelper.js';
+import { calculateWorkingDaysInRange, getEffectiveWorkDays, isWeeklyOff } from '../../utils/workdayHelper.js';
+import { resolvePayrollCycle } from './payrollCycle.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { calculateAnnualIncomeTax } from './taxCalculator.js';
 import { calculateStatutoryContributions } from './contributionsCalculator.js';
@@ -62,11 +63,8 @@ export async function executeBatchPayrollCalculation({ month, year, actor }) {
     );
   }
 
-  // Define cycle start and end dates (normalized to UTC)
-  const cycleStartDate = new Date(Date.UTC(year, month - 1, 1, 0, 0, 0));
-  const cycleEndDate = new Date(Date.UTC(year, month, 0, 23, 59, 59, 999));
-  const daysInMonth = new Date(year, month, 0).getDate();
-  const payDate = new Date(Date.UTC(year, month - 1, Math.min(daysInMonth, 30)));
+  // Cycle window & pay date come from Settings → Payroll Cycle (with continuity guard)
+  const { cycleStartDate, cycleEndDate, payDate } = await resolvePayrollCycle({ month, year });
 
   // Clean up any stale draft slips if re-running
   if (existingRun) {
@@ -375,7 +373,7 @@ export async function executeBatchPayrollCalculation({ month, year, actor }) {
     const netPay = Math.max(0, grossPay - slipDeductions);
 
     const effectiveWorkDays = getEffectiveWorkDays(emp.shiftId, companyWorkingDays);
-    const scheduledWorkingDays = calculateWorkingDaysInMonth(year, month, effectiveWorkDays, holidayDatesSet);
+    const scheduledWorkingDays = calculateWorkingDaysInRange(cycleStartDate, cycleEndDate, effectiveWorkDays, holidayDatesSet);
 
     // Save individual Payslip
     await Payslip.create({

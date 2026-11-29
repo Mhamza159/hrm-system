@@ -150,8 +150,12 @@ export function RoleStatsCards({
                 : 'border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#111D17] hover:border-slate-300 dark:hover:border-[#00C471]/40'
             )}
           >
-            <div className="flex items-center justify-between gap-1.5 mb-2">
-              <span className="text-[10px] font-semibold tracking-wider uppercase text-slate-500 dark:text-slate-400 truncate">
+            <div className="flex items-start justify-between gap-1.5 mb-2 min-h-[2.25rem]">
+              {/* Wrap to two lines instead of "…" so the label is never cut */}
+              <span
+                title={card.title}
+                className="text-[10px] font-semibold tracking-wide uppercase leading-[1.15rem] text-slate-500 dark:text-slate-400 line-clamp-2"
+              >
                 {card.title}
               </span>
               <div

@@ -66,7 +66,7 @@ describe('Module M9 — Payroll Archive Lifecycle & Deep Population (US1 - US5)'
 
     // Setup Department & Designation
     testDept = await Department.findOne({ isDeleted: false }) || await Department.create({ name: 'Engineering & Tech', code: 'ENG' });
-    testDesig = await Designation.findOne({ isDeleted: false }) || await Designation.create({ title: 'Lead Software Engineer', code: 'LSE' });
+    testDesig = await Designation.findOne({ isDeleted: false }) || await Designation.create({ title: 'Lead Software Engineer', code: 'LSE', departmentId: testDept._id, grade: 'Lead' });
 
     // Setup Employee
     testEmp = await Employee.create({

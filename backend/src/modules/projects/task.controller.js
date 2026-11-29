@@ -9,6 +9,7 @@
 
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import * as taskService from './task.service.js';
+import { getEffectiveScopeForAction } from '../../middlewares/checkPermission.js';
 
 export const createTask = asyncHandler(async (req, res) => {
   const task = await taskService.createTask({
@@ -58,11 +59,18 @@ export const getTaskById = asyncHandler(async (req, res) => {
 });
 
 export const updateTask = asyncHandler(async (req, res) => {
+  // The route admits task.manage OR task.view (so assignees can move their own cards). A view-only
+  // holder must never inherit edit rights from their view scope: confine them to 'own'
+  // (assignee → status only, reporter → own task).
+  const isManageAll = req.ability?.can('manage', 'all');
+  const canManage = isManageAll || req.ability?.can('task.manage', 'all');
+  // Edit scope comes from task.manage alone, never from a wider task.view scope
+  const scope = isManageAll ? 'all' : canManage ? (getEffectiveScopeForAction(req.user, 'task.manage') || 'own') : 'own';
   const task = await taskService.updateTask({
     id: req.params.id,
     updateData: req.body,
     user: req.user,
-    scope: req.permissionScope || 'all',
+    scope,
     ipAddress: req.ip,
     userAgent: req.get('user-agent')
   });

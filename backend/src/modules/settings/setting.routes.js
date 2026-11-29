@@ -109,6 +109,37 @@ router.delete(
 );
 
 // ==============================================================================
+// EMAIL & WHATSAPP DELIVERY CREDENTIALS (Super Admin only, masked; before '/:key')
+// ==============================================================================
+router.get(
+  '/integrations/delivery',
+  authenticate,
+  checkPermission('settings.manage'),
+  settingController.getDeliveryChannels
+);
+
+router.put(
+  '/integrations/delivery',
+  authenticate,
+  checkPermission('settings.manage'),
+  settingController.updateDeliveryChannels
+);
+
+router.post(
+  '/integrations/delivery/test-email',
+  authenticate,
+  checkPermission('settings.manage'),
+  settingController.testEmailDelivery
+);
+
+router.post(
+  '/integrations/delivery/test-whatsapp',
+  authenticate,
+  checkPermission('settings.manage'),
+  settingController.testWhatsAppDelivery
+);
+
+// ==============================================================================
 // GENERAL SETTINGS CRUD (BUILD-GUIDE Rows 2.1 to 2.9)
 // ==============================================================================
 router.get(

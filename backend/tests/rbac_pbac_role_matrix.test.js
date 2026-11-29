@@ -1,7 +1,7 @@
+import mongoose from 'mongoose';
 import request from 'supertest';
 import { describe, it, expect, beforeAll } from 'vitest';
 import app from '../src/app.js';
-import { connectDB } from '../src/config/db.js';
 import { User } from '../src/models/user.model.js';
 import jwt from 'jsonwebtoken';
 import { env } from '../src/config/env.js';
@@ -21,7 +21,7 @@ describe('M6 Multi-Role PBAC & RBAC Enforcement Matrix', () => {
   };
 
   beforeAll(async () => {
-    await connectDB();
+    await mongoose.connect(env.MONGO_URI.replace('hrm_development', 'hrm_test_rbac_pbac_role_matrix'));
     const { Role } = await import('../src/models/role.model.js');
 
     // Resolve or bootstrap roles

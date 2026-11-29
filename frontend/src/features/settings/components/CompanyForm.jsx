@@ -342,7 +342,7 @@ export function CompanyForm({ initialData = {}, onSaved }) {
               className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-900 text-white dark:bg-emerald-500 dark:text-slate-950 text-xs font-bold cursor-pointer hover:bg-slate-800 dark:hover:bg-emerald-400 transition-colors shadow-xs"
             >
               <Edit className="w-3.5 h-3.5" />
-              <span>Edit Coordinates</span>
+              <span>Edit Details</span>
             </button>
           </div>
         )}

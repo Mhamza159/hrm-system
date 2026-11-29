@@ -344,7 +344,7 @@ describe('Phase 40 E2E — Face Enrollment, HR Notifications & WFH Workflow Fixe
   // ==========================================
   describe('Requirement 3: WFH One-Day-Before Advance Notice Restriction', () => {
     it('3.1 Strictly rejects same-day WFH application (today)', async () => {
-      const todayStr = new Date().toISOString().split('T')[0];
+      const todayStr = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Karachi' });
 
       const res = await request(app)
         .post('/api/v1/attendance/wfh')
@@ -364,7 +364,7 @@ describe('Phase 40 E2E — Face Enrollment, HR Notifications & WFH Workflow Fixe
     it('3.2 Strictly rejects past-date WFH application (yesterday)', async () => {
       const yesterday = new Date();
       yesterday.setDate(yesterday.getDate() - 1);
-      const yesterdayStr = yesterday.toISOString().split('T')[0];
+      const yesterdayStr = yesterday.toLocaleDateString('en-CA', { timeZone: 'Asia/Karachi' });
 
       const res = await request(app)
         .post('/api/v1/attendance/wfh')
@@ -382,7 +382,7 @@ describe('Phase 40 E2E — Face Enrollment, HR Notifications & WFH Workflow Fixe
     it('3.3 Accepts valid WFH application submitted at least 1 day in advance (tomorrow)', async () => {
       const tomorrow = new Date();
       tomorrow.setDate(tomorrow.getDate() + 1);
-      const tomorrowStr = tomorrow.toISOString().split('T')[0];
+      const tomorrowStr = tomorrow.toLocaleDateString('en-CA', { timeZone: 'Asia/Karachi' });
 
       const res = await request(app)
         .post('/api/v1/attendance/wfh')
@@ -400,7 +400,7 @@ describe('Phase 40 E2E — Face Enrollment, HR Notifications & WFH Workflow Fixe
     it('3.4 Accepts WFH application submitted several days in advance (3 days out)', async () => {
       const future = new Date();
       future.setDate(future.getDate() + 3);
-      const futureStr = future.toISOString().split('T')[0];
+      const futureStr = future.toLocaleDateString('en-CA', { timeZone: 'Asia/Karachi' });
 
       const res = await request(app)
         .post('/api/v1/attendance/wfh')

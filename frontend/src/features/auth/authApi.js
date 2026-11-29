@@ -131,12 +131,6 @@ export const authApi = baseApi.injectEndpoints({
       invalidatesTags: ['Users', 'Auth']
     }),
 
-    // GET /api/v1/users (Slice 1.13)
-    getUsers: builder.query({
-      query: () => '/users',
-      providesTags: ['Users']
-    }),
-
     // POST /api/v1/auth/verify-otp (Slice 1.10)
     verifyOtp: builder.mutation({
       query: (data) => ({
@@ -218,7 +212,6 @@ export const {
   useResetPasswordMutation,
   useChangePasswordMutation,
   useUpdateUserStatusMutation,
-  useGetUsersQuery,
   useVerifyOtpMutation,
   useEnable2faMutation,
   useVerifyEnable2faMutation,

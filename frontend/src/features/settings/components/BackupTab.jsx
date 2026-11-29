@@ -29,7 +29,7 @@ import {
 import { useAuth } from '../../../hooks/useAuth.js';
 
 export function BackupTab() {
-  const { isSuperAdmin } = useAuth();
+  const { isSuperAdmin, token } = useAuth();
   const { data: statusRes, isLoading: isFetchingStatus, refetch: refetchStatus } = useGetBackupStatusQuery();
   const { data: listRes, isLoading: isFetchingList, refetch: refetchList } = useGetBackupsListQuery();
   const [triggerBackup, { isLoading: isBackingUp }] = useTriggerBackupMutation();
@@ -65,18 +65,33 @@ export function BackupTab() {
     }
   };
 
-  const handleDownload = (filename) => {
-    const token = localStorage.getItem('token');
-    const downloadUrl = `/api/v1/settings/backups/${encodeURIComponent(filename)}/download`;
-    // Trigger download via anchor or window
-    const a = document.createElement('a');
-    a.href = downloadUrl;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    toast.success(`Downloading backup archive: ${filename}`);
+  // A plain <a href> cannot send the Bearer token, so fetch the file and save the blob
+  const handleDownload = async (filename) => {
+    try {
+      const response = await fetch(`/api/v1/settings/backups/${encodeURIComponent(filename)}/download`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        credentials: 'include'
+      });
+      if (!response.ok) throw new Error(`Download failed (${response.status})`);
+      const url = window.URL.createObjectURL(await response.blob());
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+      toast.success(`Downloaded ${filename}`);
+    } catch (err) {
+      toast.error(err.message || 'Failed to download backup archive');
+    }
   };
+
+  const healthView = {
+    healthy: { label: 'Up to date', dot: 'bg-emerald-500', note: status.schedule || 'Daily at 12:00 AM (PKT)' },
+    stale: { label: 'Backup overdue', dot: 'bg-amber-500', note: 'Last backup is older than a day' },
+    no_backups_found: { label: 'No backups yet', dot: 'bg-amber-500', note: 'Create the first snapshot below' }
+  }[status.health] || { label: 'Checking…', dot: 'bg-slate-400', note: status.schedule || '' };
 
   const formatBytes = (bytes) => {
     if (!bytes || bytes === 0) return '0 B';
@@ -105,14 +120,14 @@ export function BackupTab() {
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
         <div className="bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] rounded-2xl p-5 shadow-2xs">
           <div className="flex items-center justify-between text-slate-500 mb-2">
-            <span className="text-xs font-semibold">Engine Health</span>
+            <span className="text-xs font-semibold">Backup Health</span>
             <ShieldCheck className="w-4 h-4 text-emerald-500" />
           </div>
           <div className="text-xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
-            Operational
+            <span className={`w-2.5 h-2.5 rounded-full ${healthView.dot}`} />
+            {healthView.label}
           </div>
-          <span className="text-[11px] text-slate-400 mt-1 block">Nightly automated midnight export</span>
+          <span className="text-[11px] text-slate-400 mt-1 block">{healthView.note}</span>
         </div>
 
         <div className="bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] rounded-2xl p-5 shadow-2xs">
@@ -137,7 +152,7 @@ export function BackupTab() {
             {status.totalBackups || backupsList.length || 0} Snapshots
           </div>
           <span className="text-[11px] text-slate-400 mt-1 block">
-            Stored in cold recovery vault
+            Stored on the app server
           </span>
         </div>
 
@@ -164,7 +179,7 @@ export function BackupTab() {
               On-Demand Database Snapshot Generation
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Exports a full concurrent JSON snapshot of all system collections across employees, attendance, payroll, and settings.
+              Exports every database collection (employees, attendance, payroll, settings and the rest) into one restorable JSON archive.
             </p>
           </div>
 
@@ -172,7 +187,7 @@ export function BackupTab() {
             type="button"
             onClick={() => setShowConfirmModal(true)}
             disabled={isBackingUp || !isSuperAdmin}
-            className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#00C471] hover:bg-emerald-600 text-white rounded-xl text-xs font-semibold shadow-xs transition-all disabled:opacity-50 cursor-pointer"
+            className="shrink-0 whitespace-nowrap inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-[#00C471] hover:bg-emerald-600 text-white rounded-xl text-xs font-semibold shadow-xs transition-all disabled:opacity-50 cursor-pointer"
           >
             {isBackingUp ? (
               <>
@@ -186,6 +201,21 @@ export function BackupTab() {
               </>
             )}
           </button>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+          <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 space-y-1">
+            <p className="font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5"><Layers className="w-3.5 h-3.5 text-emerald-500" />What is saved</p>
+            <p className="text-slate-500 dark:text-slate-400">All database records, including users, roles, employees, attendance, leaves, payroll, loans, projects, notifications, audit logs and settings. Uploaded files (photos, documents, CVs) are stored separately and are not included.</p>
+          </div>
+          <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 space-y-1">
+            <p className="font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5"><HardDrive className="w-3.5 h-3.5 text-emerald-500" />Where it is kept</p>
+            <p className="text-slate-500 dark:text-slate-400">In the backups folder on the app server, created automatically {(status.schedule || 'daily at 12:00 AM (PKT)').toLowerCase()} and kept for {status.retentionDays || 30} days. If the server is lost, these copies go with it, so download one regularly and keep it somewhere safe.</p>
+          </div>
+          <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/60 space-y-1">
+            <p className="font-semibold text-amber-800 dark:text-amber-300 flex items-center gap-1.5"><Lock className="w-3.5 h-3.5" />Handle with care</p>
+            <p className="text-amber-700/90 dark:text-amber-300/80">Archives contain personal and salary data plus password hashes. Restoring is done by your technical team on the server, and it goes into a new database so live data is never overwritten.</p>
+          </div>
         </div>
       </div>
 
@@ -295,7 +325,7 @@ export function BackupTab() {
                 <span className="font-bold text-slate-900 dark:text-white">{verificationReport.database}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-500 font-sans">Collections Sampled:</span>
+                <span className="text-slate-500 font-sans">Collections:</span>
                 <span className="font-bold text-slate-900 dark:text-white">{verificationReport.collectionsCount} collections</span>
               </div>
               <div className="flex justify-between">
@@ -304,7 +334,13 @@ export function BackupTab() {
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-500 font-sans">Integrity Check:</span>
-                <span className="text-emerald-600 font-bold">Passed (Zero Corruption)</span>
+                <span className="text-emerald-600 font-bold">{verificationReport.countsVerified ? 'Passed (all counts match)' : 'Readable'}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500 font-sans">Restorable:</span>
+                <span className={`font-bold ${verificationReport.restorable ? 'text-emerald-600' : 'text-amber-600'}`}>
+                  {verificationReport.restorable ? 'Yes' : 'No (old format, view only)'}
+                </span>
               </div>
             </div>
 
@@ -340,7 +376,7 @@ export function BackupTab() {
             </div>
 
             <p className="text-xs text-slate-600 dark:text-slate-400 bg-slate-50 dark:bg-slate-900/60 p-3 rounded-xl border border-slate-200 dark:border-slate-800">
-              This process executes non-blocking read streams across all collections. The resulting archive will be stored in local server storage and preserved for 30 days.
+              This reads every collection in the database. The archive is saved on the app server and kept for 30 days. It may take a few seconds on large databases.
             </p>
 
             <div className="flex items-center justify-end gap-2 pt-2">

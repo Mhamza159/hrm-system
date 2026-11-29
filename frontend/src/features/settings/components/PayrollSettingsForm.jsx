@@ -31,18 +31,24 @@ export function PayrollSettingsForm({ initialData = {}, onSaved }) {
 
   const handleChange = (e) => {
     const { name, value } = e.target;
-    setCycle((prev) => ({
-      ...prev,
-      [name]: name === 'cycleType' ? value : Number(value)
-    }));
+    setCycle((prev) => {
+      const next = { ...prev, [name]: name === 'cycleType' ? value : Number(value) };
+      // Cycles are contiguous: start is always the day after the cut-off (backend enforces this)
+      if (next.cycleType === 'custom_range') next.startDay = (next.endDay % 31) + 1;
+      return next;
+    });
   };
+
+  const isCustom = cycle.cycleType === 'custom_range';
+  const cutOff = isCustom ? cycle.endDay : 31;
+  const payInSameMonth = cycle.disbursementDay > cutOff;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     try {
       await updateSetting({
         key: 'payrollCycle',
-        value: cycle,
+        value: isCustom ? { ...cycle, startDay: (cycle.endDay % 31) + 1 } : cycle,
         description: 'Updated monthly payroll cycle boundaries and pay disbursement date'
       }).unwrap();
 
@@ -66,7 +72,7 @@ export function PayrollSettingsForm({ initialData = {}, onSaved }) {
           </span>
         </div>
         <p className="text-xs text-slate-500 dark:text-slate-400">
-          Dictates the exact attendance lock window, prorated salary calendar span, and scheduled disbursement notification dates.
+          Defines the attendance window used for overtime, late and absence calculations, and the pay date printed on payslips and bank sheets.
         </p>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5 pt-2">
@@ -100,7 +106,7 @@ export function PayrollSettingsForm({ initialData = {}, onSaved }) {
               className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 rounded-xl text-sm font-mono text-slate-900 dark:text-white focus:outline-hidden focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500"
             />
             <span className="text-[11px] text-slate-400 mt-1 block">
-              The day of the following month when payslips are released and bank transfer sheets generated (e.g. 5th of each month).
+              First occurrence of this day after the cut-off becomes the pay date (e.g. 5 → 5th of the following month).
             </span>
           </div>
         </div>
@@ -109,23 +115,24 @@ export function PayrollSettingsForm({ initialData = {}, onSaved }) {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 pt-2 border-t border-slate-100 dark:border-slate-800/80">
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Custom Cycle Start Day (Current Month)
+                Cycle Start Day (Previous Month)
               </label>
               <input
                 type="number"
                 name="startDay"
-                min="1"
-                max="31"
-                required
+                readOnly
+                aria-readonly="true"
                 value={cycle.startDay}
-                onChange={handleChange}
-                className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 rounded-xl text-sm font-mono text-slate-900 dark:text-white focus:outline-hidden focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500"
+                className="w-full px-3.5 py-2.5 bg-slate-100 dark:bg-slate-900/30 border border-slate-200 dark:border-slate-800 rounded-xl text-sm font-mono text-slate-500 dark:text-slate-400 cursor-not-allowed"
               />
+              <span className="text-[11px] text-slate-400 mt-1 block">
+                Set automatically to the day after the cut-off, so no attendance day is skipped or counted twice.
+              </span>
             </div>
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Custom Cycle Cutoff Day (Next Month)
+                Cycle Cut-off Day (Payroll Month)
               </label>
               <input
                 type="number"
@@ -149,26 +156,30 @@ export function PayrollSettingsForm({ initialData = {}, onSaved }) {
           <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs">
             <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/40 space-y-1">
               <span className="text-[10px] uppercase font-bold text-slate-400 block">Phase 1 · Start</span>
-              <span className="font-mono font-bold text-slate-900 dark:text-white block">Day {cycle.startDay}</span>
-              <p className="text-[10px] text-slate-500">Attendance calculation begins</p>
+              <span className="font-mono font-bold text-slate-900 dark:text-white block">
+                {isCustom ? `Day ${cycle.startDay} (M-1)` : 'Day 1'}
+              </span>
+              <p className="text-[10px] text-slate-500">Attendance window opens</p>
+            </div>
+            <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/40 space-y-1">
+              <span className="text-[10px] uppercase font-bold text-slate-400 block">Phase 2 · Cut-Off</span>
+              <span className="font-mono font-bold text-slate-900 dark:text-white block">
+                {isCustom ? `Day ${cycle.endDay}` : 'Last day'}
+              </span>
+              <p className="text-[10px] text-slate-500">Attendance window closes</p>
             </div>
             <div className="p-3 rounded-xl border border-amber-200 dark:border-amber-900/40 bg-amber-50/50 dark:bg-amber-950/20 space-y-1">
               <span className="text-[10px] uppercase font-bold text-amber-600 block flex items-center gap-1">
-                <Lock className="w-3 h-3" /> Lock Window
+                <Lock className="w-3 h-3" /> Phase 3 · HR Review
               </span>
-              <span className="font-mono font-bold text-amber-700 dark:text-amber-300 block">Day {Math.max(1, cycle.endDay - 2)}</span>
-              <p className="text-[10px] text-amber-600/80">Attendance freeze for HR review</p>
-            </div>
-            <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/40 space-y-1">
-              <span className="text-[10px] uppercase font-bold text-slate-400 block">Phase 3 · Cut-Off</span>
-              <span className="font-mono font-bold text-slate-900 dark:text-white block">Day {cycle.endDay}</span>
-              <p className="text-[10px] text-slate-500">Payroll draft generated via BullMQ</p>
+              <span className="font-mono font-bold text-amber-700 dark:text-amber-300 block">After cut-off</span>
+              <p className="text-[10px] text-amber-600/80">Lock attendance month, then generate payroll draft</p>
             </div>
             <div className="p-3 rounded-xl border border-emerald-200 dark:border-emerald-800/50 bg-emerald-50/50 dark:bg-emerald-950/20 space-y-1">
               <span className="text-[10px] uppercase font-bold text-emerald-600 block flex items-center gap-1">
                 <Banknote className="w-3 h-3" /> Pay Day
               </span>
-              <span className="font-mono font-bold text-emerald-700 dark:text-emerald-300 block">Day {cycle.disbursementDay} (M+1)</span>
+              <span className="font-mono font-bold text-emerald-700 dark:text-emerald-300 block">Day {cycle.disbursementDay} {payInSameMonth ? '(M)' : '(M+1)'}</span>
               <p className="text-[10px] text-emerald-600/80">Salary advice & bank dispatch</p>
             </div>
           </div>

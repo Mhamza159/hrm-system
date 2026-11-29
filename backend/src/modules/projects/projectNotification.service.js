@@ -184,7 +184,8 @@ export const notifyUpcomingDeadlines = async () => {
   for (const task of upcomingTasks) {
     const userIds = await resolveUserIdsFromEmployees(task.assigneeIds);
     for (const uid of userIds) {
-      notify({
+      // Awaited (cron job, not a request path) so alertCount reflects alerts actually delivered
+      const res = await notify({
         userId: uid,
         type: 'project',
         title: `Upcoming Deadline: ${task.title}`,
@@ -192,8 +193,8 @@ export const notifyUpcomingDeadlines = async () => {
         link: '/projects/tasks',
         metadata: { taskId: task._id, projectId: task.projectId?._id, dueDate: task.dueDate },
         priority: 'urgent'
-      }).catch(() => {});
-      alertCount++;
+      }).catch(() => null);
+      if (res?.success) alertCount++;
     }
   }
 

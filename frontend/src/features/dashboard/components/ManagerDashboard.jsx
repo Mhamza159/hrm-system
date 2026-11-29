@@ -7,7 +7,8 @@
  */
 
 import React from 'react';
-import { Users, CalendarCheck2, ClipboardCheck, Clock, AlertCircle } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Users, CalendarCheck2, ClipboardCheck, Clock, AlertCircle, Users2 } from 'lucide-react';
 import { useGetManagerDashboardQuery } from '../dashboardApi.js';
 import { useDashboardLiveRefresh, SUPERVISOR_EVENTS } from '../hooks/useDashboardLiveRefresh.js';
 import { StatCard } from './widgets/StatCard.jsx';
@@ -29,6 +30,87 @@ const STATUS_BADGE = {
   half_day: { label: 'Half Day', cls: 'border-cyan-200 bg-cyan-50 text-cyan-700 dark:border-cyan-800/60 dark:bg-cyan-950/40 dark:text-cyan-400' },
   not_marked: { label: 'Not marked', cls: 'border-slate-200 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800/50 dark:text-slate-300' },
 };
+
+const PROJECT_STATUS = {
+  draft: { label: 'Draft', cls: 'border-slate-200 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800/50 dark:text-slate-300' },
+  planning: { label: 'Planning', cls: 'border-violet-200 bg-violet-50 text-violet-700 dark:border-violet-800/60 dark:bg-violet-950/40 dark:text-violet-400' },
+  active: { label: 'Active', cls: 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800/60 dark:bg-emerald-950/40 dark:text-emerald-400' },
+  in_progress: { label: 'In progress', cls: 'border-teal-200 bg-teal-50 text-teal-700 dark:border-teal-800/60 dark:bg-teal-950/40 dark:text-teal-400' },
+  on_hold: { label: 'On hold', cls: 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-400' },
+};
+
+const formatDue = (d) => (d ? new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : 'No end date');
+
+function EmptyRow({ children }) {
+  return <p className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">{children}</p>;
+}
+
+function AssignedTeamsList({ teams }) {
+  if (teams.length === 0) return <EmptyRow>You don't lead or belong to any team yet.</EmptyRow>;
+  return (
+    <ul className="max-h-80 divide-y divide-slate-100 overflow-y-auto dark:divide-[#1A3125]">
+      {teams.map((t) => (
+        <li key={t._id}>
+          <Link
+            to={`/projects/teams/${t._id}`}
+            className="flex items-center gap-3 rounded-lg py-3 hover:bg-slate-50 dark:hover:bg-[#13221B]"
+          >
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600 dark:bg-emerald-950/40 dark:text-emerald-400">
+              <Users2 className="h-4 w-4" aria-hidden="true" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">
+                {t.name} <span className="font-mono text-xs font-normal text-slate-400">{t.code}</span>
+              </p>
+              <p className="truncate text-xs text-slate-500 dark:text-slate-400">
+                {[t.department, t.myRole === 'Team Leader' ? null : t.leaderName && `Lead: ${t.leaderName}`].filter(Boolean).join(' · ') || '—'}
+              </p>
+            </div>
+            <div className="shrink-0 text-end">
+              <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:border-emerald-800/60 dark:bg-emerald-950/40 dark:text-emerald-400">
+                {t.myRole}
+              </span>
+              <p className="mt-1 font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+                {t.memberCount} {t.memberCount === 1 ? 'member' : 'members'}
+              </p>
+            </div>
+          </Link>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function AssignedProjectsList({ projects }) {
+  if (projects.length === 0) return <EmptyRow>No live projects you manage or work on.</EmptyRow>;
+  return (
+    <ul className="max-h-80 divide-y divide-slate-100 overflow-y-auto dark:divide-[#1A3125]">
+      {projects.map((p) => {
+        const badge = PROJECT_STATUS[p.status] || PROJECT_STATUS.draft;
+        const progress = Math.max(0, Math.min(100, p.progress || 0));
+        return (
+          <li key={p._id} className="py-3 first:pt-0 last:pb-0">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">{p.name}</p>
+                <p className="truncate text-xs text-slate-500 dark:text-slate-400">
+                  {[p.myRole, p.teamName, `Due ${formatDue(p.endDate)}`].filter(Boolean).join(' · ')}
+                </p>
+              </div>
+              <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${badge.cls}`}>{badge.label}</span>
+            </div>
+            <div className="mt-2 flex items-center gap-2">
+              <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100 dark:bg-[#1A3125]">
+                <div className="h-full rounded-full bg-[#00C471]" style={{ width: `${progress}%` }} />
+              </div>
+              <span className="w-9 text-end font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">{progress}%</span>
+            </div>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
 
 export function ManagerDashboard() {
   const { data: response, isLoading, error, refetch } = useGetManagerDashboardQuery(undefined, { pollingInterval: 60000 });
@@ -137,6 +219,16 @@ export function ManagerDashboard() {
               })
             )}
           </div>
+        </DashboardCard>
+      </div>
+
+      {/* Row 4: project-module assignments (separate from the reporting-line team above) */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <DashboardCard title="My Teams & Squads" action={{ label: 'View all', to: '/projects/teams' }}>
+          <AssignedTeamsList teams={data?.assignedTeams || []} />
+        </DashboardCard>
+        <DashboardCard title="My Projects" action={{ label: 'View all', to: '/projects' }}>
+          <AssignedProjectsList projects={data?.managedProjects || []} />
         </DashboardCard>
       </div>
     </div>

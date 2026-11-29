@@ -86,6 +86,15 @@
     background: #00C471;
   }
 
+  /* Scrollable without a visible bar (wheel/touch/keyboard still scroll) */
+  .no-scrollbar {
+    scrollbar-width: none;
+  }
+
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+
   /* General Application Custom Scrollbar */
   .custom-scrollbar {
     scrollbar-width: thin;
