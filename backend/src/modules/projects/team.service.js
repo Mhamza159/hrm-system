@@ -25,10 +25,23 @@ import { notify } from '../../services/notify.service.js';
 import { broadcastCacheInvalidation } from '../../services/socket.service.js';
 
 /**
- * Resolves user employee reference safely.
+ * Resolves user employee reference safely (sync).
  */
 const resolveEmployeeId = (user) => {
   return user?.employeeId?._id || user?.employeeId || null;
+};
+
+/**
+ * Resolves user employee reference asynchronously with fallback to User.userId query.
+ */
+const resolveEmployeeIdAsync = async (user) => {
+  const direct = resolveEmployeeId(user);
+  if (direct) return direct;
+  if (user?._id) {
+    const emp = await Employee.findOne({ userId: user._id, isDeleted: false }).select('_id departmentId').lean();
+    return emp?._id || null;
+  }
+  return null;
 };
 
 /**
@@ -844,5 +857,193 @@ export const getMyTeams = async ({ user }) => {
     ledTeams: enrichedTeams.filter((t) => t.isLeader),
     memberTeams: enrichedTeams.filter((t) => !t.isLeader),
     allTeams: enrichedTeams
+  };
+};
+
+// =========================================================================
+// 9. MY TEAM TASKS (PBAC-SCOPED TEAM TASKS)
+// =========================================================================
+
+export const getMyTeamTasks = async ({ teamId, user, scope = 'own' }) => {
+  const userEmpId = await resolveEmployeeIdAsync(user);
+  const team = await Team.findOne({ _id: teamId, isDeleted: false }).lean();
+  if (!team) {
+    throw new ApiError(404, 'Team not found.');
+  }
+
+  const isLeader = team.leaderId?.toString() === userEmpId?.toString();
+  const isMember = team.members?.some(
+    (m) => m.employeeId?.toString() === userEmpId?.toString() && m.status === 'active'
+  );
+
+  const isAdmin = user?.roles?.some((r) =>
+    typeof r === 'object' ? r.name === 'Super Admin' : r === 'Super Admin'
+  );
+
+  // If user is neither a team member, team leader, nor admin, block access
+  if (!isLeader && !isMember && !isAdmin) {
+    throw new ApiError(403, 'Forbidden: You are not assigned to this squad.');
+  }
+
+  // Find all projects belonging to this team
+  const projects = await Project.find({ teamId: team._id, isDeleted: false })
+    .select('_id name code status')
+    .lean();
+  const projectIds = projects.map((p) => p._id);
+
+  if (projectIds.length === 0) {
+    return { tasks: [], canViewAllTeamTasks: false };
+  }
+
+  // Build task query
+  const taskQuery = {
+    projectId: { $in: projectIds },
+    isDeleted: false
+  };
+
+  // If regular member without team.manage or elevated task scope, only return own tasks
+  const canViewAllTeamTasks =
+    isAdmin ||
+    isLeader ||
+    user?.roles?.some((r) =>
+      typeof r === 'object'
+        ? r.name === 'Department Manager' || r.name === 'HR Manager'
+        : r === 'Department Manager' || r === 'HR Manager'
+    );
+
+  if (!canViewAllTeamTasks && scope === 'own') {
+    taskQuery.$or = [{ assigneeIds: userEmpId }, { assigneeId: userEmpId }];
+  }
+
+  const tasks = await Task.find(taskQuery)
+    .populate('assigneeIds', 'name employeeCode email avatar')
+    .populate('reporterId', 'name email avatar')
+    .populate('projectId', 'name code teamId')
+    .sort({ dueDate: 1, priority: -1 })
+    .lean();
+
+  return { tasks, canViewAllTeamTasks };
+};
+
+// =========================================================================
+// 10. UNIFIED MY TEAM OVERVIEW (SQUADS + DIRECT REPORTS)
+// =========================================================================
+
+export const getMyTeamOverview = async ({ user }) => {
+  const userEmpId = await resolveEmployeeIdAsync(user);
+  if (!userEmpId) {
+    return {
+      employee: null,
+      squads: [],
+      directReports: [],
+      isLineManager: false,
+      stats: { totalSquads: 0, ledSquadsCount: 0, memberSquadsCount: 0, totalDirectReports: 0 }
+    };
+  }
+
+  // 1. Employee profile summary
+  const currentEmployee = await Employee.findById(userEmpId)
+    .populate('departmentId', 'name code')
+    .populate('designationId', 'title grade')
+    .select('name employeeCode email avatar departmentId designationId')
+    .lean();
+
+  // 2. Fetch functional delivery squads
+  const squads = await Team.find({
+    isDeleted: false,
+    status: 'active',
+    $or: [
+      { leaderId: userEmpId },
+      { 'members.employeeId': userEmpId, 'members.status': 'active' }
+    ]
+  })
+    .populate('departmentId', 'name code')
+    .populate('leaderId', 'name employeeCode email avatar designationId')
+    .populate('members.employeeId', 'name employeeCode email avatar designationId')
+    .lean();
+
+  const squadIds = squads.map((s) => s._id);
+
+  // 3. Projects assigned to these squads
+  const projects = squadIds.length > 0
+    ? await Project.find({ teamId: { $in: squadIds }, isDeleted: false })
+        .select('name code status priority progress startDate targetDate deadline teamId managerId')
+        .populate('managerId', 'name employeeCode email avatar')
+        .lean()
+    : [];
+
+  // 4. Tasks assigned to current user on these projects
+  const projectIds = projects.map((p) => p._id);
+  const myTasks = projectIds.length > 0
+    ? await Task.find({
+        projectId: { $in: projectIds },
+        $or: [{ assigneeIds: userEmpId }, { assigneeId: userEmpId }],
+        isDeleted: false
+      })
+        .select('title taskCode status priority progress startDate dueDate projectId assigneeIds assigneeId')
+        .populate('projectId', 'name code teamId')
+        .sort({ dueDate: 1, priority: -1 })
+        .lean()
+    : [];
+
+  // 5. Line subordinates (Module M4 Direct Reports)
+  const directReports = await Employee.find({
+    managerId: userEmpId,
+    isDeleted: false
+  })
+    .select('name employeeCode email phone joiningDate status departmentId designationId shiftId avatar')
+    .populate('departmentId', 'name code')
+    .populate('designationId', 'title grade')
+    .populate('shiftId', 'name startTime endTime type isCrossMidnight')
+    .sort({ name: 1 })
+    .lean();
+
+  // 6. Enrich squads with calculated properties
+  const enrichedSquads = squads.map((squad) => {
+    const isLeader = squad.leaderId?._id?.toString() === userEmpId.toString();
+    const myMemberDoc = squad.members?.find(
+      (m) => m.employeeId?._id?.toString() === userEmpId.toString() && m.status === 'active'
+    );
+    const myRole = isLeader ? 'Leader' : (myMemberDoc?.role || 'Member');
+    const squadProjects = projects.filter((p) => p.teamId?.toString() === squad._id.toString());
+    const squadMyTasks = myTasks.filter((t) => t.projectId?.teamId?.toString() === squad._id.toString());
+    const activeMembers = squad.members?.filter((m) => m.status === 'active') || [];
+
+    return {
+      ...squad,
+      isLeader,
+      myRole,
+      assignedProjects: squadProjects,
+      myTasks: squadMyTasks,
+      stats: {
+        totalMembers: activeMembers.length,
+        totalProjects: squadProjects.length,
+        activeProjects: squadProjects.filter((p) => ['active', 'in_progress'].includes(p.status)).length,
+        myPendingTasks: squadMyTasks.filter((t) => t.status !== 'completed').length,
+        myCompletedTasks: squadMyTasks.filter((t) => t.status === 'completed').length
+      }
+    };
+  });
+
+  return {
+    employee: currentEmployee
+      ? {
+          _id: currentEmployee._id,
+          name: currentEmployee.name,
+          employeeCode: currentEmployee.employeeCode,
+          avatar: currentEmployee.avatar || '',
+          department: currentEmployee.departmentId?.name || '',
+          designation: currentEmployee.designationId?.title || ''
+        }
+      : null,
+    squads: enrichedSquads,
+    directReports,
+    isLineManager: directReports.length > 0,
+    stats: {
+      totalSquads: enrichedSquads.length,
+      ledSquadsCount: enrichedSquads.filter((s) => s.isLeader).length,
+      memberSquadsCount: enrichedSquads.filter((s) => !s.isLeader).length,
+      totalDirectReports: directReports.length
+    }
   };
 };

@@ -151,3 +151,35 @@ export const getMyTeams = asyncHandler(async (req, res) => {
     message: 'User teams retrieved successfully'
   });
 });
+
+export const getMyTeamOverview = asyncHandler(async (req, res) => {
+  const data = await teamService.getMyTeamOverview({ user: req.user });
+
+  res.status(200).json({
+    success: true,
+    statusCode: 200,
+    data,
+    message: 'User team overview retrieved successfully'
+  });
+});
+
+export const getMyTeamTasks = asyncHandler(async (req, res) => {
+  const scope = req.user?.roles?.some((r) =>
+    typeof r === 'object' ? r.name === 'Super Admin' : r === 'Super Admin'
+  )
+    ? 'all'
+    : 'own';
+
+  const data = await teamService.getMyTeamTasks({
+    teamId: req.params.id,
+    user: req.user,
+    scope
+  });
+
+  res.status(200).json({
+    success: true,
+    statusCode: 200,
+    data,
+    message: 'Team tasks retrieved successfully'
+  });
+});

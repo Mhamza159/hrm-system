@@ -97,7 +97,7 @@ export function Sidebar({ isOpen = false, onClose }) {
     { type: 'link', name: 'Dashboard', path: '/', icon: LayoutDashboard, exact: true },
     { type: 'link', name: 'My Profile', path: '/me', icon: User },
     { type: 'link', name: 'Org Chart', path: '/org-chart', icon: Network, permission: 'org.view' },
-    { type: 'link', name: 'My Team', path: '/teams/my', icon: UserCheck, permission: 'org.view', managerOnly: true },
+    { type: 'link', name: 'My Team', path: '/teams/my', icon: UserCheck, permission: 'org.view' },
     { type: 'link', name: 'Employees', path: '/employees', icon: Users, permission: 'employee.view', managerOnly: true, badge: (moduleCounts.employees || 0) > 0 ? moduleCounts.employees : undefined },
     {
       type: 'group',

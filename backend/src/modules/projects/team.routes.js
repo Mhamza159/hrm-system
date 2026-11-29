@@ -39,6 +39,12 @@ teamRouter.get(
   teamController.getMyTeams
 );
 
+teamRouter.get(
+  '/my-overview',
+  checkPermission(['team.view', 'org.view']),
+  teamController.getMyTeamOverview
+);
+
 // Delegate to departmentController.getMyTeam for historical Module M4 My Team view
 teamRouter.get(
   '/my',
@@ -93,6 +99,13 @@ teamRouter.get(
   checkPermission('team.view'),
   validate(paramIdSchema),
   teamController.getTeamDashboard
+);
+
+teamRouter.get(
+  '/:id/my-team-tasks',
+  checkPermission('team.view'),
+  validate(paramIdSchema),
+  teamController.getMyTeamTasks
 );
 
 teamRouter.get(

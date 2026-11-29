@@ -50,6 +50,25 @@ export const teamsApi = baseApi.injectEndpoints({
       providesTags: [{ type: 'Team', id: 'MY_TEAMS' }]
     }),
 
+    getMyTeamOverview: builder.query({
+      query: () => ({
+        url: '/teams/my-overview',
+        method: 'GET'
+      }),
+      providesTags: [
+        { type: 'Team', id: 'MY_OVERVIEW' },
+        { type: 'Team', id: 'MY_TEAMS' }
+      ]
+    }),
+
+    getMyTeamTasks: builder.query({
+      query: (teamId) => ({
+        url: `/teams/${teamId}/my-team-tasks`,
+        method: 'GET'
+      }),
+      providesTags: (result, error, teamId) => [{ type: 'Team', id: `TASKS_${teamId}` }]
+    }),
+
     createTeam: builder.mutation({
       query: (body) => ({
         url: '/teams',
@@ -125,6 +144,8 @@ export const {
   useGetTeamByIdQuery,
   useGetTeamDashboardQuery,
   useGetMyTeamsQuery,
+  useGetMyTeamOverviewQuery,
+  useGetMyTeamTasksQuery,
   useCreateTeamMutation,
   useUpdateTeamMutation,
   useManageTeamMembershipMutation,
