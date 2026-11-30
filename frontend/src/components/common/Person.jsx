@@ -14,6 +14,9 @@ const SIZES = {
   sm: 'w-8 h-8 text-[11px]',
   md: 'w-9 h-9 text-xs',
   lg: 'w-11 h-11 text-sm',
+  xl: 'w-12 h-12 text-sm',
+  '2xl': 'w-16 h-16 text-lg',
+  '3xl': 'w-20 h-20 text-xl',
 };
 
 export const initialsOf = (name) =>

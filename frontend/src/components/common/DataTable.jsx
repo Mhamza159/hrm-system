@@ -36,7 +36,8 @@ export function DataTable({
   emptyIcon = undefined,
   pagination = null,
   onRowClick = null,
-  className = ''
+  className = '',
+  minWidth = null // e.g. 1000 → table scrolls horizontally instead of squashing columns
 }) {
   const [searchTerm, setSearchTerm] = useState('');
   const [sortConfig, setSortConfig] = useState({ key: null, direction: 'asc' });
@@ -114,17 +115,20 @@ export function DataTable({
       {/* Table Container Surface (Matching docs/ui-reference.png Card) */}
       <div className="w-full overflow-hidden rounded-2xl border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#111D17] shadow-sm">
         <div className="overflow-x-auto no-scrollbar">
-          <table className="w-full text-left border-collapse text-xs">
+          <table className="w-full text-left border-collapse text-xs" style={minWidth ? { minWidth } : undefined}>
             <thead>
               <tr className="border-b border-slate-200 dark:border-[#1A3125] bg-slate-50/70 dark:bg-[#0E1A14] text-slate-500 dark:text-slate-400 font-semibold uppercase tracking-wider text-[11px]">
                 {columns.map((col, cIdx) => (
                   <th
                     key={col.key || col.accessor ? `${col.key || col.accessor}-${cIdx}` : `${col.label || col.header || 'col'}-${cIdx}`}
                     className={cn(
-                      'py-3.5 px-4 select-none',
+                      'py-3.5 px-4 select-none whitespace-nowrap align-middle',
+                      col.align === 'right' && 'text-right',
+                      col.align === 'center' && 'text-center',
                       col.sortable && 'cursor-pointer hover:text-slate-900 dark:hover:text-white transition-colors',
                       col.className
                     )}
+                    style={col.width ? { width: col.width } : undefined}
                     onClick={() => col.sortable && handleSort(col.key || col.accessor)}
                   >
                     <div className="inline-flex items-center gap-1.5">
@@ -198,7 +202,9 @@ export function DataTable({
                         <td
                           key={`${fieldKey || col.label || col.header || 'cell'}-${cIdx}`}
                           className={cn(
-                            'py-3 px-4 tabular-nums',
+                            'py-3 px-4 tabular-nums align-middle',
+                            col.align === 'right' && 'text-right',
+                            col.align === 'center' && 'text-center',
                             col.className
                           )}
                         >

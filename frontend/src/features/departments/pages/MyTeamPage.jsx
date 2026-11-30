@@ -52,6 +52,7 @@ import { StatCard } from '../../../components/common/StatCard.jsx';
 import { ScreenSkeleton } from '../../../components/common/ScreenSkeleton.jsx';
 import { TeamMemberCard } from '../components/TeamMemberCard.jsx';
 import { MyTeamCard } from '../components/MyTeamCard.jsx';
+import { SquadMemberCard } from '../components/SquadMemberCard.jsx';
 import AttachmentList from '../../projects/components/AttachmentList.jsx';
 import ActivityTimeline from '../../projects/components/ActivityTimeline.jsx';
 import {
@@ -491,59 +492,18 @@ export const MyTeamPage = () => {
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                 {filteredRoster.map((member) => {
                   const emp = member.employeeId || {};
-                  const isSquadLeader = activeSquad.leaderId?._id?.toString() === emp._id?.toString();
-
                   return (
-                    <div
-                      key={emp._id || Math.random()}
-                      className="p-4 rounded-2xl border border-slate-200 dark:border-[#1E2235] bg-white dark:bg-[#0F111A] flex items-start gap-3.5 shadow-2xs hover:border-emerald-500/30 transition"
-                    >
-                      {emp.avatar ? (
-                        <img
-                          src={emp.avatar}
-                          alt={emp.name}
-                          className="w-10 h-10 rounded-full object-cover border border-slate-200 dark:border-slate-800 shrink-0"
-                        />
-                      ) : (
-                        <div className="w-10 h-10 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-bold flex items-center justify-center text-sm border border-emerald-500/20 shrink-0">
-                          {emp.name ? emp.name.slice(0, 2).toUpperCase() : 'TM'}
-                        </div>
-                      )}
-
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-1 mb-0.5">
-                          <h4 className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                            {emp.name}
-                          </h4>
-                          {isSquadLeader ? (
-                            <span className="text-[9px] font-black px-1.5 py-0.5 rounded-sm bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 flex items-center gap-0.5 shrink-0">
-                              <Crown className="w-2.5 h-2.5" />
-                              <span>LEADER</span>
-                            </span>
-                          ) : (
-                            <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded-sm bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 shrink-0">
-                              {member.role || 'Member'}
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                          {emp.employeeCode || 'EMP-XXXX'}
-                        </div>
-
-                        <div className="text-[11px] text-slate-400 truncate mt-0.5">
-                          {emp.email}
-                        </div>
-
-                        <div className="text-[10px] text-slate-400 mt-2 pt-2 border-t border-slate-100 dark:border-[#161926] flex items-center justify-between">
-                          <span>Joined {new Date(member.joinedAt || Date.now()).toLocaleDateString()}</span>
-                          <span className="text-emerald-500 font-semibold">Active Member</span>
-                        </div>
-                      </div>
-                    </div>
+                    <SquadMemberCard
+                      key={emp._id || member._id}
+                      member={member}
+                      isLeader={activeSquad.leaderId?._id?.toString() === emp._id?.toString()}
+                    />
                   );
                 })}
               </div>
+              {filteredRoster.length === 0 && (
+                <div className="p-8 text-center text-xs text-slate-400">No squad members match the selected filter.</div>
+              )}
             </div>
           )}
 
@@ -605,10 +565,10 @@ export const MyTeamPage = () => {
                         </span>
                         <button
                           type="button"
-                          onClick={() => navigate('/projects/portfolio')}
+                          onClick={() => navigate(`/projects/tasks?projectId=${project._id}`)}
                           className="font-bold text-emerald-600 dark:text-emerald-400 hover:text-emerald-500 flex items-center gap-1 cursor-pointer"
                         >
-                          <span>Portfolio View</span>
+                          <span>View Tasks</span>
                           <ExternalLink className="w-3 h-3" />
                         </button>
                       </div>

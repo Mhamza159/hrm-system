@@ -58,13 +58,16 @@ export function LeaveBalanceCards({ employeeId, year, onApplyClick }) {
   if (employeeId) queryParams.employeeId = employeeId;
   if (year) queryParams.year = year;
 
+  // Super Admin has no quota of their own, but must still see other employees' balances
+  // (Employee → Full Profile → Leaves & Quota passes employeeId)
+  const hideOwnForSuperAdmin = isSuperAdmin && !employeeId;
   const { data: response, isLoading, isError, error } = useGetLeaveBalanceQuery(queryParams, {
-    skip: isSuperAdmin
+    skip: hideOwnForSuperAdmin
   });
   const balanceData = response?.data;
   const balances = balanceData?.balances || [];
 
-  if (isSuperAdmin) {
+  if (hideOwnForSuperAdmin) {
     return null;
   }
 

@@ -293,7 +293,8 @@ export const importEmployees = asyncHandler(async (req, res) => {
 export const exportEmployees = asyncHandler(async (req, res) => {
   const buffer = await employeeService.exportEmployeesToExcel(
     req.query,
-    req.user
+    req.user,
+    req.permissionScope
   );
   res.setHeader(
     'Content-Type',

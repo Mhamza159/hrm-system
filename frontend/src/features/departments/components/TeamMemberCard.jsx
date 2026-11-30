@@ -117,8 +117,8 @@ export const TeamMemberCard = ({ member }) => {
                       <Sun className="w-3 h-3 text-amber-600 dark:text-amber-400" /> Day
                     </span>
                   )}
-                  <span className="font-mono text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    {member.shift.startTime} – {member.shift.endTime}
+                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-300 truncate" title={member.shift.name}>
+                    {member.shift.name} · <span className="font-mono">{member.shift.startTime}–{member.shift.endTime}</span>
                   </span>
                 </>
               ) : (

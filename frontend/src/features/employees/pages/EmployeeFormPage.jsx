@@ -49,6 +49,7 @@ import { useGetRolesQuery } from '../../roles/rolesApi.js';
 import { RoleSelect } from '../components/RoleSelect.jsx';
 import { ManagerSelect } from '../components/ManagerSelect.jsx';
 import { PageHeader } from '../../../components/common/PageHeader.jsx';
+import { BackButton } from '../../../components/common/BackButton.jsx';
 import { Card } from '../../../components/common/Card.jsx';
 import { cn } from '../../../lib/utils.js';
 
@@ -406,6 +407,7 @@ export default function EmployeeFormPage() {
 
   return (
     <div className="space-y-6 w-full pb-12">
+      <BackButton fallback={isSuperAdminProfile ? '/me' : isEditMode ? '/employees/' + id : '/employees'} />
       <PageHeader
         title={
           isSuperAdminProfile
@@ -420,19 +422,6 @@ export default function EmployeeFormPage() {
             : isEditMode
             ? 'Update personal, organizational and financial details.'
             : 'Register complete personnel credentials and provision self-service portal account.'
-        }
-        actions={
-          <button
-            type="button"
-            onClick={() => {
-              // history.state.idx is React Router's position; 0 means this page was opened directly
-              if (window.history.state?.idx > 0) navigate(-1);
-              else navigate(isSuperAdminProfile ? '/me' : isEditMode ? '/employees/' + id : '/employees');
-            }}
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#111D17] hover:bg-slate-50 dark:hover:bg-[#162820] text-slate-700 dark:text-slate-200 text-xs font-semibold transition-colors shadow-xs"
-          >
-            <ArrowLeft className="w-4 h-4 rtl:rotate-180" aria-hidden="true" /> Back
-          </button>
         }
       />
 

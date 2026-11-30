@@ -1,21 +1,20 @@
 /**
  * @file ActivityTimeline.jsx
- * @description Enterprise Activity & Audit Timeline Feed.
- * 
- * SPECIFICATION:
- * - Module: M22 Project & Team Management (Phase 42 Plan 42-07)
- * - Design: ELVARA Emerald / Linear Dark Craft, hairline borders, subtle backdrops.
+ * @description Activity & audit trail feed for projects, tasks and teams.
+ * Uses the app's slate/emerald palette (the shadcn tokens bg-muted/text-foreground are not
+ * defined in this Tailwind config, which left the old feed unstyled).
  */
 
 import React, { useState } from 'react';
 import {
   History,
   Activity,
-  User,
   PlusCircle,
   Edit3,
   Trash2,
   CheckCircle,
+  Archive,
+  RotateCcw,
   FileText,
   Clock,
   ChevronDown,
@@ -30,6 +29,76 @@ import {
   useGetTeamActivitiesQuery
 } from '../activityApi.js';
 
+const ACTION_STYLES = [
+  { match: ['CREATE', 'INSTANTIATE', 'IMPORT'], icon: PlusCircle, label: 'Created', tone: 'emerald' },
+  { match: ['DELETE'], icon: Trash2, label: 'Deleted', tone: 'rose' },
+  { match: ['ARCHIVE'], icon: Archive, label: 'Archived', tone: 'amber' },
+  { match: ['RESTORE'], icon: RotateCcw, label: 'Restored', tone: 'blue' },
+  { match: ['APPROVE', 'COMPLETE', 'SUBMIT'], icon: CheckCircle, label: 'Approved', tone: 'emerald' },
+  { match: ['UPDATE', 'CHANGE', 'LOG_TIME'], icon: Edit3, label: 'Updated', tone: 'blue' }
+];
+
+const TONES = {
+  emerald: { chip: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800/60', dot: 'bg-emerald-500 text-white' },
+  rose: { chip: 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800/60', dot: 'bg-rose-500 text-white' },
+  amber: { chip: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800/60', dot: 'bg-amber-500 text-white' },
+  blue: { chip: 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800/60', dot: 'bg-blue-500 text-white' },
+  slate: { chip: 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700', dot: 'bg-slate-500 text-white' }
+};
+
+const humanize = (s = '') => s.toLowerCase().replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
+
+const getActionStyle = (action = '') => {
+  const act = action.toUpperCase();
+  const found = ACTION_STYLES.find((s) => s.match.some((m) => act.includes(m)));
+  const style = found || { icon: Activity, label: humanize(act) || 'Activity', tone: 'slate' };
+  return { ...style, ...TONES[style.tone] };
+};
+
+// Returns null for values a non-technical reader can't use (ids, raw sub-documents), so the row is hidden
+const formatValue = (v) => {
+  if (v === null || v === undefined || v === '') return '—';
+  if (Array.isArray(v)) {
+    const parts = v.map(formatValue);
+    if (parts.some((p) => p === null)) return null;
+    return parts.length ? parts.join(', ') : '—';
+  }
+  if (typeof v === 'object') return v.name || v.title || v.code || null;
+  if (typeof v === 'string' && /^[a-f0-9]{24}$/i.test(v)) return null;
+  if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(v)) return new Date(v).toLocaleString();
+  return String(v);
+};
+
+const HIDDEN_KEYS = ['projectId', 'taskId', 'teamId', 'targetId', '_id', '__v', 'updatedAt', 'createdAt', 'isDeleted', 'deletedAt', 'deletedBy', 'membershipHistory', 'members'];
+
+// Turn {before, after} into changed-field rows; otherwise list the plain detail fields
+const detailRows = (details) => {
+  if (!details || typeof details !== 'object') return [];
+  const { before, after } = details;
+  if (before || after) {
+    const keys = new Set([...Object.keys(before || {}), ...Object.keys(after || {})]);
+    return [...keys]
+      .filter((k) => !HIDDEN_KEYS.includes(k) && JSON.stringify(before?.[k]) !== JSON.stringify(after?.[k]))
+      .map((k) => ({ field: humanize(k), from: formatValue(before?.[k]), to: formatValue(after?.[k]) }))
+      .filter((r) => r.from !== null && r.to !== null);
+  }
+  return Object.entries(details)
+    .filter(([k, v]) => !HIDDEN_KEYS.includes(k) && v !== undefined)
+    .map(([k, v]) => ({ field: humanize(k), to: formatValue(v) }))
+    .filter((r) => r.to !== null);
+};
+
+const formatTimestamp = (dateString) => {
+  if (!dateString) return '';
+  const date = new Date(dateString);
+  const diffMins = Math.floor((Date.now() - date) / 60000);
+  if (diffMins < 1) return 'just now';
+  if (diffMins < 60) return `${diffMins}m ago`;
+  if (diffMins < 1440) return `${Math.floor(diffMins / 60)}h ago`;
+  if (diffMins < 10080) return `${Math.floor(diffMins / 1440)}d ago`;
+  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+};
+
 export const ActivityTimeline = ({
   targetType = 'task', // 'project' | 'task' | 'team'
   targetId,
@@ -37,114 +106,37 @@ export const ActivityTimeline = ({
 }) => {
   const [page, setPage] = useState(1);
   const [actionFilter, setActionFilter] = useState('');
-  const [expandedDiffs, setExpandedDiffs] = useState({});
+  const [expanded, setExpanded] = useState({});
 
-  const projectQuery = useGetProjectActivitiesQuery(
-    { id: targetId, page, limit: 20, action: actionFilter || undefined },
-    { skip: targetType !== 'project' || !targetId }
-  );
-  const taskQuery = useGetTaskActivitiesQuery(
-    { id: targetId, page, limit: 20, action: actionFilter || undefined },
-    { skip: targetType !== 'task' || !targetId }
-  );
-  const teamQuery = useGetTeamActivitiesQuery(
-    { id: targetId, page, limit: 20, action: actionFilter || undefined },
-    { skip: targetType !== 'team' || !targetId }
-  );
-
-  const activeQuery =
-    targetType === 'project'
-      ? projectQuery
-      : targetType === 'team'
-      ? teamQuery
-      : taskQuery;
+  const args = { id: targetId, page, limit: 20, action: actionFilter || undefined };
+  const projectQuery = useGetProjectActivitiesQuery(args, { skip: targetType !== 'project' || !targetId });
+  const taskQuery = useGetTaskActivitiesQuery(args, { skip: targetType !== 'task' || !targetId });
+  const teamQuery = useGetTeamActivitiesQuery(args, { skip: targetType !== 'team' || !targetId });
+  const activeQuery = targetType === 'project' ? projectQuery : targetType === 'team' ? teamQuery : taskQuery;
 
   const { data: response, isLoading, isFetching } = activeQuery;
   const activities = response?.data?.data || [];
   const meta = response?.data?.meta || { total: 0, pages: 1, page: 1 };
 
-  const toggleDiff = (id) => {
-    setExpandedDiffs((prev) => ({ ...prev, [id]: !prev[id] }));
-  };
-
-  const formatTimestamp = (dateString) => {
-    if (!dateString) return '';
-    const date = new Date(dateString);
-    const now = new Date();
-    const diffMs = now - date;
-    const diffMins = Math.floor(diffMs / 60000);
-    const diffHours = Math.floor(diffMs / 3600000);
-    const diffDays = Math.floor(diffMs / 86400000);
-
-    if (diffMins < 1) return 'just now';
-    if (diffMins < 60) return `${diffMins}m ago`;
-    if (diffHours < 24) return `${diffHours}h ago`;
-    if (diffDays < 7) return `${diffDays}d ago`;
-    return date.toLocaleDateString(undefined, {
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit'
-    });
-  };
-
-  const getActionBadge = (action = '') => {
-    const act = action.toUpperCase();
-    if (act.includes('CREATE')) {
-      return {
-        icon: PlusCircle,
-        label: 'Created',
-        className: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20'
-      };
-    }
-    if (act.includes('UPDATE')) {
-      return {
-        icon: Edit3,
-        label: 'Updated',
-        className: 'bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/20'
-      };
-    }
-    if (act.includes('DELETE')) {
-      return {
-        icon: Trash2,
-        label: 'Deleted',
-        className: 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20'
-      };
-    }
-    if (act.includes('APPROVE') || act.includes('COMPLETE')) {
-      return {
-        icon: CheckCircle,
-        label: 'Approved',
-        className: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20'
-      };
-    }
-    return {
-      icon: Activity,
-      label: act,
-      className: 'bg-muted text-muted-foreground border-border'
-    };
-  };
-
   return (
     <div className="space-y-4">
       {/* Header */}
-      <div className="flex items-center justify-between pb-3 border-b border-border">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
         <div className="flex items-center gap-2">
           <History className="h-4 w-4 text-emerald-500" />
-          <h3 className="text-sm font-semibold text-foreground">{title}</h3>
-          <span className="px-2 py-0.5 text-[11px] rounded-full bg-muted text-muted-foreground font-mono">
+          <h3 className="text-sm font-bold text-slate-900 dark:text-white">{title}</h3>
+          <span className="px-2 py-0.5 text-[11px] rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-mono">
             {meta.total || 0}
           </span>
         </div>
 
-        {/* Action filter */}
         <select
           value={actionFilter}
           onChange={(e) => {
             setActionFilter(e.target.value);
             setPage(1);
           }}
-          className="text-xs bg-background border border-input rounded-md px-2 py-1 text-foreground focus:outline-hidden focus:ring-1 focus:ring-emerald-500"
+          className="h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500"
         >
           <option value="">All Actions</option>
           <option value="CREATE">Created</option>
@@ -153,146 +145,126 @@ export const ActivityTimeline = ({
         </select>
       </div>
 
-      {/* Content Feed */}
       {isLoading ? (
-        <div className="py-12 flex flex-col items-center justify-center gap-2 text-muted-foreground text-xs">
+        <div className="py-12 flex flex-col items-center justify-center gap-2 text-slate-400 text-xs">
           <Loader2 className="h-5 w-5 animate-spin text-emerald-500" />
           <span>Loading activity history...</span>
         </div>
       ) : activities.length === 0 ? (
-        <div className="py-10 text-center rounded-xl border border-dashed border-border bg-card/40 p-6">
-          <FileText className="h-8 w-8 text-muted-foreground/40 mx-auto mb-2" />
-          <p className="text-xs text-muted-foreground">
-            No activity recorded for this {targetType} yet.
-          </p>
+        <div className="py-12 text-center rounded-2xl border border-dashed border-slate-200 dark:border-slate-800">
+          <FileText className="h-8 w-8 text-slate-300 dark:text-slate-700 mx-auto mb-2" />
+          <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">No activity recorded yet</p>
+          <p className="text-[11px] text-slate-400 mt-0.5">Changes to this {targetType} will appear here.</p>
         </div>
       ) : (
-        <div className="relative pl-6 space-y-4 before:absolute before:left-2.5 before:top-2 before:bottom-2 before:w-[1px] before:bg-border">
+        <ol className="relative space-y-3 pl-9 before:absolute before:left-[13px] before:top-3 before:bottom-3 before:w-px before:bg-slate-200 dark:before:bg-slate-800">
           {activities.map((item) => {
-            const badge = getActionBadge(item.action);
-            const Icon = badge.icon;
-            const actor = item.actorId;
-            const actorName = actor?.name || item.actorEmail || 'System';
-            const actorInitials = actorName
-              .split(' ')
-              .map((n) => n[0])
-              .join('')
-              .slice(0, 2)
-              .toUpperCase();
-
-            const hasDetails =
-              item.details &&
-              (item.details.before ||
-                item.details.after ||
-                Object.keys(item.details).some(
-                  (k) => !['projectId', 'taskId', 'teamId', 'targetId'].includes(k)
-                ));
-            const isExpanded = Boolean(expandedDiffs[item._id]);
+            const style = getActionStyle(item.action);
+            const Icon = style.icon;
+            const actorName = item.actorId?.name || item.actorEmail || 'System';
+            const initials = actorName.split(' ').map((n) => n[0]).join('').slice(0, 2).toUpperCase();
+            const rows = detailRows(item.details);
+            const isOpen = Boolean(expanded[item._id]);
 
             return (
-              <div key={item._id} className="relative group">
-                {/* Node icon on timeline rail */}
-                <div className="absolute -left-6 top-1.5 flex items-center justify-center w-5 h-5 rounded-full bg-background border border-border shadow-xs text-foreground group-hover:border-emerald-500 transition">
-                  <Icon className="h-2.5 w-2.5 text-muted-foreground group-hover:text-emerald-500 transition" />
-                </div>
+              <li key={item._id} className="relative">
+                <span className={`absolute -left-9 top-3 flex h-7 w-7 items-center justify-center rounded-full ring-4 ring-white dark:ring-slate-900 ${style.dot}`}>
+                  <Icon className="h-3.5 w-3.5" />
+                </span>
 
-                {/* Card Container */}
-                <div className="rounded-xl border border-border bg-card/60 p-3 hover:bg-card/90 transition text-xs space-y-2">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      {actor?.avatar ? (
-                        <img
-                          src={actor.avatar}
-                          alt={actorName}
-                          className="w-5 h-5 rounded-full object-cover border border-border"
-                        />
+                <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 hover:border-emerald-500/40 transition-colors">
+                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      {item.actorId?.avatar ? (
+                        <img src={item.actorId.avatar} alt={actorName} className="h-8 w-8 rounded-full object-cover border border-slate-200 dark:border-slate-700 shrink-0" />
                       ) : (
-                        <div className="w-5 h-5 rounded-full bg-muted flex items-center justify-center text-[10px] font-medium text-foreground border border-border">
-                          {actorInitials || <User className="h-2.5 w-2.5" />}
+                        <div className="h-8 w-8 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center text-[11px] font-bold shrink-0">
+                          {initials || 'SY'}
                         </div>
                       )}
-                      <div>
-                        <span className="font-medium text-foreground">{actorName}</span>
-                        {item.actorRole && item.actorRole !== 'SYSTEM' && (
-                          <span className="text-[10px] text-muted-foreground ml-1.5">
-                            ({item.actorRole})
-                          </span>
-                        )}
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                          {actorName}
+                          {item.actorRole && item.actorRole !== 'SYSTEM' && (
+                            <span className="ml-1.5 font-normal text-[11px] text-slate-400">{item.actorRole}</span>
+                          )}
+                        </p>
+                        <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                          {item.description || `${humanize(item.action)} on ${item.targetModel || targetType}`}
+                        </p>
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium border ${badge.className}`}
-                      >
-                        {badge.label}
+                    <div className="flex items-center gap-2 shrink-0 sm:pt-0.5">
+                      <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold border ${style.chip}`}>
+                        {style.label}
                       </span>
-                      <span className="text-[11px] text-muted-foreground flex items-center gap-1 font-mono">
-                        <Clock className="h-2.5 w-2.5" />
+                      <span className="text-[11px] text-slate-400 flex items-center gap-1" title={item.createdAt ? new Date(item.createdAt).toLocaleString() : ''}>
+                        <Clock className="h-3 w-3" />
                         {formatTimestamp(item.createdAt)}
                       </span>
                     </div>
                   </div>
 
-                  {/* Description */}
-                  <p className="text-foreground text-xs leading-relaxed">
-                    {item.description || `${item.action} on ${item.targetModel || 'item'}`}
-                  </p>
-
-                  {/* Expandable diff / details if available */}
-                  {hasDetails && (
-                    <div className="pt-1">
+                  {rows.length > 0 && (
+                    <div className="mt-2.5 pl-10">
                       <button
-                        onClick={() => toggleDiff(item._id)}
-                        className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground font-mono transition"
+                        type="button"
+                        onClick={() => setExpanded((p) => ({ ...p, [item._id]: !p[item._id] }))}
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer"
                       >
-                        {isExpanded ? (
-                          <>
-                            <ChevronUp className="h-3 w-3" /> Hide audit details
-                          </>
-                        ) : (
-                          <>
-                            <ChevronDown className="h-3 w-3" /> View audit details
-                          </>
-                        )}
+                        {isOpen ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+                        {isOpen ? 'Hide details' : `View details (${rows.length})`}
                       </button>
 
-                      {isExpanded && (
-                        <div className="mt-2 p-2.5 rounded-lg bg-muted/40 border border-border text-[11px] font-mono overflow-x-auto max-h-48">
-                          <pre className="text-muted-foreground whitespace-pre-wrap">
-                            {JSON.stringify(item.details, null, 2)}
-                          </pre>
-                        </div>
+                      {isOpen && (
+                        <dl className="mt-2 divide-y divide-slate-100 dark:divide-slate-800 rounded-xl border border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/40 text-[11px]">
+                          {rows.map((r) => (
+                            <div key={r.field} className="grid grid-cols-[120px_1fr] gap-3 px-3 py-2">
+                              <dt className="font-semibold text-slate-500 dark:text-slate-400 truncate">{r.field}</dt>
+                              <dd className="text-slate-700 dark:text-slate-200 break-words">
+                                {r.from !== undefined && (
+                                  <>
+                                    <span className="line-through text-slate-400">{r.from}</span>
+                                    <span className="mx-1.5 text-slate-400">→</span>
+                                  </>
+                                )}
+                                <span className="font-medium">{r.to}</span>
+                              </dd>
+                            </div>
+                          ))}
+                        </dl>
                       )}
                     </div>
                   )}
                 </div>
-              </div>
+              </li>
             );
           })}
-        </div>
+        </ol>
       )}
 
-      {/* Pagination Footer */}
       {meta.pages > 1 && (
-        <div className="flex items-center justify-between pt-2 border-t border-border text-xs text-muted-foreground">
+        <div className="flex items-center justify-between pt-3 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-500">
           <span>
             Page {meta.page} of {meta.pages}
           </span>
           <div className="flex items-center gap-1.5">
             <button
+              type="button"
               onClick={() => setPage((p) => Math.max(1, p - 1))}
               disabled={page <= 1 || isFetching}
-              className="p-1 rounded border border-border hover:bg-muted disabled:opacity-40 transition"
-              title="Previous Page"
+              className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 cursor-pointer"
+              title="Previous page"
             >
               <ChevronLeft className="h-3.5 w-3.5" />
             </button>
             <button
+              type="button"
               onClick={() => setPage((p) => Math.min(meta.pages, p + 1))}
               disabled={page >= meta.pages || isFetching}
-              className="p-1 rounded border border-border hover:bg-muted disabled:opacity-40 transition"
-              title="Next Page"
+              className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 cursor-pointer"
+              title="Next page"
             >
               <ChevronRight className="h-3.5 w-3.5" />
             </button>

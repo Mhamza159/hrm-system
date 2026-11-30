@@ -301,22 +301,11 @@ export const createEmployee = async (payload, actor) => {
  * @param {string} permissionScope
  * @returns {Promise<Object>}
  */
-export const getEmployees = async (
-  { page = 1, limit = 10, search, departmentId, designationId, status, employmentType, skill, forReporting = false, archived = false, isDeleted = false },
-  actor,
-  permissionScope = 'all'
-) => {
-  // 1. Resolve horizontal data scope query conditions
-  const isArchived = String(archived) === 'true' || String(isDeleted) === 'true';
-  const conditions = { isDeleted: isArchived };
-
-  // Exclude Super Admin from general workforce directory and dashboards
-  // Allow inclusion ONLY when specifically querying for reporting manager selection
-  if (String(forReporting) !== 'true') {
-    conditions.email = { $nin: ['mhamzaofficial159@gmail.com', 'admin@hrm.company.pk'] };
-    conditions.employeeCode = { $ne: 'EMP-000' };
-  }
-
+/**
+ * Row-level (PBAC) filter shared by the directory list and the Excel export.
+ * own → self, department → actor's department, team → direct reports, all → no filter.
+ */
+const applyEmployeeScope = async (conditions, actor, permissionScope) => {
   if (permissionScope === 'own') {
     conditions.$or = [
       { userId: actor._id },
@@ -338,6 +327,26 @@ export const getEmployees = async (
       { managerId: actor._id }
     ];
   }
+  return conditions;
+};
+
+export const getEmployees = async (
+  { page = 1, limit = 10, search, departmentId, designationId, status, employmentType, skill, forReporting = false, archived = false, isDeleted = false },
+  actor,
+  permissionScope = 'all'
+) => {
+  // 1. Resolve horizontal data scope query conditions
+  const isArchived = String(archived) === 'true' || String(isDeleted) === 'true';
+  const conditions = { isDeleted: isArchived };
+
+  // Exclude Super Admin from general workforce directory and dashboards
+  // Allow inclusion ONLY when specifically querying for reporting manager selection
+  if (String(forReporting) !== 'true') {
+    conditions.email = { $nin: ['mhamzaofficial159@gmail.com', 'admin@hrm.company.pk'] };
+    conditions.employeeCode = { $ne: 'EMP-000' };
+  }
+
+  await applyEmployeeScope(conditions, actor, permissionScope);
 
   // 2. Apply explicit search term with regex sanitization (ReDoS defense)
   if (search && search.trim()) {
@@ -2204,10 +2213,15 @@ export const importEmployeesFromExcel = async (buffer, actor) => {
  * @param {Object} actor
  * @returns {Promise<Buffer>}
  */
-export const exportEmployeesToExcel = async (queryFilters = {}, actor) => {
-  const conditions = { isDeleted: false };
+export const exportEmployeesToExcel = async (queryFilters = {}, actor, permissionScope = 'all') => {
+  // Same tab/filters as the directory screen (Active / Suspended / Archived)
+  const conditions = { isDeleted: String(queryFilters.archived) === 'true' };
   if (queryFilters.departmentId) conditions.departmentId = queryFilters.departmentId;
-  if (queryFilters.status) conditions.status = queryFilters.status;
+  if (queryFilters.designationId) conditions.designationId = queryFilters.designationId;
+  if (queryFilters.status) conditions.status = new RegExp('^' + String(queryFilters.status).trim() + '$', 'i');
+  await applyEmployeeScope(conditions, actor, permissionScope);
+  const canViewCnic =
+    permissionScope === 'all' || actor?.roles?.some((r) => r.name === 'Super Admin' || r.name === 'HR Manager');
 
   // Super Admin is a system administrator, not an employee: exclude from workforce export
   conditions.email = { $nin: ['mhamzaofficial159@gmail.com', 'admin@hrm.company.pk'] };
@@ -2251,7 +2265,9 @@ export const exportEmployeesToExcel = async (queryFilters = {}, actor) => {
 
   employees.forEach((emp) => {
     let decryptedCnic = '—';
-    if (emp.cnic) {
+    if (emp.cnic && !canViewCnic) {
+      decryptedCnic = 'Restricted';
+    } else if (emp.cnic) {
       try {
         decryptedCnic = decrypt(emp.cnic);
       } catch {

@@ -98,4 +98,15 @@ describe('Org Chart PBAC/RBAC: every org.view scope and a revoked permission', (
     expect(ids(res.body.data.tree).sort()).toEqual(['CEO', 'Dev', 'Lead']);
     expect(ids((await chart(tokens.own, `?employeeId=${tokens.ceoEmpId}&viewMode=team`)).body.data.tree)).not.toContain('Sales Head');
   });
+
+  it('Department view lists every person exactly once (same headcount as Company Wide)', async () => {
+    const company = (await chart(tokens.all)).body.data;
+    const dept = (await chart(tokens.all, '?viewMode=department')).body.data;
+    const deptNames = ids(dept.tree);
+    expect(new Set(deptNames).size).toBe(deptNames.length); // no one drawn twice
+    expect(deptNames.sort()).toEqual(ids(company.tree).sort());
+    expect(dept.stats.totalNodes).toBe(company.stats.totalNodes);
+    // A cross-department report (Lead, Engineering, reports to the CEO) heads their department's chart
+    expect(dept.tree.map((n) => n.name)).toContain('Lead');
+  });
 });

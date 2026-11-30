@@ -131,7 +131,7 @@ export function EmploymentDetailsCard({
               <Layers className="w-3.5 h-3.5 text-slate-400" /> Employment Type
             </span>
             <span className="font-semibold text-slate-900 dark:text-slate-100">
-              {employee?.employmentType || 'Permanent'}
+              {employee?.employmentType || '—'}
             </span>
           </div>
 
@@ -151,7 +151,7 @@ export function EmploymentDetailsCard({
             </span>
             <div className="text-right">
               <span className="font-semibold text-slate-900 dark:text-slate-100 block">
-                {employee?.shiftId?.name || 'General Shift'}
+                {employee?.shiftId?.name || 'Not assigned'}
               </span>
               <span className="text-[11px] font-mono text-[#00C471] block">
                 {employee?.shiftId?.startTime && employee?.shiftId?.endTime

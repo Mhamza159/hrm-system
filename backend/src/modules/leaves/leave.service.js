@@ -850,7 +850,7 @@ export const getEmployeeLeaveBalance = async (employeeId, year = new Date().getU
   await reconcileEmployeeLeaveBalance(employeeId, year);
 
   const leaveBalance = await LeaveBalance.findOne({ employeeId, year })
-    .populate('balances.leaveTypeId', 'name code isPaid carryForwardMax requiresAttachment minDaysForAttachment daysPerYear genderConstraint description');
+    .populate('balances.leaveTypeId', 'name code isPaid isActive carryForwardMax requiresAttachment minDaysForAttachment daysPerYear genderConstraint description');
 
   if (!leaveBalance) {
     return {

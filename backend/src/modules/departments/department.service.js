@@ -2425,6 +2425,18 @@ export const getOrgChart = async (requestingUserId, permissionScope = 'all', act
     }
   }
 
+  // Department view: someone whose manager sits in another department heads their own
+  // department's chart, so drop that cross-department edge — otherwise they (and their whole
+  // team) were drawn twice: once under the manager and again as a department root
+  const isTeamMode = permissionScope === 'team' || (options.viewMode || 'company') === 'team';
+  const isDeptMode = !isTeamMode && (permissionScope === 'department' || options.viewMode === 'department');
+  if (isDeptMode) {
+    for (const [mId, kids] of childrenMap.entries()) {
+      const mgr = employeeMap.get(mId);
+      if (mgr) childrenMap.set(mId, kids.filter((k) => employeeMap.get(k)?.departmentId === mgr.departmentId));
+    }
+  }
+
   // 3. Identify Root nodes based on scope and viewMode
   const rootIds = [];
   const requestedViewMode = options.viewMode || 'company';

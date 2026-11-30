@@ -25,6 +25,7 @@ import { StatusBadge } from '../../../components/common/StatusBadge.jsx';
 import { DesignationBadge } from '../../../components/common/DesignationBadge.jsx';
 import { RoleBadge } from '../../../components/common/RoleBadge.jsx';
 import { Can } from '../../../components/common/Can.jsx';
+import { PersonAvatar } from '../../../components/common/Person.jsx';
 
 export function EmployeeCard({
   employee,
@@ -37,20 +38,7 @@ export function EmployeeCard({
   isArchived = false,
   isSuperAdmin = false
 }) {
-  const isRowSuperAdmin =
-    employee.employeeCode === 'EMP-000' ||
-    employee.email === 'admin@hrm.company.pk' ||
-    employee.email === 'mhamzaofficial159@gmail.com';
-
-  const initials = employee.name
-    ? employee.name
-        .split(' ')
-        .filter(Boolean)
-        .map((n) => n[0])
-        .join('')
-        .toUpperCase()
-        .slice(0, 2)
-    : 'EM';
+  const isRowSuperAdmin = employee.employeeCode === 'EMP-000';
 
   const userRole = employee.userId?.roles?.[0];
   const desig = employee.designationId;
@@ -63,23 +51,14 @@ export function EmployeeCard({
       {/* Top Header: Avatar, Name, Status */}
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
-          {employee.avatar ? (
-            <img
-              src={employee.avatar}
-              alt={employee.name}
-              className="w-12 h-12 rounded-xl object-cover shrink-0 border border-slate-200 dark:border-[#1A3125] shadow-xs"
-            />
-          ) : (
-            <div className="w-12 h-12 rounded-xl bg-gradient-to-tr from-[#047857] to-[#00C471] text-slate-950 font-black text-sm flex items-center justify-center shrink-0 shadow-xs">
-              {initials}
-            </div>
-          )}
+          {/* Photo, or readable initials when there is none / it fails to load */}
+          <PersonAvatar name={employee.name} src={employee.avatar} size="xl" />
 
           <div className="min-w-0">
-            <h3 className="text-sm font-bold text-slate-900 dark:text-white truncate group-hover:text-[#00C471] transition-colors">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white truncate group-hover:text-[#00C471] transition-colors" title={employee.name}>
               {employee.name}
             </h3>
-            <span className="font-mono text-[11px] font-semibold text-[#00C471] bg-[#00C471]/10 px-2 py-0.5 rounded border border-[#00C471]/20 inline-block mt-0.5">
+            <span className="font-mono text-[11px] font-semibold text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-[#0A110D] px-2 py-0.5 rounded-md border border-slate-200 dark:border-[#1A3125] inline-block mt-1">
               {employee.employeeCode}
             </span>
           </div>
@@ -102,7 +81,7 @@ export function EmployeeCard({
           <span className="flex items-center gap-1.5 text-slate-400 dark:text-slate-500">
             <Building2 className="w-3.5 h-3.5" /> Dept
           </span>
-          <span className="font-semibold text-slate-800 dark:text-slate-200 truncate max-w-[160px]">
+          <span className="font-semibold text-slate-800 dark:text-slate-200 truncate max-w-[160px]" title={employee.departmentId?.name || ''}>
             {employee.departmentId?.name || 'Unassigned'}
           </span>
         </div>
@@ -111,20 +90,26 @@ export function EmployeeCard({
           <span className="flex items-center gap-1.5 text-slate-400 dark:text-slate-500">
             <Clock className="w-3.5 h-3.5" /> Shift
           </span>
-          <span className="font-mono font-medium text-slate-700 dark:text-slate-300">
-            {employee.shiftId
-              ? `${employee.shiftId.startTime} - ${employee.shiftId.endTime}`
-              : 'General Shift'}
-          </span>
+          {employee.shiftId ? (
+            <span className="font-mono font-medium text-slate-700 dark:text-slate-300" title={employee.shiftId.name}>
+              {employee.shiftId.startTime}–{employee.shiftId.endTime}
+            </span>
+          ) : (
+            <span className="italic text-slate-400">Not assigned</span>
+          )}
         </div>
 
         <div className="flex items-center justify-between text-slate-600 dark:text-slate-300">
           <span className="flex items-center gap-1.5 text-slate-400 dark:text-slate-500">
             <UserCheck className="w-3.5 h-3.5" /> Manager
           </span>
-          <span className="font-semibold text-slate-800 dark:text-slate-200 truncate max-w-[160px]">
-            {employee.managerId ? employee.managerId.name : 'Executive Line'}
-          </span>
+          {employee.managerId ? (
+            <span className="font-semibold text-slate-800 dark:text-slate-200 truncate max-w-[160px]" title={employee.managerId.name}>
+              {employee.managerId.name}
+            </span>
+          ) : (
+            <span className="italic text-slate-400">No manager</span>
+          )}
         </div>
       </div>
 
@@ -132,7 +117,7 @@ export function EmployeeCard({
       <div className="space-y-1 text-xs text-slate-500 dark:text-slate-400">
         <div className="flex items-center gap-2 truncate">
           <Mail className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-          <span className="truncate">{employee.email || '—'}</span>
+          <span className="truncate" title={employee.email || ''}>{employee.email || '—'}</span>
         </div>
         {employee.phone && (
           <div className="flex items-center gap-2 font-mono text-[11px]">

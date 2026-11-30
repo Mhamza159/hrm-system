@@ -11,7 +11,7 @@
  */
 
 import React, { useState, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import {
   UserPlus,
@@ -52,6 +52,7 @@ import { RoleBadge } from '../../../components/common/RoleBadge.jsx';
 import { DesignationBadge } from '../../../components/common/DesignationBadge.jsx';
 import { ConfirmDialog } from '../../../components/common/ConfirmDialog.jsx';
 import { Can } from '../../../components/common/Can.jsx';
+import { PersonAvatar } from '../../../components/common/Person.jsx';
 import { EmployeeCard } from '../components/EmployeeCard.jsx';
 import { EmployeeDetailModal } from '../components/EmployeeDetailModal.jsx';
 import { StatusChangeModal } from '../components/StatusChangeModal.jsx';
@@ -79,15 +80,32 @@ export default function EmployeeListPage() {
     }
   };
 
-  // Bucket View: 'active' | 'inactive' | 'archived'
-  const [activeTab, setActiveTab] = useState('active');
+  // Bucket (tab) and page live in the URL (?tab=archived&page=2) so Back from a profile
+  // returns to the same tab and page instead of resetting to Active / page 1
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tabParam = searchParams.get('tab');
+  const activeTab = ['active', 'inactive', 'archived'].includes(tabParam) ? tabParam : 'active';
+  const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1);
+  const setActiveTab = (tab) =>
+    setSearchParams((p) => {
+      p.set('tab', tab);
+      p.delete('page');
+      return p;
+    }, { replace: true });
+  const setPage = (value) =>
+    setSearchParams((p) => {
+      const current = Math.max(1, parseInt(p.get('page') || '1', 10) || 1);
+      const next = typeof value === 'function' ? value(current) : value;
+      if (next > 1) p.set('page', String(next));
+      else p.delete('page');
+      return p;
+    }, { replace: true });
 
   // Filters & Search state
   const [search, setSearchTerm] = useState('');
   const [selectedDept, setSelectedDept] = useState('');
   const [selectedDesig, setSelectedDesig] = useState('');
   const [selectedStatus, setSelectedStatus] = useState('');
-  const [page, setPage] = useState(1);
   const limit = 12;
 
   // Detail Modal & Action States
@@ -145,7 +163,6 @@ export default function EmployeeListPage() {
 
   const handleTabChange = (newTab) => {
     setActiveTab(newTab);
-    setPage(1);
     setSelectedStatus('');
   };
 
@@ -205,15 +222,9 @@ export default function EmployeeListPage() {
   const departments = deptData?.data || [];
   const designations = desigData?.data || [];
 
-  const employees = useMemo(() => {
-    const raw = empData?.data?.items || [];
-    return raw.filter(
-      (emp) =>
-        emp.employeeCode !== 'EMP-000' &&
-        emp.email !== 'admin@hrm.company.pk' &&
-        emp.email !== 'mhamzaofficial159@gmail.com'
-    );
-  }, [empData?.data?.items]);
+  // The API already excludes the Super Admin record; filtering here again made the page show
+  // fewer rows than "total" and hardcoded personal emails in the bundle
+  const employees = empData?.data?.items || [];
   const total = empData?.data?.total || 0;
   const totalPages = empData?.data?.totalPages || 1;
 
@@ -221,9 +232,11 @@ export default function EmployeeListPage() {
     try {
       setIsExporting(true);
       const queryParams = new URLSearchParams();
+      // Export exactly what the current tab + filters show
       if (selectedDept) queryParams.append('departmentId', selectedDept);
       if (selectedDesig) queryParams.append('designationId', selectedDesig);
-      if (selectedStatus) queryParams.append('status', selectedStatus);
+      if (queryStatus) queryParams.append('status', queryStatus);
+      if (activeTab === 'archived') queryParams.append('archived', 'true');
 
       const response = await fetch(`/api/v1/employees/export?${queryParams.toString()}`, {
         headers: {
@@ -319,110 +332,98 @@ export default function EmployeeListPage() {
   const columns = [
     {
       key: 'employeeCode',
-      header: 'Code',
+      header: 'Employee Code',
+      width: 130,
+      className: 'whitespace-nowrap',
       render: (row) => (
-        <span className="font-mono text-xs font-semibold text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-[#0A110D] px-2.5 py-1 rounded-md border border-slate-200 dark:border-[#1A3125]">
-          {row.employeeCode}
+        <span className="inline-block font-mono text-[11px] font-semibold text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-[#0A110D] px-2 py-0.5 rounded-md border border-slate-200 dark:border-[#1A3125]">
+          {row.employeeCode || '—'}
         </span>
       )
     },
     {
       key: 'name',
-      header: 'Employee Name & Email',
-      render: (row) => {
-        const initials = row.name
-          ? row.name
-              .split(' ')
-              .map((n) => n[0])
-              .join('')
-              .toUpperCase()
-              .slice(0, 2)
-          : 'EM';
-
-        return (
-          <div className="flex items-center gap-3">
-            {row.avatar ? (
-              <img
-                src={row.avatar}
-                alt={row.name}
-                className="w-9 h-9 rounded-full object-cover shrink-0 border border-slate-200 dark:border-[#1A3125] shadow-2xs"
-              />
-            ) : (
-              <div className="w-9 h-9 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 font-bold text-xs flex items-center justify-center shrink-0 border border-emerald-200/80 dark:border-emerald-800/60 shadow-2xs">
-                {initials}
-              </div>
-            )}
-            <div className="min-w-0">
-              <span className="block text-xs font-bold text-slate-900 dark:text-slate-100 leading-tight truncate">
-                {row.name}
-              </span>
-              <span className="text-[11px] text-slate-500 dark:text-slate-400 font-normal truncate block mt-0.5">
-                {row.email || '—'}
-              </span>
-            </div>
+      header: 'Employee',
+      render: (row) => (
+        <div className="flex items-center gap-3 max-w-[280px]">
+          <PersonAvatar name={row.name} src={row.avatar} size="md" />
+          <div className="min-w-0">
+            <span className="block text-xs font-semibold text-slate-900 dark:text-slate-100 truncate" title={row.name}>
+              {row.name}
+            </span>
+            <span className="block text-[11px] text-slate-500 dark:text-slate-400 truncate" title={row.email || ''}>
+              {row.email || '—'}
+            </span>
           </div>
-        );
-      }
+        </div>
+      )
     },
     {
       key: 'departmentId',
       header: 'Department',
+      width: 180,
       render: (row) => (
-        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
-          <Building2 className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 shrink-0" />
-          {row.departmentId?.name || 'Unassigned'}
+        <span className="block max-w-[180px] truncate text-xs text-slate-700 dark:text-slate-300" title={row.departmentId?.name || ''}>
+          {row.departmentId?.name || <span className="text-slate-400 italic">Unassigned</span>}
         </span>
       )
     },
     {
       key: 'designationId',
-      header: 'Role & Designation',
+      header: 'Designation & Role',
+      width: 220,
       render: (row) => {
-        const userRoles = row.userId?.roles || [];
-        const role = userRoles.length > 0 ? userRoles[0] : null;
-        const desig = row.designationId;
-
+        const role = (row.userId?.roles || [])[0] || null;
         return (
-          <div className="flex flex-col gap-1.5 items-start">
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <DesignationBadge designation={desig} />
+          <div className="flex flex-col items-start gap-1 max-w-[220px]">
+            <DesignationBadge designation={row.designationId} />
+            <div className="flex items-center gap-1.5">
               {role && <RoleBadge role={role} size="sm" />}
+              {row.designationId?.grade && (
+                <span className={`inline-block text-[10px] font-semibold px-2 py-0.5 rounded-full border ${gradeStyles[row.designationId.grade] || gradeStyles.Mid}`}>
+                  {row.designationId.grade}
+                </span>
+              )}
             </div>
-            {desig?.grade && (
-              <span
-                className={`inline-block text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
-                  gradeStyles[desig.grade] || gradeStyles.Mid
-                }`}
-              >
-                Grade: {desig.grade}
-              </span>
-            )}
           </div>
         );
       }
     },
     {
       key: 'shiftId',
-      header: 'Shift Timing',
-      render: (row) => (
-        <span className="inline-flex items-center gap-1.5 text-xs font-mono font-medium text-slate-700 dark:text-slate-300 bg-slate-50 dark:bg-[#0A110D] px-2 py-0.5 rounded-md border border-slate-200/80 dark:border-[#1A3125]">
-          {row.shiftId ? `${row.shiftId.startTime} - ${row.shiftId.endTime}` : 'General Shift'}
-        </span>
-      )
+      header: 'Shift',
+      width: 150,
+      className: 'whitespace-nowrap',
+      render: (row) =>
+        row.shiftId ? (
+          <div className="leading-tight">
+            <span className="block text-xs text-slate-700 dark:text-slate-300 truncate max-w-[150px]" title={row.shiftId.name}>
+              {row.shiftId.name}
+            </span>
+            <span className="block font-mono text-[11px] text-slate-500 dark:text-slate-400">
+              {row.shiftId.startTime}–{row.shiftId.endTime}
+            </span>
+          </div>
+        ) : (
+          // No shift on record: say so instead of implying a "General Shift" assignment
+          <span className="text-xs text-slate-400 italic">Not assigned</span>
+        )
     },
     {
       key: 'status',
       header: 'Status',
+      width: 120,
+      className: 'whitespace-nowrap',
       render: (row) => <StatusBadge status={row.status} />
     },
     {
       key: 'actions',
       header: 'Actions',
+      align: 'right',
+      width: 200,
+      className: 'whitespace-nowrap',
       render: (row) => {
-        const isRowSuperAdmin =
-          row.employeeCode === 'EMP-000' ||
-          row.email === 'admin@hrm.company.pk' ||
-          row.email === 'mhamzaofficial159@gmail.com';
+        const isRowSuperAdmin = row.employeeCode === 'EMP-000';
         if (isRowSuperAdmin && !isSuperAdmin) {
           return null;
         }
@@ -848,6 +849,7 @@ export default function EmployeeListPage() {
       {viewMode === 'table' ? (
         <DataTable
           columns={columns}
+          minWidth={1080}
           data={employees}
           isLoading={isLoading}
           showSearch={false}

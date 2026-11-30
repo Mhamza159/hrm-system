@@ -53,6 +53,8 @@ import { EmployeePerformanceTab } from '../../performance/components/EmployeePer
 import { EmployeeIdCardModal } from '../components/EmployeeIdCardModal.jsx';
 import { Award } from 'lucide-react';
 import { cn } from '../../../lib/utils.js';
+import { BackButton } from '../../../components/common/BackButton.jsx';
+import { PersonAvatar } from '../../../components/common/Person.jsx';
 
 export default function EmployeeProfilePage() {
   const { id } = useParams();
@@ -197,26 +199,10 @@ export default function EmployeeProfilePage() {
     );
   }
 
-  const initials = employee.name
-    ? employee.name
-        .split(' ')
-        .map((n) => n[0])
-        .join('')
-        .toUpperCase()
-        .slice(0, 2)
-    : 'EM';
-
   return (
     <div className="space-y-6 max-w-6xl mx-auto pb-12">
-      {/* Back button */}
-      <button
-        type="button"
-        onClick={() => (isTargetSuperAdmin ? navigate('/me') : navigate('/employees'))}
-        className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
-      >
-        <ArrowLeft className="w-4 h-4" />{' '}
-        {isTargetSuperAdmin ? 'Back to My Profile' : 'Back to Employee Directory'}
-      </button>
+      {/* History-aware: returns to the directory with the tab/page the user came from */}
+      <BackButton fallback={isTargetSuperAdmin ? '/me' : '/employees'} />
 
       {/* Header Profile Hero Card */}
       <Card className="p-6 border-slate-200 dark:border-[#1A3125] shadow-xs">
@@ -234,22 +220,12 @@ export default function EmployeeProfilePage() {
               )}
               <div
                 onClick={() => canEditAvatar && fileInputRef.current?.click()}
-                className={`relative w-16 h-16 rounded-2xl overflow-hidden shadow-md border-2 border-[#00C471]/30 flex items-center justify-center select-none ${
+                className={`relative w-16 h-16 rounded-full overflow-hidden ring-2 ring-[#00C471]/25 flex items-center justify-center select-none ${
                   canEditAvatar ? 'cursor-pointer group-hover:scale-[1.02] transition-transform' : ''
                 }`}
                 title={canEditAvatar ? 'Click to change photo' : undefined}
               >
-                {employee.avatar ? (
-                  <img
-                    src={employee.avatar}
-                    alt={employee.name}
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <div className="w-full h-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 border border-emerald-200/80 dark:border-emerald-800/60 font-bold text-xl flex items-center justify-center">
-                    {initials}
-                  </div>
-                )}
+                <PersonAvatar name={employee.name} src={employee.avatar} size="2xl" />
 
                 {canEditAvatar && (
                   <div
@@ -297,7 +273,7 @@ export default function EmployeeProfilePage() {
           </div>
 
           {/* Action Buttons */}
-          <div className="flex items-center gap-2 self-end md:self-center">
+          <div className="flex flex-wrap items-center gap-2 md:justify-end">
             {/* Employee ID Card Action */}
             <button
               type="button"
@@ -370,10 +346,11 @@ export default function EmployeeProfilePage() {
                 <button
                   type="button"
                   onClick={() => setIsArchiveConfirmOpen(true)}
-                  className="p-2 rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/60 dark:bg-rose-950/20 hover:bg-rose-100/70 text-rose-600 dark:text-rose-400 shadow-2xs transition-colors cursor-pointer"
-                  title="Archive Employee"
+                  className="px-3.5 py-2 rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/20 hover:bg-rose-100 text-rose-700 dark:text-rose-400 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+                  title="Archive employee"
                 >
-                  <Trash2 className="w-4 h-4" />
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Archive</span>
                 </button>
               )}
             </Can>
@@ -412,7 +389,7 @@ export default function EmployeeProfilePage() {
                 {typeof tab.count === 'number' && (
                   <span
                     className={cn(
-                      'px-1.5 py-0.2 rounded-full text-[10px] font-mono',
+                      'px-1.5 py-0.5 rounded-full text-[10px] font-mono leading-none',
                       isActive
                         ? 'bg-[#00C471] text-white'
                         : 'bg-slate-100 dark:bg-[#162820] text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-[#1A3125]'

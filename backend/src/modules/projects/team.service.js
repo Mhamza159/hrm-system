@@ -360,7 +360,7 @@ export const getTeamById = async ({ id, user }) => {
   const team = await Team.findOne({ _id: id, isDeleted: false })
     .populate('departmentId', 'name code')
     .populate('leaderId', 'name employeeCode email avatar')
-    .populate('members.employeeId', 'name employeeCode email avatar')
+    .populate(memberProfilePopulate('members.employeeId'))
     .populate('membershipHistory.employeeId', 'name employeeCode email avatar')
     .populate('membershipHistory.changedBy', 'name email')
     .populate('archivedBy', 'name email');
@@ -462,13 +462,21 @@ export const updateTeam = async ({ id, updateData, user, ipAddress, userAgent })
 
   await team.save();
 
+  // Human-readable entry for Activity Trail (the raw Team snapshots showed ObjectId buffers)
+  const changed = [
+    before.name !== team.name && `name to "${team.name}"`,
+    (before.description || '') !== (team.description || '') && 'description',
+    String(before.leaderId) !== String(team.leaderId) && 'team leader',
+    String(before.departmentId) !== String(team.departmentId) && 'department'
+  ].filter(Boolean);
   await recordAuditLog({
     actorId: user._id,
+    actor: user,
     action: 'UPDATE',
     resource: 'Team',
     resourceId: team._id,
-    before,
-    after: team.toObject(),
+    description: changed.length ? `Updated ${changed.join(', ')}` : 'Updated team details',
+    details: { changed: changed.join(', ') || 'details' },
     ipAddress,
     userAgent
   });
@@ -504,7 +512,6 @@ export const manageTeamMembership = async ({ id, action, employeeId, role = 'Mem
     throw new ApiError(404, 'Employee record not found');
   }
 
-  const before = team.toObject();
   const empIdStr = employeeId.toString();
 
   if (action === 'add') {
@@ -607,13 +614,27 @@ export const manageTeamMembership = async ({ id, action, employeeId, role = 'Mem
 
   await team.save();
 
+  const last = team.membershipHistory[team.membershipHistory.length - 1] || {};
+  const who = employee.name || 'Employee';
+  const description =
+    action === 'add'
+      ? `Added ${who} to the team as ${last.newRole || role || 'Member'}`
+      : action === 'remove'
+      ? `Removed ${who} from the team`
+      : `Changed ${who}'s role from ${last.previousRole || '—'} to ${last.newRole || role}`;
   await recordAuditLog({
     actorId: user._id,
+    actor: user,
     action: 'UPDATE',
     resource: 'Team',
     resourceId: team._id,
-    before,
-    after: team.toObject(),
+    description,
+    details: {
+      employee: who,
+      previousRole: last.previousRole || undefined,
+      newRole: last.newRole || undefined,
+      reason: last.reason || reason || undefined
+    },
     ipAddress,
     userAgent
   });
@@ -714,6 +735,17 @@ export const restoreTeam = async ({ id, user, ipAddress, userAgent }) => {
 // 7. TEAM DASHBOARD & WORKLOAD TELEMETRY
 // =========================================================================
 
+// Roster cards need the member's designation, department and assigned shift (not just ids)
+const memberProfilePopulate = (path, extraFields = '') => ({
+  path,
+  select: `name employeeCode email avatar status designationId departmentId shiftId ${extraFields}`.trim(),
+  populate: [
+    { path: 'designationId', select: 'title grade' },
+    { path: 'departmentId', select: 'name code' },
+    { path: 'shiftId', select: 'name startTime endTime' }
+  ]
+});
+
 export const getTeamDashboard = async ({ id, user }) => {
   if (!mongoose.isValidObjectId(id)) {
     throw new ApiError(400, 'Invalid team ID');
@@ -722,12 +754,12 @@ export const getTeamDashboard = async ({ id, user }) => {
   const team = await Team.findOne({ _id: id, isDeleted: false })
     .populate('departmentId', 'name code')
     .populate('leaderId', 'name employeeCode email avatar designationId')
+    .populate(memberProfilePopulate('members.employeeId', 'phone'))
     .populate({
-      path: 'members.employeeId',
-      select: 'name employeeCode email avatar designationId departmentId phone',
+      path: 'membershipHistory.employeeId',
+      select: 'name employeeCode avatar designationId',
       populate: { path: 'designationId', select: 'title' }
     })
-    .populate('membershipHistory.employeeId', 'name employeeCode avatar')
     .populate('membershipHistory.changedBy', 'name email');
 
   if (!team) {
@@ -959,7 +991,7 @@ export const getMyTeamOverview = async ({ user }) => {
   })
     .populate('departmentId', 'name code')
     .populate('leaderId', 'name employeeCode email avatar designationId')
-    .populate('members.employeeId', 'name employeeCode email avatar designationId')
+    .populate(memberProfilePopulate('members.employeeId'))
     .lean();
 
   const squadIds = squads.map((s) => s._id);
@@ -1037,7 +1069,29 @@ export const getMyTeamOverview = async ({ user }) => {
         }
       : null,
     squads: enrichedSquads,
-    directReports,
+    // Flat card shape (same as GET /teams/my) — TeamMemberCard and the Day/Night shift filter read these
+    directReports: directReports.map((emp) => ({
+      _id: emp._id,
+      name: emp.name,
+      employeeCode: emp.employeeCode,
+      email: emp.email || '',
+      phone: emp.phone || '',
+      avatar: emp.avatar || '',
+      joiningDate: emp.joiningDate,
+      status: emp.status,
+      department: emp.departmentId?.name || '',
+      designation: emp.designationId?.title || '',
+      grade: emp.designationId?.grade || 'Mid',
+      shift: emp.shiftId
+        ? {
+            name: emp.shiftId.name,
+            startTime: emp.shiftId.startTime,
+            endTime: emp.shiftId.endTime,
+            type: emp.shiftId.type,
+            isCrossMidnight: emp.shiftId.isCrossMidnight
+          }
+        : null
+    })),
     isLineManager: directReports.length > 0,
     stats: {
       totalSquads: enrichedSquads.length,

@@ -47,7 +47,9 @@ export const OrgChartPage = () => {
   const [focalEmployeeId, setFocalEmployeeId] = useState(null);
 
   // RTK Query: Pass dynamic server-side filters
-  const { data, isLoading, isFetching, isError, refetch } = useGetOrgChartQuery({
+  // currentData (not data): RTK keeps the previous view's result in `data` while a new view loads,
+  // which left the Company chart on screen after switching to Department view
+  const { currentData: data, isLoading: isFirstLoad, isFetching, isError, refetch } = useGetOrgChartQuery({
     viewMode,
     status: statusFilter,
     maxDepth: maxDepthLimit,
@@ -66,6 +68,7 @@ export const OrgChartPage = () => {
   const canvasRef = useRef(null);
   const contentRef = useRef(null);
 
+  const isLoading = isFirstLoad || (isFetching && !data);
   const orgData = data?.data || {
     tree: [],
     reportingChain: [],
@@ -104,6 +107,20 @@ export const OrgChartPage = () => {
     };
     traverse(tree);
     return map;
+  }, [tree]);
+
+  // Department view: one labelled chart per department (roots grouped by their department)
+  const deptGroups = useMemo(() => {
+    const count = (n) => 1 + (n.children || []).reduce((a, c) => a + count(c), 0);
+    const groups = new Map();
+    for (const root of tree) {
+      const name = root.department || 'Unassigned Department';
+      if (!groups.has(name)) groups.set(name, { name, roots: [], count: 0 });
+      const g = groups.get(name);
+      g.roots.push(root);
+      g.count += count(root);
+    }
+    return [...groups.values()];
   }, [tree]);
 
   // Extract unique departments for filter dropdown
@@ -383,6 +400,11 @@ export const OrgChartPage = () => {
         onChangeViewMode={(m) => {
           setViewMode(m);
           if (m !== 'employee') setFocalEmployeeId(null);
+          // New view = new chart: start centred, nothing selected from the previous one
+          setSelectedEmployee(null);
+          setHighlightedNodeId(null);
+          setZoom(1);
+          setPan({ x: 0, y: 20 });
         }}
         selectedDept={selectedDept}
         onChangeDept={(dept) => {
@@ -456,9 +478,35 @@ export const OrgChartPage = () => {
               transformOrigin: 'top center',
               transition: isDragging ? 'none' : 'transform 0.15s ease-out'
             }}
-            className={`flex items-start gap-14 pt-8 pb-32 ${selectedDept !== 'ALL' ? 'flex-row justify-center' : 'flex-col items-center'}`}
+            className={`flex items-start gap-14 pt-8 pb-32 ${selectedDept !== 'ALL' || viewMode === 'department' ? 'flex-row justify-center' : 'flex-col items-center'}`}
           >
-            {tree.map((rootNode) => (
+            {viewMode === 'department' && selectedDept === 'ALL'
+              ? deptGroups.map((group) => (
+                  <section key={group.name} className="flex flex-col items-center gap-4">
+                    <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] shadow-2xs">
+                      <Building className="w-3.5 h-3.5 text-emerald-500" />
+                      <span className="text-xs font-semibold text-slate-800 dark:text-slate-100">{group.name}</span>
+                      <span className="text-[11px] text-slate-400">{group.count} {group.count === 1 ? 'person' : 'people'}</span>
+                    </div>
+                    <div className="flex items-start gap-10">
+                      {group.roots.map((rootNode) => (
+                        <OrgChartNode
+                          key={rootNode.id}
+                          node={rootNode}
+                          reportingChain={reportingChain}
+                          highlightedId={highlightedNodeId}
+                          searchMatchIds={searchMatchIds}
+                          searchAncestorIds={searchAncestorIds}
+                          selectedDept={selectedDept}
+                          selectedStatus={statusFilter}
+                          isCompact={isCompact}
+                          onSelectNode={(node) => handleSelectEmployee(node)}
+                        />
+                      ))}
+                    </div>
+                  </section>
+                ))
+              : tree.map((rootNode) => (
               <OrgChartNode
                 key={rootNode.id}
                 node={rootNode}

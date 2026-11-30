@@ -8,6 +8,8 @@
  */
 
 import React, { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { BackButton } from '../../../components/common/BackButton.jsx';
 import {
   CheckSquare,
   Plus,
@@ -45,7 +47,9 @@ export const TasksPage = () => {
   const [viewMode, setViewMode] = useState('table'); // 'table' | 'kanban' | 'calendar' | 'gantt'
   const [filters, setFilters] = useState({ search: '', status: '', priority: '', overdue: false });
   const [isGlobalSearchOpen, setIsGlobalSearchOpen] = useState(false);
-  const [projectFilter, setProjectFilter] = useState('');
+  const [searchParams] = useSearchParams();
+  // Opened from a squad's project card: /projects/tasks?projectId=...
+  const [projectFilter, setProjectFilter] = useState(searchParams.get('projectId') || '');
 
   // Modals state
   const [isTaskModalOpen, setIsTaskModalOpen] = useState(false);
@@ -126,6 +130,7 @@ export const TasksPage = () => {
 
   return (
     <div className="space-y-6 animate-in fade-in duration-200">
+      <BackButton fallback="/teams/my" />
       {/* Top Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>

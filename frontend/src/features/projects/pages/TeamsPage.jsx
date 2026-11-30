@@ -32,6 +32,7 @@ import { Can } from '../../../components/common/Can.jsx';
 import { ScreenSkeleton } from '../../../components/common/ScreenSkeleton.jsx';
 import { RefreshButton } from '../../../components/common/RefreshButton.jsx';
 import { useNavigate } from 'react-router-dom';
+import { BackButton } from '../../../components/common/BackButton.jsx';
 
 export const TeamsPage = () => {
   const navigate = useNavigate();
@@ -80,6 +81,7 @@ export const TeamsPage = () => {
 
   return (
     <div className="space-y-6 animate-in fade-in duration-200">
+      <BackButton fallback="/teams/my" />
       {/* Top Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2">
         <div className="space-y-1">

@@ -257,8 +257,19 @@ export const getLeaveBalance = asyncHandler(async (req, res) => {
           throw new ApiError(403, 'Forbidden: This employee is not in your direct team reporting line.');
         }
         targetEmployeeId = requestedEmployeeId;
+      } else if (scope === 'department') {
+        const [targetEmp, callerEmp] = await Promise.all([
+          Employee.findById(requestedEmployeeId).select('departmentId').lean(),
+          callerEmployeeId ? Employee.findById(callerEmployeeId).select('departmentId').lean() : null
+        ]);
+        if (!targetEmp) {
+          throw new ApiError(404, 'Employee record not found');
+        }
+        if (!callerEmp?.departmentId || String(callerEmp.departmentId) !== String(targetEmp.departmentId)) {
+          throw new ApiError(403, 'Forbidden: This employee is not in your department.');
+        }
+        targetEmployeeId = requestedEmployeeId;
       } else {
-        // 'department' or 'all'
         targetEmployeeId = requestedEmployeeId;
       }
     }

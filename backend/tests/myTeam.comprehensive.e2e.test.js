@@ -22,6 +22,7 @@ import { Project } from '../src/models/project.model.js';
 import { Task } from '../src/models/task.model.js';
 import { Client } from '../src/models/client.model.js';
 import { env } from '../src/config/env.js';
+import { Shift } from '../src/models/shift.model.js';
 
 describe('Phase 42 Plan 42-24: My Team Comprehensive E2E', () => {
   const testPassword = 'Password123!';
@@ -475,5 +476,45 @@ describe('Phase 42 Plan 42-24: My Team Comprehensive E2E', () => {
     expect(res.status).toBe(200);
     expect(res.body.data.directReports.length).toBe(1);
     expect(res.body.data.directReports[0].employeeCode).toBe('EMP-SUB-01');
+  });
+
+  it('roster members carry designation, department and assigned shift (My Team cards + squad dashboard)', async () => {
+    const shift = await Shift.create({ name: 'Morning Shift', code: 'MRN-MT', startTime: '09:00', endTime: '17:00' });
+    await Employee.updateOne({ _id: empMember._id }, { shiftId: shift._id });
+
+    const overview = await request(app).get('/api/v1/teams/my-overview').set('Authorization', `Bearer ${memberToken}`);
+    const me = overview.body.data.squads[0].members.find((m) => m.employeeId?.employeeCode === 'EMP-MEM-01').employeeId;
+    expect(me.shiftId).toMatchObject({ name: 'Morning Shift', startTime: '09:00', endTime: '17:00' });
+    expect(me.departmentId.name).toBe(deptEngineering.name);
+    expect(me.designationId.title).toBe(desigSenior.title);
+
+    const dash = await request(app).get(`/api/v1/teams/${squadAlpha._id}/dashboard`).set('Authorization', `Bearer ${adminToken}`);
+    expect(dash.status).toBe(200);
+    const row = dash.body.data.team.members.find((m) => m.employeeId?.employeeCode === 'EMP-MEM-01').employeeId;
+    expect(row.shiftId.name).toBe('Morning Shift');
+    expect(row.departmentId.name).toBe(deptEngineering.name);
+
+    // Direct-report cards (line manager view) get the flat shape the card renders
+    await Employee.updateOne({ _id: empDirectReport._id }, { shiftId: shift._id });
+    const lead = await request(app).get('/api/v1/teams/my-overview').set('Authorization', `Bearer ${leaderToken}`);
+    const report = lead.body.data.directReports.find((r) => r._id === empDirectReport._id.toString());
+    expect(report.shift).toMatchObject({ name: 'Morning Shift', startTime: '09:00', endTime: '17:00' });
+    expect(report.department).toBe(deptEngineering.name);
+    expect(typeof report.designation).toBe('string');
+  });
+
+  it('Activity Trail records membership changes in plain language (no raw team snapshots)', async () => {
+    const res = await request(app)
+      .post(`/api/v1/teams/${squadAlpha._id}/membership`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ action: 'role_changed', employeeId: empMember._id.toString(), role: 'Specialist', reason: 'Owns the API layer' });
+    expect(res.status).toBe(200);
+
+    const feed = await request(app).get(`/api/v1/teams/${squadAlpha._id}/activities`).set('Authorization', `Bearer ${adminToken}`);
+    const entry = feed.body.data.data.find((a) => a.description?.includes('Active Member Dev'));
+    expect(entry.description).toBe("Changed Active Member Dev's role from Senior to Specialist");
+    expect(entry.details).toMatchObject({ employee: 'Active Member Dev', newRole: 'Specialist', reason: 'Owns the API layer' });
+    expect(entry.details.before).toBeNull();
+    expect(JSON.stringify(entry.details)).not.toContain('buffer');
   });
 });
