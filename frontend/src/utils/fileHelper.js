@@ -1,3 +1,4 @@
+import { store } from '../app/store.js';
 /**
  * @file fileHelper.js
  * @description Helper utility to request ephemeral HMAC-signed URLs for sensitive files before opening.
@@ -25,7 +26,9 @@ export async function openSecureFile(fileUrl) {
   }
 
   try {
-    const token = localStorage.getItem('token');
+    // The access token lives in Redux (not localStorage); without it this request got 401 and the
+    // raw Cloudinary URL was opened instead, which Cloudinary refuses for PDFs → preview error
+    const token = store.getState()?.auth?.accessToken;
     const res = await fetch(`/api/v1/files/signed-url?path=${encodeURIComponent(fileUrl)}`, {
       headers: {
         ...(token ? { Authorization: `Bearer ${token}` } : {})

@@ -161,6 +161,8 @@ export default function EmployeeListPage() {
   const inactiveCount = inactiveCountData?.data?.total ?? (activeTab === 'inactive' ? empData?.data?.total || 0 : 0);
   const archivedCount = archivedCountData?.data?.total ?? (activeTab === 'archived' ? empData?.data?.total || 0 : 0);
 
+  const hasActiveFilters = Boolean(search || selectedDept || selectedDesig || selectedStatus);
+
   const handleTabChange = (newTab) => {
     setActiveTab(newTab);
     setSelectedStatus('');
@@ -718,15 +720,15 @@ export default function EmployeeListPage() {
       )}
 
       {/* Filter Toolbar */}
-      <div className="flex flex-col lg:flex-row items-center justify-between gap-3 bg-white dark:bg-[#111D17] p-3.5 rounded-2xl border border-slate-200 dark:border-[#1A3125] shadow-xs">
-        <div className="relative w-full lg:w-72">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+      <div className="flex flex-col xl:flex-row xl:items-center gap-3 bg-white dark:bg-[#111D17] p-3.5 rounded-2xl border border-slate-200 dark:border-[#1A3125] shadow-xs">
+        <div className="relative w-full xl:w-72 xl:shrink-0">
+          <Search className="pointer-events-none w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
           <input
             type="text"
             placeholder="Search by code, name, email..."
             value={search}
             onChange={(e) => handleSearchChange(e.target.value)}
-            className="w-full text-xs pl-9 pr-8 py-2 rounded-xl bg-slate-50 dark:bg-[#0A110D] border border-slate-200 dark:border-[#1A3125] text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#00C471]/25 focus:border-[#00C471] transition-all"
+            className="w-full h-9 text-xs pl-9 pr-8 rounded-xl bg-slate-50 dark:bg-[#0A110D] border border-slate-200 dark:border-[#1A3125] text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#00C471]/25 focus:border-[#00C471] transition-all"
           />
           {search && (
             <button
@@ -739,16 +741,16 @@ export default function EmployeeListPage() {
           )}
         </div>
 
-        <div className="flex items-center gap-2.5 w-full lg:w-auto overflow-x-auto flex-wrap justify-start lg:justify-end">
+        <div className="flex flex-wrap items-center gap-2 w-full xl:w-auto xl:flex-1 xl:justify-end">
           {/* Quick Status Filter Pills (Context Aware) */}
-          <div className="inline-flex p-1 bg-slate-100 dark:bg-[#0A110D] rounded-xl border border-slate-200 dark:border-[#1A3125]">
+          <div className="inline-flex items-center h-9 p-1 shrink-0 bg-slate-100 dark:bg-[#0A110D] rounded-xl border border-slate-200 dark:border-[#1A3125]">
             <button
               type="button"
               onClick={() => handleStatusChange('')}
               className={cn(
-                'px-2.5 py-1 rounded-lg text-xs font-medium transition-all cursor-pointer',
+                'h-7 px-2.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all cursor-pointer',
                 selectedStatus === ''
-                  ? 'bg-white dark:bg-[#111D17] text-slate-900 dark:text-white shadow-xs font-semibold'
+                  ? 'bg-[#00C471] text-white shadow-sm font-semibold'
                   : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'
               )}
             >
@@ -762,9 +764,9 @@ export default function EmployeeListPage() {
                     type="button"
                     onClick={() => handleStatusChange(st)}
                     className={cn(
-                      'px-2.5 py-1 rounded-lg text-xs font-medium transition-all cursor-pointer',
+                      'h-7 px-2.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all cursor-pointer',
                       selectedStatus === st
-                        ? 'bg-white dark:bg-[#111D17] text-slate-900 dark:text-white shadow-xs font-semibold'
+                        ? 'bg-[#00C471] text-white shadow-sm font-semibold'
                         : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'
                     )}
                   >
@@ -781,9 +783,9 @@ export default function EmployeeListPage() {
                     type="button"
                     onClick={() => handleStatusChange(st)}
                     className={cn(
-                      'px-2.5 py-1 rounded-lg text-xs font-medium transition-all cursor-pointer',
+                      'h-7 px-2.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all cursor-pointer',
                       selectedStatus === st
-                        ? 'bg-white dark:bg-[#111D17] text-slate-900 dark:text-white shadow-xs font-semibold'
+                        ? 'bg-[#00C471] text-white shadow-sm font-semibold'
                         : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'
                     )}
                   >
@@ -799,7 +801,7 @@ export default function EmployeeListPage() {
             <select
               value={selectedDept}
               onChange={(e) => handleDeptChange(e.target.value)}
-              className="text-xs px-3 py-2 rounded-xl border border-slate-200 dark:border-[#1A3125] bg-slate-50 dark:bg-[#0A110D] text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-[#00C471]/25 focus:border-[#00C471] cursor-pointer transition-all"
+              className="h-9 w-44 truncate text-xs pl-3 pr-8 rounded-xl border border-slate-200 dark:border-[#1A3125] bg-slate-50 dark:bg-[#0A110D] text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-[#00C471]/25 focus:border-[#00C471] cursor-pointer transition-all"
             >
               <option value="">All Departments</option>
               {departments.map((dept) => (
@@ -815,7 +817,7 @@ export default function EmployeeListPage() {
             <select
               value={selectedDesig}
               onChange={(e) => handleDesigChange(e.target.value)}
-              className="text-xs px-3 py-2 rounded-xl border border-slate-200 dark:border-[#1A3125] bg-slate-50 dark:bg-[#0A110D] text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-[#00C471]/25 focus:border-[#00C471] cursor-pointer transition-all"
+              className="h-9 w-44 truncate text-xs pl-3 pr-8 rounded-xl border border-slate-200 dark:border-[#1A3125] bg-slate-50 dark:bg-[#0A110D] text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-[#00C471]/25 focus:border-[#00C471] cursor-pointer transition-all"
             >
               <option value="">All Designations</option>
               {designations.map((desig) => (
@@ -826,22 +828,27 @@ export default function EmployeeListPage() {
             </select>
           </div>
 
-          {(search || selectedDept || selectedDesig || selectedStatus) && (
-            <button
-              type="button"
-              onClick={() => {
-                handleSearchChange('');
-                handleDeptChange('');
-                handleDesigChange('');
-                handleStatusChange('');
-              }}
-              className="flex items-center gap-1 text-xs px-2.5 py-2 rounded-xl text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/60 transition-colors cursor-pointer"
-              title="Reset all filters"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Reset</span>
-            </button>
-          )}
+          {/* Always occupies its slot (hidden when unused) so applying a filter never shifts the toolbar */}
+          <button
+            type="button"
+            onClick={() => {
+              handleSearchChange('');
+              handleDeptChange('');
+              handleDesigChange('');
+              handleStatusChange('');
+            }}
+            disabled={!hasActiveFilters}
+            aria-hidden={!hasActiveFilters}
+            tabIndex={hasActiveFilters ? 0 : -1}
+            className={cn(
+              'h-9 px-3 shrink-0 flex items-center gap-1.5 text-xs font-medium rounded-xl border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#111D17] text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors cursor-pointer',
+              !hasActiveFilters && 'invisible'
+            )}
+            title="Reset all filters"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Reset</span>
+          </button>
         </div>
       </div>
 
