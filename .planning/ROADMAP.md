@@ -1629,6 +1629,16 @@ Plans:
 - [x] **Plan 42-21: Timesheet Entry (Weekly Grid) & Manager Approvals — Complete Audit, Task Linkage, Rollup & Full-Stack Implementation** (`.planning/phases/42-project-team-management-module/42-21-PLAN.md`)
 - [x] **Plan 42-22: Projects & Timesheets Analytics Dashboard — Complete UI/UX Overhaul, Mathematical Accuracy Audit & Full-Stack Integration** (`.planning/phases/42-project-team-management-module/42-22-PLAN.md`)
 
+### Phase 43: Exit Settlement & Payroll Reports
+
+**Goal:** Audit, fix, complete and redesign the Exit Settlement and Payroll Reports sections of the existing Payroll module so they are financially accurate (one payroll calculation engine, no duplicate payments/recoveries), integrated with Resignation/Exit Clearance, Attendance, Leaves/Encashment, Loans/Advances, Expenses, Salary Structures and Payroll Runs, enforce RBAC/PBAC by existing permission scope (Super Admin exception preserved), carry an auditable approval → payment lifecycle with a settlement statement, and expose accurate, filterable, exportable reports — verified by backend tests and Playwright e2e on the isolated e2e database. Full requirements: `43-PRD.md` in the phase directory. Payroll Overview and Salary Structures (done before this phase) are the baseline.
+**Requirements**: TBD
+**Depends on:** Phase 42
+**Plans:** 0 plans
+
+Plans:
+- [ ] TBD (run /gsd-plan-phase 43 to break down)
+
 ---
 
 ## Summary of Master Roadmap Metrics
