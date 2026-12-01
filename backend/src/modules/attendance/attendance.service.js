@@ -11,6 +11,7 @@ import mongoose from 'mongoose';
 import ExcelJS from 'exceljs';
 import { Attendance } from '../../models/attendance.model.js';
 import { Leave } from '../../models/leave.model.js';
+import { Holiday } from '../../models/holiday.model.js';
 import { Shift } from '../../models/shift.model.js';
 import { MonthLock } from '../../models/monthLock.model.js';
 import { WFHRequest } from '../../models/wfh.model.js';
@@ -37,7 +38,8 @@ import QRCode from 'qrcode';
 import { Kiosk } from '../../models/kiosk.model.js';
 import { recordAuditLog } from '../../services/audit.service.js';
 import { saveBase64Image } from '../../utils/fileStorage.js';
-import { assertSuperAdminIfApplicantIsHR } from '../../utils/hrApprovalGuard.js';
+import { assertSuperAdminIfApplicantIsHR, isUserSuperAdmin } from '../../utils/hrApprovalGuard.js';
+import { getEffectiveScopeForAction } from '../../middlewares/checkPermission.js';
 
 /**
  * Normalizes any Date or date string to UTC Midnight (00:00:00.000Z)
@@ -1133,6 +1135,12 @@ export const applyWFH = async ({ user, date, reason }) => {
   recordAuditLog({ actor: user, action: 'WFH_REQUESTED', entity: 'WFHRequest', entityId: wfh._id, after: { date: targetDate, status: 'pending' } }).catch(() => {});
   emitDashboardChanged();
 
+  // The Super Admin has no approver above them: their own request is decided at once
+  // (through the normal approval path, so attendance is updated exactly as on any approval)
+  if (isUserSuperAdmin(user)) {
+    return decideWFH({ requestId: wfh._id, user, decision: 'approved', decisionReason: 'Self-approved by Super Admin' });
+  }
+
   // Notify manager + HR Managers + Super Admin about new WFH request (Phase 40 / Section 4)
   try {
     const applicantEmp = await Employee.findById(employeeId)
@@ -1442,6 +1450,11 @@ export const applyCorrection = async ({ user, date, requestedCheckIn, requestedC
   await correction.save();
   recordAuditLog({ actor: user, action: 'CORRECTION_REQUESTED', entity: 'AttendanceCorrection', entityId: correction._id, after: { date: targetDate, status: 'pending' } }).catch(() => {});
   emitDashboardChanged();
+
+  // Super Admin: self-approved immediately via the normal approval path (attendance gets corrected)
+  if (isUserSuperAdmin(user)) {
+    return decideCorrection({ correctionId: correction._id, user, decision: 'approved', decisionNotes: 'Self-approved by Super Admin' });
+  }
 
   // Notify manager + HR Managers + Super Admin about new attendance correction request
   try {
@@ -1983,12 +1996,26 @@ export const decideOvertime = async ({ attendanceId, user, approved, reason }) =
 
   await assertMonthNotLocked(attendance.date);
 
-  // PBAC Boundaries: Verify department scope if not full admin or HR
-  if (!isFullAdminOrHR(user)) {
+  if (approved && !(attendance.overtimeMinutes > 0)) {
+    throw new ApiError(400, 'This attendance record has no overtime to approve.');
+  }
+
+  // Separation of duties: overtime is paid out, so nobody approves their own (Super Admin excepted)
+  const actorEmployeeId = String(user.employeeId?._id || user.employeeId || '');
+  if (!isUserSuperAdmin(user) && actorEmployeeId && actorEmployeeId === String(attendance.employeeId)) {
+    throw new ApiError(403, 'Separation of duties violation: You cannot approve or revoke your own overtime.');
+  }
+
+  // Same rule as WFH / corrections: an HR applicant's overtime is decided by the Super Admin
+  await assertSuperAdminIfApplicantIsHR(attendance.employeeId, user, 'overtime');
+
+  // PBAC Boundaries: Verify department scope unless the role grants attendance.approve company-wide
+  if (!isFullAdminOrHR(user) && getEffectiveScopeForAction(user, 'attendance.approve') !== 'all') {
     const managerEmp = await Employee.findOne({ userId: user._id, isDeleted: false }, 'departmentId').lean();
     const applicantEmp = await Employee.findById(attendance.employeeId).select('departmentId').lean();
 
-    if (managerEmp?.departmentId && applicantEmp?.departmentId && String(managerEmp.departmentId) !== String(applicantEmp.departmentId)) {
+    // A manager without a department previously skipped this check and could approve anyone
+    if (!managerEmp?.departmentId || String(managerEmp.departmentId) !== String(applicantEmp?.departmentId)) {
       throw new ApiError(403, 'Forbidden: You do not have permission to decide overtime outside your department.');
     }
   }
@@ -2051,12 +2078,13 @@ export const getTeamOvertimeRecords = async (user, query = {}) => {
     filter.date = { $gte: start, $lte: end };
   }
 
-  if (!isFullAdminOrHR(user)) {
+  if (!isFullAdminOrHR(user) && getEffectiveScopeForAction(user, 'attendance.approve') !== 'all') {
     const managerEmp = await Employee.findOne({ userId: user._id, isDeleted: false }, 'departmentId').lean();
-    if (managerEmp?.departmentId) {
-      const deptEmployees = await Employee.find({ departmentId: managerEmp.departmentId, isDeleted: false }).distinct('_id');
-      filter.employeeId = { $in: deptEmployees };
-    }
+    // No department → nothing to review (previously this fell through to the whole company)
+    const deptEmployees = managerEmp?.departmentId
+      ? await Employee.find({ departmentId: managerEmp.departmentId, isDeleted: false }).distinct('_id')
+      : [];
+    filter.employeeId = { $in: deptEmployees };
   } else if (departmentId) {
     const deptEmployees = await Employee.find({ departmentId, isDeleted: false }).distinct('_id');
     filter.employeeId = { $in: deptEmployees };
@@ -2178,14 +2206,20 @@ export const reviewFlaggedPunch = async (id, { decision, comments }, actor) => {
   if (!attendance.isFlagged) {
     throw new ApiError(400, 'This attendance record is not flagged.');
   }
+  // A decision is final: re-reviewing flipped status (absent ↔ present) after the fact
+  if (attendance.flagResolved) {
+    throw new ApiError(400, 'This flagged punch has already been reviewed.');
+  }
+  // Same rule as every other attendance change: locked (payroll-closed) months are read-only
+  await assertMonthNotLocked(attendance.date);
 
   const isSuperAdmin = actor.role === 'Super Admin' || actor.roles?.some((r) => r.name === 'Super Admin');
   const isHR = actor.role === 'HR Manager' || actor.roles?.some((r) => r.name === 'HR Manager');
   const actorEmployeeId = actor.employeeId?._id?.toString() || actor.employeeId?.toString();
 
-  // Prevent self-approval (Separation of Duties)
+  // Prevent self-approval (Separation of Duties) — the Super Admin needs nobody's approval for their own records
   const targetEmployeeId = attendance.employeeId?._id?.toString() || attendance.employeeId?.toString();
-  if (targetEmployeeId && targetEmployeeId === actorEmployeeId) {
+  if (!isSuperAdmin && targetEmployeeId && targetEmployeeId === actorEmployeeId) {
     throw new ApiError(403, 'Separation of duties violation: You cannot review or approve your own flagged attendance.');
   }
 
@@ -2208,6 +2242,9 @@ export const reviewFlaggedPunch = async (id, { decision, comments }, actor) => {
   const previousStatus = attendance.status;
   if (decision === 'rejected') {
     attendance.status = 'absent';
+    // A rejected (absent) day earns no overtime — otherwise it could still be approved and paid
+    attendance.overtimeMinutes = 0;
+    attendance.overtimeApproved = false;
   } else if (decision === 'approved' && attendance.status === 'absent') {
     attendance.status = 'present';
     if (!attendance.checkIn) {
@@ -2314,6 +2351,10 @@ export const createWfhLocation = async (user, data) => {
     radiusMeters: data.radiusMeters || 100,
     status: 'pending'
   });
+  // Super Admin: self-approved immediately (no approver above them)
+  if (isUserSuperAdmin(user)) {
+    return updateWfhLocationStatus(location._id, { status: 'approved', remarks: 'Self-approved by Super Admin' }, user);
+  }
   return location;
 };
 
@@ -2343,8 +2384,9 @@ export const updateWfhLocationStatus = async (id, { status, remarks }, actor) =>
   const isHR = actor.role === 'HR Manager' || actor.roles?.some((r) => r.name === 'HR Manager');
   const actorEmployeeId = actor.employeeId?._id?.toString() || actor.employeeId?.toString();
 
-  // Self-approval check first (same order as expenses) so the precise reason is returned
-  if (location.employeeId?.toString() === actorEmployeeId) {
+  // Self-approval check first (same order as expenses) so the precise reason is returned.
+  // The Super Admin decides their own requests (nobody above them to approve).
+  if (!isSuperAdmin && location.employeeId?.toString() === actorEmployeeId) {
     throw new ApiError(403, 'Separation of duties violation: You cannot approve your own WFH location request.');
   }
 
@@ -2407,10 +2449,14 @@ export const deleteWfhLocation = async (id, user) => {
  * 13.1-BE: Create a new physical office attendance Kiosk
  */
 export const createKiosk = async (data, actor) => {
-  const existing = await Kiosk.findOne({ code: data.code.toUpperCase(), isDeleted: false });
+  const code = data.code.toUpperCase();
+  const existing = await Kiosk.findOne({ code, isDeleted: false });
   if (existing) {
     throw new ApiError(400, `Kiosk with code '${data.code}' already exists`);
   }
+  // `code` is globally unique, so a removed kiosk still held it (re-using the code → E11000 / 500).
+  // Release it; past punches reference the kiosk by _id, so history is unaffected.
+  await Kiosk.updateMany({ code, isDeleted: true }, [{ $set: { code: { $concat: ['DEL-', { $toString: '$_id' }] } } }]);
 
   const secretKey = crypto.randomBytes(16).toString('hex'); // 32-char crypto random string
   const kiosk = new Kiosk({
@@ -2558,7 +2604,9 @@ export const getCurrentKioskQr = async (kioskId) => {
     throw new ApiError(400, 'Kiosk is marked inactive and cannot generate QR codes.');
   }
 
-  const ttl = qrSetting?.value?.rotationSeconds || 30;
+  // getSetting returns the stored value itself ({ isEnabled, rotationSeconds }); reading .value
+  // ignored the admin's rotation setting and always used 30s
+  const ttl = qrSetting.rotationSeconds || qrSetting.value?.rotationSeconds || 30;
   const nowSec = Math.floor(Date.now() / 1000);
   const nonce = crypto.randomBytes(8).toString('hex');
 
@@ -2887,7 +2935,7 @@ export const enrollFace = async (userId, { descriptors, photo }) => {
         priority: 'normal',
         title: 'Face Enrollment Completed',
         body: `${empName}${empCode} has successfully completed Face Enrollment and their enrollment record is available for review.`,
-        link: '/attendance/face-enrollments',
+        link: '/attendance/face/enrollments', // must match the frontend route (unknown paths redirect to /login)
         metadata: {
           userId: user._id,
           employeeId: applicantEmp?._id || null,
@@ -3200,5 +3248,245 @@ export const resetFaceEnrollment = async (targetUserId, actor, reason) => {
   return {
     success: true,
     message: `Face enrollment for ${user.name} has been reset. User can now re-enroll.`
+  };
+};
+
+// ============================================================================
+// My Attendance → Employee Wise: monthly timesheet statement
+// ============================================================================
+
+/**
+ * Which employees this user may open, from their attendance.view scope (PBAC):
+ * own → self, team → self + direct reports, department → self + own department, all → everyone.
+ */
+const resolveStatementScope = async (user, permissionScope) => {
+  const selfId = await resolveEmployeeId(user).catch(() => null);
+  if (isFullAdminOrHR(user)) return { scope: 'all', selfId };
+  // Scope resolved by checkPermission for this request (fail closed to 'own' if absent)
+  const scope = permissionScope || 'own';
+  if (scope === 'all') return { scope: 'all', selfId };
+  if (scope === 'department') {
+    const me = selfId ? await Employee.findById(selfId).select('departmentId').lean() : null;
+    return { scope: 'department', selfId, departmentId: me?.departmentId || null };
+  }
+  if (scope === 'team') return { scope: 'team', selfId };
+  return { scope: 'own', selfId };
+};
+
+const statementScopeFilter = (ctx) => {
+  if (ctx.scope === 'all') return {};
+  if (ctx.scope === 'department' && ctx.departmentId) return { $or: [{ departmentId: ctx.departmentId }, { _id: ctx.selfId }] };
+  if (ctx.scope === 'team') return { $or: [{ managerId: ctx.selfId }, { _id: ctx.selfId }] };
+  return { _id: ctx.selfId };
+};
+
+/** Employees selectable in the Employee Wise picker (already limited to the caller's scope). */
+export const getStatementEmployees = async (user, { search, permissionScope } = {}) => {
+  const ctx = await resolveStatementScope(user, permissionScope);
+  if (ctx.scope !== 'all' && !ctx.selfId) return { scope: ctx.scope, selfId: null, employees: [] };
+  const filter = { $and: [{ isDeleted: false }, statementScopeFilter(ctx)] };
+  if (!isUserSuperAdmin(user)) filter.$and.push({ employeeCode: { $ne: 'EMP-000' } });
+  if (search && String(search).trim()) {
+    const rx = new RegExp(String(search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+    filter.$and.push({ $or: [{ name: rx }, { employeeCode: rx }] });
+  }
+  const employees = await Employee.find(filter)
+    .select('name employeeCode avatar designationId departmentId')
+    .populate('designationId', 'title')
+    .populate('departmentId', 'name')
+    .sort({ name: 1 })
+    .limit(50)
+    .lean();
+  return {
+    scope: ctx.scope,
+    selfId: ctx.selfId,
+    employees: employees.map((e) => ({
+      _id: e._id,
+      name: e.name,
+      employeeCode: e.employeeCode,
+      avatar: e.avatar || '',
+      designation: e.designationId?.title || '',
+      department: e.departmentId?.name || ''
+    }))
+  };
+};
+
+const minutesOfDayInTz = (date, timeZone) => {
+  const [h, m] = new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', minute: '2-digit', hour12: false })
+    .format(new Date(date))
+    .split(':')
+    .map(Number);
+  return (h % 24) * 60 + m;
+};
+const hhmmToMinutes = (value) => {
+  const [h, m] = String(value || '').split(':').map(Number);
+  return Number.isFinite(h) ? h * 60 + (m || 0) : null;
+};
+
+/**
+ * Day-by-day statement for one employee and month, built only from stored records:
+ * attendance punches, approved leaves, active holidays, shift / company working days.
+ */
+export const getEmployeeStatement = async (user, { employeeId, month, permissionScope } = {}) => {
+  const ctx = await resolveStatementScope(user, permissionScope);
+  const targetId = employeeId || ctx.selfId;
+  if (!targetId || !mongoose.Types.ObjectId.isValid(String(targetId))) {
+    throw new ApiError(404, 'No employee profile found for this statement.');
+  }
+
+  // PBAC: the employee must be inside the caller's attendance.view scope
+  // $and (not a spread): the scope filter may itself constrain _id, which would overwrite targetId
+  const allowed = await Employee.findOne({ $and: [{ _id: targetId, isDeleted: false }, statementScopeFilter(ctx)] })
+    .select('_id employeeCode')
+    .lean();
+  if (!allowed) {
+    throw new ApiError(403, 'You do not have permission to view this employee’s attendance.');
+  }
+  if (allowed.employeeCode === 'EMP-000' && String(targetId) !== String(ctx.selfId) && !isUserSuperAdmin(user)) {
+    throw new ApiError(403, 'You do not have permission to view this employee’s attendance.');
+  }
+
+  const { employee, shift, officeHours, workingDays, timeZone } = await getShiftAndPolicies(targetId);
+
+  const todayKey = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+  const ym = /^\d{4}-\d{2}$/.test(String(month || '')) ? month : todayKey.slice(0, 7);
+  const [year, monthNum] = ym.split('-').map(Number);
+  const daysInMonth = new Date(Date.UTC(year, monthNum, 0)).getUTCDate();
+  const start = new Date(Date.UTC(year, monthNum - 1, 1));
+  const end = new Date(Date.UTC(year, monthNum - 1, daysInMonth, 23, 59, 59, 999));
+
+  const [records, leaves, holidays] = await Promise.all([
+    Attendance.find({ employeeId: targetId, date: { $gte: start, $lte: end } }).lean(),
+    Leave.find({ employeeId: targetId, status: 'approved', startDate: { $lte: end }, endDate: { $gte: start } })
+      .populate('leaveTypeId', 'name code')
+      .lean(),
+    Holiday.find({ date: { $gte: start, $lte: end }, isActive: { $ne: false } }).select('name date').lean()
+  ]);
+
+  const byDay = new Map(records.map((r) => [new Date(r.date).toISOString().slice(0, 10), r]));
+  const holidayByDay = new Map(holidays.map((h) => [new Date(h.date).toISOString().slice(0, 10), h.name]));
+  const leaveFor = (key) =>
+    leaves.find((l) => new Date(l.startDate).toISOString().slice(0, 10) <= key && key <= new Date(l.endDate).toISOString().slice(0, 10));
+
+  const effectiveWorkDays = getEffectiveWorkDays(shift, workingDays);
+  const weeklyOffDays = DAY_NAMES.filter((d) => !effectiveWorkDays.includes(d)).map((d) => d.charAt(0).toUpperCase() + d.slice(1));
+  const startMinutes = hhmmToMinutes(shift?.startTime || officeHours?.startTime);
+  const officeSpan = (hhmmToMinutes(officeHours?.endTime) ?? 0) - (hhmmToMinutes(officeHours?.startTime) ?? 0);
+  const expectedMinutes = shift?.durationMinutes || (officeSpan > 0 ? officeSpan : 480);
+  const joiningKey = employee.joiningDate ? new Date(employee.joiningDate).toISOString().slice(0, 10) : null;
+
+  const s = { present: 0, onTime: 0, late: 0, halfDay: 0, absent: 0, leave: 0, holiday: 0, weeklyOff: 0, restDayWorked: 0, workMinutes: 0, breakMinutes: 0, overtimeMinutes: 0, approvedOvertimeMinutes: 0, scheduledDaysElapsed: 0 };
+  const days = [];
+
+  for (let d = 1; d <= daysInMonth; d++) {
+    const key = `${ym}-${String(d).padStart(2, '0')}`;
+    const noon = new Date(Date.UTC(year, monthNum - 1, d, 12));
+    const att = byDay.get(key);
+    const isWeeklyOff = checkIsWeeklyOff(noon, shift, workingDays);
+    const holidayName = holidayByDay.get(key) || null;
+    const leave = leaveFor(key);
+    const isFuture = key > todayKey;
+    const beforeJoining = joiningKey && key < joiningKey;
+
+    let status;
+    if (att) status = att.status;
+    else if (beforeJoining) status = 'not_joined';
+    else if (leave) status = 'on_leave';
+    else if (holidayName) status = 'holiday';
+    else if (isWeeklyOff) status = 'weekly_off';
+    else if (isFuture) status = 'upcoming';
+    else status = 'absent';
+
+    const worked = Boolean(att?.checkIn);
+    const lateMinutes =
+      att?.status === 'late' && att.checkIn && startMinutes !== null
+        ? Math.max(0, minutesOfDayInTz(att.checkIn, timeZone) - startMinutes)
+        : 0;
+    const workMinutes = att?.workDurationMinutes || 0;
+    const restDayWork = Boolean(att && (att.flags?.includes('rest_day_work') || (isWeeklyOff && worked)));
+    const lowByMinutes = worked && att.checkOut && !restDayWork && att.status !== 'half_day' ? Math.max(0, expectedMinutes - workMinutes) : 0;
+
+    // Summary from the same per-day facts the table shows
+    if (status === 'present') { s.present++; s.onTime++; }
+    if (status === 'late') { s.present++; s.late++; }
+    if (status === 'half_day') { s.present++; s.halfDay++; }
+    if (status === 'absent') s.absent++;
+    if (status === 'on_leave') s.leave++;
+    if (status === 'holiday') s.holiday++;
+    if (isWeeklyOff) s.weeklyOff++;
+    if (restDayWork) s.restDayWorked++;
+    if (!isFuture && !beforeJoining && !isWeeklyOff && !holidayName) s.scheduledDaysElapsed++;
+    s.workMinutes += workMinutes;
+    s.breakMinutes += att?.totalBreakMinutes || 0;
+    s.overtimeMinutes += att?.overtimeMinutes || 0;
+    if (att?.overtimeApproved) s.approvedOvertimeMinutes += att.overtimeMinutes || 0;
+
+    days.push({
+      date: key,
+      dayName: DAY_NAMES[noon.getUTCDay()],
+      status,
+      isWeeklyOff,
+      isFuture,
+      holidayName,
+      leaveType: leave?.leaveTypeId?.name || null,
+      halfDayLeave: leave && leave.halfDay !== 'none' ? leave.halfDay : null,
+      checkIn: att?.checkIn || null,
+      checkOut: att?.checkOut || null,
+      lateMinutes,
+      breakMinutes: att?.totalBreakMinutes || 0,
+      overtimeMinutes: att?.overtimeMinutes || 0,
+      overtimeApproved: Boolean(att?.overtimeApproved),
+      workMinutes,
+      lowByMinutes,
+      restDayWork,
+      wfh: Boolean(att?.flags?.includes('wfh') || att?.source === 'wfh'),
+      source: att?.source || null,
+      sessions: att?.checkIn
+        ? [{ checkIn: att.checkIn, checkOut: att.checkOut || null, workMinutes }]
+        : [],
+      breaks: (att?.breaks || []).map((b) => ({ start: b.startTime, end: b.endTime || null, minutes: b.durationMinutes || 0 }))
+    });
+  }
+
+  const attended = s.present;
+  return {
+    month: ym,
+    generatedAt: new Date(),
+    timeZone,
+    employee: {
+      _id: employee._id,
+      name: employee.name,
+      employeeCode: employee.employeeCode,
+      email: employee.email || '',
+      avatar: employee.avatar || '',
+      designation: employee.designationId?.title || '',
+      department: employee.departmentId?.name || '',
+      joiningDate: employee.joiningDate || null
+    },
+    schedule: {
+      shiftName: shift?.name || null,
+      startTime: shift?.startTime || officeHours?.startTime || null,
+      endTime: shift?.endTime || officeHours?.endTime || null,
+      expectedMinutes,
+      weeklyOffDays
+    },
+    summary: {
+      presentDays: attended,
+      onTimeDays: s.onTime,
+      lateDays: s.late,
+      halfDays: s.halfDay,
+      absentDays: s.absent,
+      leaveDays: s.leave,
+      holidays: s.holiday,
+      weeklyOffDays: s.weeklyOff,
+      restDaysWorked: s.restDayWorked,
+      totalWorkMinutes: s.workMinutes,
+      totalBreakMinutes: s.breakMinutes,
+      overtimeMinutes: s.overtimeMinutes,
+      approvedOvertimeMinutes: s.approvedOvertimeMinutes,
+      attendanceRate: s.scheduledDaysElapsed ? Math.round((attended / s.scheduledDaysElapsed) * 100) : null,
+      punctualityRate: attended ? Math.round((s.onTime / attended) * 100) : null
+    },
+    days
   };
 };

@@ -353,6 +353,19 @@ export const attendanceApi = baseApi.injectEndpoints({
       })
     }),
 
+    // My Attendance → Employee Wise: monthly statement (scoped server-side by attendance.view)
+    getStatementEmployees: builder.query({
+      query: (search) => ({ url: '/attendance/statement/employees', params: search ? { search } : {} }),
+      providesTags: ['Attendance']
+    }),
+    getEmployeeStatement: builder.query({
+      query: ({ employeeId, month }) => ({
+        url: '/attendance/statement',
+        params: { ...(employeeId ? { employeeId } : {}), month }
+      }),
+      providesTags: ['Attendance']
+    }),
+
     resetDeviceBinding: builder.mutation({
       query: (arg) => ({
         url: `/users/${typeof arg === 'string' ? arg : arg?.userId || arg?.id}/reset-device`,
@@ -461,6 +474,8 @@ export const {
   useUpdateKioskMutation,
   useDeleteKioskMutation,
   useGetCurrentKioskQrQuery,
+  useGetStatementEmployeesQuery,
+  useGetEmployeeStatementQuery,
   useResetDeviceBindingMutation,
   useEnrollFaceMutation,
   useGetFaceStatusQuery,

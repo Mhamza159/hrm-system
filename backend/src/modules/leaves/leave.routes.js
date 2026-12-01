@@ -19,6 +19,9 @@ import {
   cancelLeaveSchema,
   requestEncashmentSchema,
   decideEncashmentSchema,
+  queryEncashmentsSchema,
+  cancelEncashmentSchema,
+  encashmentIdParamSchema,
   adjustBalanceSchema
 } from './leave.validation.js';
 import * as leaveController from './leave.controller.js';
@@ -110,7 +113,8 @@ router.patch(
 router.get(
   '/calendar',
   authenticate,
-  checkPermission('leave.view', 'team'),
+  // Second arg is the CASL subject (not a scope); rows are scoped in the service from req.permissionScope
+  checkPermission('leave.view', 'Leave'),
   leaveController.getLeaveCalendar
 );
 
@@ -126,10 +130,26 @@ router.post(
 );
 
 router.get(
+  '/encash/preview',
+  authenticate,
+  checkPermission('leave.encash', 'own'),
+  leaveController.getEncashmentPreview
+);
+
+router.get(
   '/encash',
   authenticate,
   checkPermission('leave.encash', 'own'),
+  validate(queryEncashmentsSchema),
   leaveController.getLeaveEncashments
+);
+
+router.get(
+  '/encash/:id',
+  authenticate,
+  checkPermission('leave.encash', 'own'),
+  validate(encashmentIdParamSchema),
+  leaveController.getLeaveEncashmentById
 );
 
 router.patch(
@@ -138,6 +158,14 @@ router.patch(
   checkPermission('leave.encash', 'all'),
   validate(decideEncashmentSchema),
   leaveController.decideLeaveEncashment
+);
+
+router.patch(
+  '/encash/:id/cancel',
+  authenticate,
+  checkPermission('leave.encash', 'own'),
+  validate(cancelEncashmentSchema),
+  leaveController.cancelLeaveEncashment
 );
 
 // ==========================================

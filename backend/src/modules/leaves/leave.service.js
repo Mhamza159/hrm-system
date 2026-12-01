@@ -7,6 +7,7 @@
  * - Layer: Service (Database queries, quota logic, approval routing, attendance synchronization)
  */
 
+import mongoose from 'mongoose';
 import { LeaveType } from '../../models/leaveType.model.js';
 import { LeaveBalance } from '../../models/leaveBalance.model.js';
 import { Leave } from '../../models/leave.model.js';
@@ -14,7 +15,9 @@ import { Holiday } from '../../models/holiday.model.js';
 import { Employee } from '../../models/employee.model.js';
 import { Attendance } from '../../models/attendance.model.js';
 import { Delegation } from '../../models/delegation.model.js';
+import { Department } from '../../models/department.model.js';
 import { LeaveEncashment } from '../../models/leaveEncashment.model.js';
+import { SalaryStructure } from '../../models/salaryStructure.model.js';
 import { SettingService, DEFAULT_SETTINGS } from '../settings/setting.service.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { recordAuditLog } from '../../services/audit.service.js';
@@ -102,10 +105,22 @@ export const resolveEmployeeId = async (user) => {
  * @param {Object} actor - Authenticated user creating the record
  * @returns {Promise<Object>} Created leave type document
  */
+// Leave type management (and seeing archived types) follows leave.settings:all, the same
+// permission that guards create/edit/archive, never the role name.
+const canManageLeaveTypes = (user) =>
+  user?.role === 'Super Admin' ||
+  Boolean(user?.roles?.some((r) => r === 'Super Admin' || r?.name === 'Super Admin')) ||
+  userHasPermission(user, 'leave.settings', ['all']);
+
 export const createLeaveType = async (data, actor) => {
   const existingCode = await LeaveType.findOne({ code: data.code.toUpperCase() });
   if (existingCode) {
-    throw new ApiError(409, `Leave type with code '${data.code.toUpperCase()}' already exists`);
+    throw new ApiError(
+      409,
+      existingCode.isArchived
+        ? `Code '${existingCode.code}' belongs to the archived type '${existingCode.name}'. Restore it, or pick another code.`
+        : `Leave type with code '${data.code.toUpperCase()}' already exists`
+    );
   }
 
   const leaveType = await LeaveType.create({
@@ -149,23 +164,48 @@ export const getLeaveTypes = async (filter = {}, user = null) => {
     query.isActive = true;
   }
 
-  // Non-admin/HR users should only ever retrieve active, non-archived leave categories
-  if (user && !isUserAdminOrHR(user)) {
+  const canManage = user && canManageLeaveTypes(user);
+  // Everyone else only ever sees active, non-archived categories (to apply for leave)
+  if (user && !canManage) {
     query.isArchived = { $ne: true };
     query.isActive = true;
   }
 
-  return LeaveType.find(query).sort({ createdAt: -1 });
+  const types = await LeaveType.find(query).sort({ createdAt: -1 });
+  if (!canManage) return types;
+
+  // Managers get usage, so the UI can say what archiving/deleting would affect
+  const ids = types.map((t) => t._id);
+  const [leaveUse, encashUse] = await Promise.all([
+    Leave.aggregate([
+      { $match: { leaveTypeId: { $in: ids } } },
+      { $group: { _id: '$leaveTypeId', total: { $sum: 1 }, pending: { $sum: { $cond: [{ $eq: ['$status', 'pending'] }, 1, 0] } } } }
+    ]),
+    LeaveEncashment.aggregate([{ $match: { leaveTypeId: { $in: ids } } }, { $group: { _id: '$leaveTypeId', total: { $sum: 1 } } }])
+  ]);
+  const byId = (rows) => new Map(rows.map((r) => [String(r._id), r]));
+  const leaves = byId(leaveUse);
+  const encash = byId(encashUse);
+  return types.map((t) => ({
+    ...t.toObject(),
+    usage: {
+      leaves: leaves.get(String(t._id))?.total || 0,
+      pendingLeaves: leaves.get(String(t._id))?.pending || 0,
+      encashments: encash.get(String(t._id))?.total || 0
+    }
+  }));
 };
 
 /**
  * 6.1: Retrieve a specific leave type by ID
  * @param {string} id - Leave type ObjectId
+ * @param {Object} [user] - Caller; archived/inactive types are only visible to managers
  * @returns {Promise<Object>} Leave type document
  */
-export const getLeaveTypeById = async (id) => {
+export const getLeaveTypeById = async (id, user = null) => {
   const leaveType = await LeaveType.findById(id);
-  if (!leaveType) {
+  const hidden = leaveType && (leaveType.isArchived || leaveType.isActive === false) && user && !canManageLeaveTypes(user);
+  if (!leaveType || hidden) {
     throw new ApiError(404, 'Leave type not found');
   }
   return leaveType;
@@ -316,16 +356,23 @@ export const permanentDeleteLeaveType = async (id, actor) => {
     throw new ApiError(404, 'Leave type not found');
   }
 
-  // Safety check: Prevent permanent deletion if active or pending leave applications exist
-  const activeLeavesCount = await Leave.countDocuments({
-    leaveTypeId: id,
-    status: { $in: ['pending', 'approved'] }
-  });
+  if (!leaveType.isArchived) {
+    throw new ApiError(400, `Archive '${leaveType.name}' first. Only archived leave types can be deleted permanently.`);
+  }
 
-  if (activeLeavesCount > 0) {
+  // History must keep its leave type: any leave request (of any status) or encashment blocks deletion
+  const [leavesCount, encashCount] = await Promise.all([
+    Leave.countDocuments({ leaveTypeId: id }),
+    LeaveEncashment.countDocuments({ leaveTypeId: id })
+  ]);
+
+  if (leavesCount > 0 || encashCount > 0) {
+    const parts = [];
+    if (leavesCount) parts.push(`${leavesCount} leave request(s)`);
+    if (encashCount) parts.push(`${encashCount} encashment(s)`);
     throw new ApiError(
       409,
-      `Cannot permanently delete '${leaveType.name}': There are ${activeLeavesCount} active or approved leave application(s) linked to this category. Cancel or delete those applications first, or keep this category archived.`
+      `Cannot delete '${leaveType.name}' permanently: ${parts.join(' and ')} use it, and their history would lose its leave type. Keep it archived instead.`
     );
   }
 
@@ -373,7 +420,13 @@ export const createHoliday = async (data, actor) => {
   });
 
   if (existing) {
-    throw new ApiError(409, `Holiday '${data.name}' on date ${normalizedDate.toISOString().split('T')[0]} already exists`);
+    const day = normalizedDate.toISOString().split('T')[0];
+    throw new ApiError(
+      409,
+      existing.isActive === false
+        ? `'${data.name}' on ${day} is in the Archive. Restore it instead of adding it again.`
+        : `Holiday '${data.name}' on ${day} already exists`
+    );
   }
 
   const holiday = await Holiday.create({
@@ -480,17 +533,20 @@ export const permanentDeleteHoliday = async (id, actor) => {
  * @param {Object} [user] - Authenticated user context for RBAC
  * @returns {Promise<Array>} List of holidays sorted by date
  */
+// Archived holidays are management data: only Super Admin or leave.settings:all (the same
+// permission that guards create/edit/archive) may see them.
+const canManageHolidays = (user) =>
+  user?.role === 'Super Admin' ||
+  Boolean(user?.roles?.some((r) => r === 'Super Admin' || r?.name === 'Super Admin')) ||
+  userHasPermission(user, 'leave.settings', ['all']);
+
 export const getHolidays = async (filter = {}, user = null) => {
   const query = {};
   if (filter.year) {
     query.year = Number(filter.year);
   }
 
-  // Phase 42 / Spec 34: Non-admin/HR users or users without leave.settings should only retrieve active holidays
-  const isSuperAdmin = user?.roles?.some((r) => r === 'Super Admin' || r?.name === 'Super Admin') || user?.role === 'Super Admin';
-  const hasSettingsPerm = isSuperAdmin || isUserAdminOrHR(user) || userHasPermission(user, 'leave.settings', ['all']);
-
-  if (!hasSettingsPerm) {
+  if (!canManageHolidays(user)) {
     query.isActive = true;
   } else if (filter.isActive !== undefined) {
     query.isActive = filter.isActive === 'true' || filter.isActive === true;
@@ -503,9 +559,9 @@ export const getHolidays = async (filter = {}, user = null) => {
  * @param {string} id - Holiday ObjectId
  * @returns {Promise<Object>} Holiday document
  */
-export const getHolidayById = async (id) => {
+export const getHolidayById = async (id, user = null) => {
   const holiday = await Holiday.findById(id);
-  if (!holiday) {
+  if (!holiday || (holiday.isActive === false && !canManageHolidays(user))) {
     throw new ApiError(404, 'Holiday not found');
   }
   return holiday;
@@ -526,7 +582,18 @@ export const updateHoliday = async (id, updateData, actor) => {
 
   if (updateData.date) {
     updateData.date = normalizeToUtcMidnight(updateData.date);
-    updateData.year = updateData.year || updateData.date.getUTCFullYear();
+    // Year always follows the date; a stale year would hide the holiday from that year's list
+    updateData.year = updateData.date.getUTCFullYear();
+  }
+
+  const nextName = (updateData.name ?? holiday.name).trim();
+  const nextDate = updateData.date ?? holiday.date;
+  const clash = await Holiday.findOne({ _id: { $ne: holiday._id }, name: nextName, date: nextDate }).lean();
+  if (clash) {
+    throw new ApiError(
+      409,
+      `Another holiday named '${nextName}' already exists on ${new Date(nextDate).toISOString().split('T')[0]}${clash.isActive === false ? ' (in the Archive)' : ''}`
+    );
   }
 
   const oldValues = holiday.toObject();
@@ -545,6 +612,8 @@ export const updateHoliday = async (id, updateData, actor) => {
       }
     }).catch(err => console.error('[AuditLog Error]', err.message));
   }
+
+  broadcastCacheInvalidation(['Holiday'], { company: true });
 
   return holiday;
 };
@@ -1211,12 +1280,16 @@ export const getMyLeaves = async (employeeId, query = {}) => {
     Leave.find(filter)
       .populate('leaveTypeId', 'name code isPaid')
       .populate('decisionBy', 'name email')
+      // Applicant's detail view shows who decided each step and their remarks
+      .populate('approvalChain.approverId', 'name')
+      .populate('approvalChain.delegatedFrom', 'name')
       .sort({ createdAt: -1 })
       .skip(skip)
       .limit(limit)
       .lean(),
     Leave.countDocuments(filter)
   ]);
+  await fillDeciderNames(leaves);
 
   return {
     items: leaves,
@@ -1398,9 +1471,14 @@ export const getPendingApprovals = async (user, query = {}) => {
     const unassignedManagerStep = {
       $and: [{ $eq: [{ $ifNull: ['$$cur.approverId', null] }, null] }, { $eq: ['$$cur.approverRole', 'Department Manager'] }]
     };
+    // An unassigned manager step belongs to the applicant's department head (or HR), not to every manager
+    const headedDeptIds = await Department.find({ headId: { $in: authorizedUserIds } }).distinct('_id');
+    const headedEmployeeIds = headedDeptIds.length
+      ? await Employee.find({ departmentId: { $in: headedDeptIds }, isDeleted: false }).distinct('_id')
+      : [];
     const turn = isHR
-      ? { $or: [mine, { $eq: ['$$cur.approverRole', 'HR Manager'] }] }
-      : { $or: [mine, unassignedManagerStep] };
+      ? { $or: [mine, { $eq: ['$$cur.approverRole', 'HR Manager'] }, unassignedManagerStep] }
+      : { $or: [mine, { $and: [unassignedManagerStep, { $in: ['$employeeId', headedEmployeeIds] }] }] };
     filter.$expr = { $let: { vars: { cur: currentStep }, in: turn } };
   } else {
     // Non-pending status (history / all / approved / rejected):
@@ -1482,8 +1560,25 @@ export const getPendingApprovals = async (user, query = {}) => {
     Leave.countDocuments(filter)
   ]);
 
+  await fillDeciderNames(leaves);
+
+  // Tell the UI, per row, whether this user can act now. A later tier can open the audit view,
+  // but gets no decision action until every earlier step has been approved.
+  const items = await Promise.all(
+    leaves.map(async (leave) => {
+      const current = leave.status === 'pending' ? (leave.approvalChain || []).find((s) => s.status === 'pending') : null;
+      const canDecide = current ? (await resolveStepAuthority(leave, current, user)).allowed : false;
+      return {
+        ...leave,
+        canDecide,
+        currentStep: current ? { step: current.step, approverRole: current.approverRole, approverName: current.approverId?.name || null } : null,
+        totalSteps: (leave.approvalChain || []).length
+      };
+    })
+  );
+
   return {
-    items: leaves,
+    items,
     meta: {
       page,
       limit,
@@ -1501,6 +1596,71 @@ export const getPendingApprovals = async (user, query = {}) => {
  * @param {Object} user - Authenticated decision maker
  * @returns {Promise<Object>} Updated leave record
  */
+/**
+ * Who may decide `step` (the leave's current pending step). Shared by decideLeave and the
+ * approvals list (`canDecide`), so the UI never offers an action the API would refuse.
+ *  - Super Admin: any step
+ *  - step with an assigned approver: that user, or their active leave.approve delegate
+ *  - Department Manager step with nobody assigned (applicant has no line manager):
+ *    the head of the applicant's department, else HR — previously ANY manager could decide it
+ *  - HR Manager step: HR / Super Admin;  Super Admin step: Super Admin only
+ * @returns {Promise<{ allowed: boolean, delegateFor?: import('mongoose').Types.ObjectId }>}
+ */
+/**
+ * Approver / decider names come from the linked Employee: User.name is often empty in this
+ * system, which left "Step 1 approved by ___" blank. Mutates and returns the lean leaves.
+ */
+export const fillDeciderNames = async (leaves) => {
+  const refs = [];
+  for (const l of leaves) {
+    if (l.decisionBy?._id) refs.push(l.decisionBy);
+    for (const s of l.approvalChain || []) {
+      if (s.approverId?._id) refs.push(s.approverId);
+      if (s.delegatedFrom?._id) refs.push(s.delegatedFrom);
+    }
+  }
+  const missing = [...new Set(refs.filter((r) => !r.name).map((r) => String(r._id)))];
+  if (missing.length) {
+    const emps = await Employee.find({ userId: { $in: missing } }).select('userId name').lean();
+    const byUser = new Map(emps.map((e) => [String(e.userId), e.name]));
+    for (const r of refs) if (!r.name) r.name = byUser.get(String(r._id)) || r.email || '';
+  }
+  return leaves;
+};
+
+export const resolveStepAuthority = async (leave, step, user) => {
+  if (!step || !user) return { allowed: false };
+  const isSuperAdmin = user.roles?.some((r) => r === 'Super Admin' || r?.name === 'Super Admin') || user.role === 'Super Admin';
+  if (isSuperAdmin) return { allowed: true };
+
+  if (step.approverId) {
+    const approverId = String(step.approverId?._id || step.approverId);
+    if (approverId === String(user._id)) return { allowed: true };
+    const now = new Date();
+    const delegation = await Delegation.findOne({
+      fromUserId: approverId,
+      toUserId: user._id,
+      status: 'active',
+      startDate: { $lte: now },
+      endDate: { $gte: now },
+      'permissions.action': { $in: ['leave.approve', 'manage'] }
+    }).lean();
+    return delegation ? { allowed: true, delegateFor: step.approverId?._id || step.approverId } : { allowed: false };
+  }
+
+  if (step.approverRole === 'Department Manager') {
+    if (isUserAdminOrHR(user)) return { allowed: true };
+    if (!userHasPermission(user, 'leave.approve', ['team', 'department', 'all'])) return { allowed: false };
+    const applicantId = leave.employeeId?._id || leave.employeeId;
+    const applicant = await Employee.findById(applicantId).select('departmentId').lean();
+    const dept = applicant?.departmentId ? await Department.findById(applicant.departmentId).select('headId').lean() : null;
+    return { allowed: Boolean(dept?.headId && String(dept.headId) === String(user._id)) };
+  }
+
+  if (step.approverRole === 'HR Manager') return { allowed: isUserAdminOrHR(user) };
+  return { allowed: false };
+};
+
 export const decideLeave = async (leaveId, action, reason, user) => {
   const leave = await Leave.findById(leaveId);
   if (!leave) {
@@ -1519,35 +1679,12 @@ export const decideLeave = async (leaveId, action, reason, user) => {
     throw new ApiError(400, 'No pending approval step remaining on this application');
   }
 
-  // Verify authorization for current step (including M26.14 delegation)
+  // Verify authorization for current step (including M26.14 delegation) — only the current
+  // step can be decided; later tiers wait until every earlier step is approved
   const isSuperAdmin = user.roles?.some((r) => r === 'Super Admin' || r?.name === 'Super Admin');
-  let isAuthorized = isSuperAdmin;
-  let actingAsDelegateFor = null;
-
-  if (!isAuthorized) {
-    if (currentStep.approverId && currentStep.approverId.toString() === user._id.toString()) {
-      isAuthorized = true;
-    } else if (currentStep.approverId) {
-      // Check active delegation
-      const now = new Date();
-      const delegation = await Delegation.findOne({
-        fromUserId: currentStep.approverId,
-        toUserId: user._id,
-        status: 'active',
-        startDate: { $lte: now },
-        endDate: { $gte: now },
-        'permissions.action': { $in: ['leave.approve', 'manage'] }
-      });
-      if (delegation) {
-        isAuthorized = true;
-        actingAsDelegateFor = currentStep.approverId;
-      }
-    } else if (currentStep.approverRole === 'Department Manager') {
-      isAuthorized = userHasPermission(user, 'leave.approve', ['team', 'department', 'all']);
-    } else if (currentStep.approverRole === 'HR Manager') {
-      isAuthorized = isUserAdminOrHR(user);
-    }
-  }
+  const authority = await resolveStepAuthority(leave, currentStep, user);
+  const isAuthorized = authority.allowed;
+  const actingAsDelegateFor = authority.delegateFor || null;
 
   if (!isAuthorized) {
     throw new ApiError(403, 'You do not have permission to approve or reject this stage of the leave application');
@@ -1578,6 +1715,9 @@ export const decideLeave = async (leaveId, action, reason, user) => {
     currentStep.status = 'rejected';
     currentStep.decisionAt = new Date();
     currentStep.decisionReason = reason.trim();
+    // Record who actually decided (Super Admin overriding a manager's step, HR/SA role steps, or a
+    // delegate — the original approver is kept in delegatedFrom)
+    currentStep.approverId = user._id;
     if (actingAsDelegateFor) {
       currentStep.delegatedFrom = actingAsDelegateFor;
     }
@@ -1613,6 +1753,7 @@ export const decideLeave = async (leaveId, action, reason, user) => {
     currentStep.status = 'approved';
     currentStep.decisionAt = new Date();
     currentStep.decisionReason = reason ? reason.trim() : '';
+    currentStep.approverId = user._id; // who actually decided (see rejection branch)
     if (actingAsDelegateFor) {
       currentStep.delegatedFrom = actingAsDelegateFor;
     }
@@ -1844,9 +1985,10 @@ export const cancelLeave = async (leaveId, cancellationReason, user) => {
  * @param {Object} user - Authenticated user context
  * @returns {Promise<Object>} Monthly leaves, holidays, and team conflict days
  */
-export const getLeaveCalendar = async (query = {}, user) => {
-  const isSuperAdmin = user.roles?.some((r) => r === 'Super Admin' || r?.name === 'Super Admin');
+export const getLeaveCalendar = async (query = {}, user, permissionScope = 'own') => {
   const isHR = isUserAdminOrHR(user);
+  // PBAC: rows follow the caller's leave.view scope (resolved by checkPermission); fail closed to 'own'
+  const scope = isHR ? 'all' : permissionScope || 'own';
 
   const now = new Date();
   let year = now.getUTCFullYear();
@@ -1864,25 +2006,24 @@ export const getLeaveCalendar = async (query = {}, user) => {
   // Determine scoped employee IDs
   const empFilter = { isDeleted: false };
 
-  if (isHR) {
-    if (query.departmentId) {
+  if (scope === 'all') {
+    if (query.departmentId && mongoose.Types.ObjectId.isValid(String(query.departmentId))) {
       empFilter.departmentId = query.departmentId;
     }
   } else {
-    // Team / Department Manager / Peer scoping
+    // Previously every non-HR user (even 'own' scope) saw the whole department plus their reports
     const callerEmp = user.employeeId
       ? await Employee.findOne({ _id: user.employeeId, isDeleted: false })
       : await Employee.findOne({ userId: user._id, isDeleted: false });
 
-    if (callerEmp?.departmentId) {
-      empFilter.$or = [
-        { departmentId: callerEmp.departmentId },
-        { managerId: callerEmp._id }
-      ];
-    } else if (callerEmp?._id) {
-      empFilter.managerId = callerEmp._id;
+    if (!callerEmp) {
+      empFilter._id = null; // No linked employee → nothing to show
+    } else if (scope === 'department' && callerEmp.departmentId) {
+      empFilter.$or = [{ departmentId: callerEmp.departmentId }, { _id: callerEmp._id }];
+    } else if (scope === 'team' || scope === 'department') {
+      empFilter.$or = [{ managerId: callerEmp._id }, { _id: callerEmp._id }];
     } else {
-      empFilter._id = null; // No accessible records
+      empFilter._id = callerEmp._id; // own
     }
   }
 
@@ -1901,17 +2042,15 @@ export const getLeaveCalendar = async (query = {}, user) => {
     startDate: { $lte: endOfMonth },
     endDate: { $gte: startOfMonth }
   })
+    // Calendar fields only: no attachments (medical certificates), approval chain, decision notes,
+    // or linked account roles. Reason stays — every row is already inside the caller's scope.
+    .select('employeeId leaveTypeId startDate endDate days halfDay status reason')
     .populate({
       path: 'employeeId',
-      select: 'name employeeCode email departmentId designationId userId',
+      select: 'name employeeCode email departmentId designationId',
       populate: [
         { path: 'departmentId', select: 'name' },
-        { path: 'designationId', select: 'title' },
-        {
-          path: 'userId',
-          select: 'email roles role',
-          populate: { path: 'roles', select: 'name' }
-        }
+        { path: 'designationId', select: 'title' }
       ]
     })
     .populate('leaveTypeId', 'name code isPaid')
@@ -1988,23 +2127,54 @@ export const getLeaveCalendar = async (query = {}, user) => {
  * @param {Object} actor - Authenticated user context
  * @returns {Promise<Object>} Created encashment record
  */
+/**
+ * Encashment facts for one employee and year: policy switch, yearly cap, days already
+ * requested (pending/approved/paid), and the daily rate from the active salary structure.
+ */
+export const getEncashmentContext = async (employeeId, year) => {
+  const leavePolicy = (await SettingService.getSetting('leavePolicy')) || {};
+  const maxDays = leavePolicy.maxEncashableDays || 15;
+  const [salary, used] = await Promise.all([
+    SalaryStructure.findOne({ employeeId, status: 'active', isDeleted: false }).select('basicSalary').lean(),
+    LeaveEncashment.aggregate([
+      { $match: { employeeId: new mongoose.Types.ObjectId(String(employeeId)), year, status: { $in: ['pending', 'approved', 'processed'] } } },
+      { $group: { _id: null, days: { $sum: '$days' } } }
+    ])
+  ]);
+  const requestedThisYear = used[0]?.days || 0;
+  return {
+    year,
+    encashmentAllowed: leavePolicy.encashmentAllowed !== false,
+    maxDays,
+    requestedThisYear,
+    remainingCap: Math.max(0, maxDays - requestedThisYear),
+    basicSalaryPaisa: salary?.basicSalary || null,
+    // Basic salary (paisa) / 30, same formula as payroll overtime and final settlement
+    dailyRatePaisa: salary?.basicSalary ? Math.round(salary.basicSalary / 30) : null
+  };
+};
+
 export const requestLeaveEncashment = async (employeeId, payload, actor) => {
-  const year = payload.year || new Date().getUTCFullYear();
+  const currentYear = new Date().getUTCFullYear();
+  const year = payload.year || currentYear;
   const days = Number(payload.days);
 
-  // Check policy
-  const leavePolicy = (await SettingService.getSetting('leavePolicy')) || {
-    encashmentAllowed: true,
-    maxEncashableDays: 15
-  };
-
-  if (leavePolicy.encashmentAllowed === false) {
-    throw new ApiError(400, 'Leave encashment is currently disabled by corporate policy');
+  if (year > currentYear) {
+    throw new ApiError(400, 'You cannot encash leave for a future year');
   }
 
-  const maxDays = leavePolicy.maxEncashableDays || 15;
-  if (days > maxDays) {
-    throw new ApiError(400, `Requested encashment exceeds the maximum allowable limit of ${maxDays} days per year`);
+  const ctx = await getEncashmentContext(employeeId, year);
+  if (!ctx.encashmentAllowed) {
+    throw new ApiError(400, 'Leave encashment is currently disabled by corporate policy');
+  }
+  if (days > ctx.remainingCap) {
+    throw new ApiError(
+      400,
+      `The yearly limit is ${ctx.maxDays} days. You have already requested ${ctx.requestedThisYear}, so you can request at most ${ctx.remainingCap} more.`
+    );
+  }
+  if (!ctx.dailyRatePaisa) {
+    throw new ApiError(400, 'No active salary is on file for you. Ask HR to set up your salary before requesting encashment.');
   }
 
   // Verify leave type
@@ -2043,19 +2213,24 @@ export const requestLeaveEncashment = async (employeeId, payload, actor) => {
     );
   }
 
-  // Load employee salary for daily rate calculation
-  const employee = await Employee.findById(employeeId).lean();
+  const employee = await Employee.findById(employeeId).select('name employeeCode').lean();
   if (!employee) {
     throw new ApiError(404, 'Employee profile not found');
   }
 
-  // Compute daily rate in integer paisa (monthly basic / 30)
-  const monthlySalaryPaisa =
-    employee.basicSalaryPaisa ||
-    (employee.salary?.basic ? Math.round(employee.salary.basic * 100) : 6000000); // 60,000 PKR default
-
-  const dailyRatePaisa = Math.round(monthlySalaryPaisa / 30);
+  const dailyRatePaisa = ctx.dailyRatePaisa;
   const totalAmountPaisa = Math.round(days * dailyRatePaisa);
+
+  // Generate unique sequential reference number for the year
+  const countThisYear = await LeaveEncashment.countDocuments({ year });
+  const referenceNo = `ENC-${year}-${String(countThisYear + 1).padStart(4, '0')}`;
+
+  const calculationSnapshot = {
+    basicSalaryPaisa: ctx.basicSalaryPaisa || dailyRatePaisa * 30,
+    calculationBasis: 'Basic Salary ÷ 30',
+    annualCapDays: ctx.maxDays || 15,
+    availableBalanceBefore: availableDays
+  };
 
   // Atomically increment encashedDays in LeaveBalance
   await LeaveBalance.updateOne(
@@ -2065,6 +2240,7 @@ export const requestLeaveEncashment = async (employeeId, payload, actor) => {
 
   // Create Encashment record
   const encashment = await LeaveEncashment.create({
+    referenceNo,
     employeeId,
     year,
     leaveTypeId: payload.leaveTypeId,
@@ -2072,7 +2248,9 @@ export const requestLeaveEncashment = async (employeeId, payload, actor) => {
     dailyRatePaisa,
     totalAmountPaisa,
     remarks: payload.remarks || '',
-    status: 'pending'
+    status: 'pending',
+    paymentStatus: 'unpaid',
+    calculationSnapshot
   });
 
   if (actor) {
@@ -2090,18 +2268,31 @@ export const requestLeaveEncashment = async (employeeId, payload, actor) => {
     }).catch((err) => console.error('[Audit Error]', err.message));
   }
 
+  notifyHRApprovers({
+    type: 'leave',
+    title: 'Leave encashment request',
+    body: `${employee.name || 'An employee'} asked to encash ${days} day(s) of ${leaveType.name} (PKR ${(totalAmountPaisa / 100).toLocaleString()}).`,
+    link: '/leaves/encashment'
+  });
+
   return encashment;
 };
 
 /**
  * 6.13: Get Leave Encashment Records
- * @param {Object} query - { year, status, employeeId }
+ * @param {Object} query - { year, status, paymentStatus, search, departmentId, employeeId, page, limit }
  * @param {Object} user - Authenticated user context
- * @returns {Promise<Array>} List of encashment records
+ * @returns {Promise<Object>} { items, meta }
  */
+// Encashments expose salary (daily rate), so company-wide access follows leave.encash:all only,
+// not the role name or other leave permissions.
+const canManageEncashments = (user) =>
+  user?.role === 'Super Admin' ||
+  Boolean(user?.roles?.some((r) => r === 'Super Admin' || r?.name === 'Super Admin')) ||
+  userHasPermission(user, 'leave.encash', ['all']);
+
 export const getLeaveEncashments = async (query = {}, user) => {
-  const isSuperAdmin = user.roles?.some((r) => r === 'Super Admin' || r?.name === 'Super Admin');
-  const isHR = isUserAdminOrHR(user) || userHasPermission(user, 'leave.encash', ['all']);
+  const isHR = canManageEncashments(user);
 
   const filter = {};
 
@@ -2109,24 +2300,194 @@ export const getLeaveEncashments = async (query = {}, user) => {
     // Scoped to own encashments
     const callerEmpId = await resolveEmployeeId(user);
     filter.employeeId = callerEmpId;
-  } else if (query.employeeId) {
-    filter.employeeId = query.employeeId;
+  } else {
+    if (query.employeeId) {
+      filter.employeeId = query.employeeId;
+    }
+    if (query.departmentId) {
+      const deptEmployeeIds = await Employee.find({ departmentId: query.departmentId, isDeleted: false }).distinct('_id');
+      filter.employeeId = { $in: deptEmployeeIds };
+    }
   }
 
   if (query.year) {
     filter.year = Number(query.year);
   }
 
-  if (query.status) {
+  if (query.status && query.status !== 'all') {
     filter.status = query.status;
   }
 
-  return LeaveEncashment.find(filter)
-    .populate('employeeId', 'name employeeCode departmentId designationId')
+  if (query.paymentStatus && query.paymentStatus !== 'all') {
+    filter.paymentStatus = query.paymentStatus;
+  }
+
+  if (query.leaveTypeId) {
+    filter.leaveTypeId = query.leaveTypeId;
+  }
+
+  // Live search across referenceNo, employee name, employeeCode
+  if (query.search && query.search.trim()) {
+    const escaped = query.search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const searchRegex = new RegExp(escaped, 'i');
+
+    const matchingEmployees = await Employee.find({
+      $or: [
+        { name: searchRegex },
+        { employeeCode: searchRegex },
+        { email: searchRegex }
+      ]
+    }).distinct('_id');
+
+    const searchConditions = [
+      { referenceNo: searchRegex },
+      { remarks: searchRegex }
+    ];
+
+    if (matchingEmployees.length > 0) {
+      searchConditions.push({ employeeId: { $in: matchingEmployees } });
+    }
+
+    if (filter.employeeId) {
+      filter.$and = filter.$and || [];
+      filter.$and.push({ employeeId: filter.employeeId });
+      delete filter.employeeId;
+      filter.$and.push({ $or: searchConditions });
+    } else {
+      filter.$or = searchConditions;
+    }
+  }
+
+  const page = parseInt(query.page, 10) || 1;
+  const limit = parseInt(query.limit, 10) || 10;
+  const skip = (page - 1) * limit;
+
+  const [items, total] = await Promise.all([
+    LeaveEncashment.find(filter)
+      .populate('employeeId', 'name employeeCode departmentId designationId avatar')
+      .populate('leaveTypeId', 'name code isPaid')
+      .populate('approvedBy', 'name email')
+      .populate('cancelledBy', 'name email')
+      .populate('payrollRunId', 'month year status payDate')
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean(),
+    LeaveEncashment.countDocuments(filter)
+  ]);
+
+  return {
+    items,
+    meta: {
+      page,
+      limit,
+      total,
+      totalPages: Math.ceil(total / limit) || 1
+    }
+  };
+};
+
+/**
+ * 6.13: Get Encashment Dossier Details by ID
+ * @param {ObjectId|string} id - Encashment record ID
+ * @param {Object} user - Authenticated user context
+ * @returns {Promise<Object>} Detailed encashment dossier
+ */
+export const getLeaveEncashmentById = async (id, user) => {
+  const encashment = await LeaveEncashment.findById(id)
+    .populate('employeeId', 'name employeeCode email departmentId designationId avatar')
     .populate('leaveTypeId', 'name code isPaid')
     .populate('approvedBy', 'name email')
-    .sort({ createdAt: -1 })
+    .populate('cancelledBy', 'name email')
+    .populate('payrollRunId', 'month year status payDate')
     .lean();
+
+  if (!encashment) {
+    throw new ApiError(404, 'Leave encashment record not found');
+  }
+
+  const isHR = canManageEncashments(user);
+  const ownEmp = await Employee.findOne({ userId: user._id, isDeleted: false }, '_id').lean();
+  const isOwner = ownEmp && String(ownEmp._id) === String(encashment.employeeId?._id || encashment.employeeId);
+
+  if (!isHR && !isOwner) {
+    throw new ApiError(403, 'You are not authorized to view this encashment record');
+  }
+
+  // Fetch current leave balance matrix
+  const leaveBalance = await LeaveBalance.findOne({
+    employeeId: encashment.employeeId?._id || encashment.employeeId,
+    year: encashment.year
+  }).lean();
+
+  const typeBalance = (leaveBalance?.balances || []).find(
+    (b) => String(b.leaveTypeId) === String(encashment.leaveTypeId?._id || encashment.leaveTypeId)
+  );
+
+  return {
+    ...encashment,
+    leaveBalances: leaveBalance?.balances || [],
+    typeBalance: typeBalance || null
+  };
+};
+
+/**
+ * 6.13: Cancel / Withdraw Leave Encashment Request (Applicant or Super Admin)
+ * @param {ObjectId|string} id - Encashment record ID
+ * @param {string} reason - Cancellation justification
+ * @param {Object} user - Authenticated user context
+ * @returns {Promise<Object>} Cancelled encashment record
+ */
+export const cancelLeaveEncashment = async (id, reason, user) => {
+  const encashment = await LeaveEncashment.findById(id);
+  if (!encashment) {
+    throw new ApiError(404, 'Leave encashment record not found');
+  }
+
+  const isSuperAdmin = user.roles?.some((r) => r === 'Super Admin' || r?.name === 'Super Admin') || user.role === 'Super Admin';
+  const ownEmp = await Employee.findOne({ userId: user._id, isDeleted: false }, '_id').lean();
+  const isOwner = ownEmp && String(ownEmp._id) === String(encashment.employeeId);
+
+  if (!isSuperAdmin && !isOwner) {
+    throw new ApiError(403, 'You are not authorized to cancel this encashment request');
+  }
+
+  if (encashment.status !== 'pending') {
+    throw new ApiError(400, `Cannot cancel an encashment request with status '${encashment.status}'. Only pending requests can be cancelled.`);
+  }
+
+  encashment.status = 'cancelled';
+  encashment.cancelledBy = user._id;
+  encashment.cancelledAt = new Date();
+  encashment.cancellationReason = reason || 'Cancelled by applicant';
+
+  // Restore held encashedDays in LeaveBalance
+  await LeaveBalance.updateOne(
+    { employeeId: encashment.employeeId, year: encashment.year, 'balances.leaveTypeId': encashment.leaveTypeId },
+    { $inc: { 'balances.$.encashedDays': -encashment.days } }
+  );
+
+  await encashment.save();
+
+  recordAuditLog({
+    action: 'LEAVE_ENCASH_CANCEL',
+    actorId: user._id,
+    entity: 'LeaveEncashment',
+    entityId: encashment._id,
+    meta: {
+      days: encashment.days,
+      reason: encashment.cancellationReason
+    }
+  }).catch((err) => console.error('[Audit Error]', err.message));
+
+  notifyHRApprovers({
+    type: 'leave',
+    title: 'Leave encashment cancelled',
+    body: `Encashment request ${encashment.referenceNo || ''} (${encashment.days} days) has been cancelled by ${isOwner ? 'the applicant' : 'Super Admin'}.`,
+    link: '/leaves/encashment'
+  });
+
+  return encashment;
 };
 
 /**
@@ -2144,6 +2505,15 @@ export const decideLeaveEncashment = async (id, { action, rejectionReason }, use
 
   await assertSuperAdminIfApplicantIsHR(encashment.employeeId, user, 'leave encashment request');
 
+  // Nobody approves their own payout, except Super Admin
+  const deciderIsSA = user.roles?.some((r) => r === 'Super Admin' || r?.name === 'Super Admin') || user.role === 'Super Admin';
+  if (!deciderIsSA) {
+    const ownEmp = await Employee.findOne({ userId: user._id, isDeleted: false }, '_id').lean();
+    if (ownEmp && String(ownEmp._id) === String(encashment.employeeId)) {
+      throw new ApiError(403, 'You cannot decide your own encashment request');
+    }
+  }
+
   if (encashment.status !== 'pending') {
     throw new ApiError(400, `Cannot decide on encashment with status '${encashment.status}'. Only pending requests can be approved or rejected.`);
   }
@@ -2153,8 +2523,11 @@ export const decideLeaveEncashment = async (id, { action, rejectionReason }, use
     encashment.approvedBy = user._id;
     encashment.approvedAt = new Date();
   } else if (action === 'reject') {
+    if (!rejectionReason || !rejectionReason.trim()) {
+      throw new ApiError(400, 'A reason is required when rejecting a leave encashment request');
+    }
     encashment.status = 'rejected';
-    encashment.rejectionReason = rejectionReason || 'Rejected by HR Management';
+    encashment.rejectionReason = rejectionReason.trim();
 
     // Revert encashedDays in LeaveBalance
     await LeaveBalance.updateOne(
@@ -2177,6 +2550,20 @@ export const decideLeaveEncashment = async (id, { action, rejectionReason }, use
       rejectionReason: encashment.rejectionReason
     }
   }).catch((err) => console.error('[Audit Error]', err.message));
+
+  const applicant = await Employee.findById(encashment.employeeId).select('userId').lean();
+  if (applicant?.userId) {
+    const amount = `PKR ${(encashment.totalAmountPaisa / 100).toLocaleString()}`;
+    notify(applicant.userId, {
+      type: 'leave',
+      title: action === 'approve' ? 'Leave encashment approved' : 'Leave encashment rejected',
+      body:
+        action === 'approve'
+          ? `Your encashment of ${encashment.days} day(s) (${amount}) was approved and will be paid in the next payroll.`
+          : `Your encashment of ${encashment.days} day(s) was rejected. Reason: ${encashment.rejectionReason}`,
+      link: '/leaves/encashment'
+    }).catch((err) => console.error('[Notification Error]', err.message));
+  }
 
   return encashment;
 };
@@ -2398,21 +2785,40 @@ export const getLeaveApplicantAudit = async (leaveId, user) => {
   const leave = await Leave.findById(leaveId)
     .populate({
       path: 'employeeId',
+      // Only what the review needs — the full employee doc carried bank details and CNIC
+      select: 'name employeeCode email avatar joiningDate departmentId designationId managerId',
       populate: [
-        { path: 'departmentId', select: 'name' },
+        { path: 'departmentId', select: 'name headId' },
         { path: 'designationId', select: 'title' }
       ]
     })
     .populate('leaveTypeId', 'name code isPaid')
+    .populate('decisionBy', 'name email')
+    .populate('approvalChain.approverId', 'name email')
+    .populate('approvalChain.delegatedFrom', 'name email')
     .lean();
 
   if (!leave) {
     throw new ApiError(404, 'Leave record not found');
   }
+  await fillDeciderNames([leave]);
 
   const employee = leave.employeeId;
   if (!employee) {
     throw new ApiError(404, 'Employee record not found for this leave');
+  }
+
+  // Who may open this review: HR / Super Admin, anyone in its approval chain, the applicant's
+  // line manager or department head, or whoever can decide its current step
+  const currentStep = leave.status === 'pending' ? (leave.approvalChain || []).find((s) => s.status === 'pending') : null;
+  const authority = currentStep ? await resolveStepAuthority(leave, currentStep, user) : { allowed: false };
+  const userId = String(user._id);
+  const callerEmpId = String(user.employeeId?._id || user.employeeId || '');
+  const inChain = (leave.approvalChain || []).some((s) => String(s.approverId?._id || s.approverId || '') === userId);
+  const isLineManager = callerEmpId && String(employee.managerId || '') === callerEmpId;
+  const isDeptHead = String(employee.departmentId?.headId || '') === userId;
+  if (!isUserAdminOrHR(user) && !authority.allowed && !inChain && !isLineManager && !isDeptHead) {
+    throw new ApiError(403, 'You do not have permission to review this leave request.');
   }
 
   const year = leave.startDate ? new Date(leave.startDate).getUTCFullYear() : new Date().getUTCFullYear();
@@ -2475,8 +2881,17 @@ export const getLeaveApplicantAudit = async (leaveId, user) => {
     };
   });
 
+  // Share of recorded days actually worked (present / late / half day); null when nothing is recorded
+  const worked = stats.present + stats.late + stats.halfDay;
+  stats.attendanceRate = stats.totalRecordedDays ? Math.round((worked / stats.totalRecordedDays) * 100) : null;
+
   return {
-    leave,
+    leave: {
+      ...leave,
+      canDecide: authority.allowed,
+      currentStep: currentStep ? { step: currentStep.step, approverRole: currentStep.approverRole } : null
+    },
+    canDecide: authority.allowed,
     employee: {
       _id: employee._id,
       name: employee.name,

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { BackButton } from '../../../components/common/BackButton.jsx';
 import {
   useGetFaceEnrollmentsQuery,
   useApproveFaceEnrollmentMutation,
@@ -66,7 +67,7 @@ const getRoleBadgeConfig = (roleName = 'Employee') => {
     return {
       label: roleName,
       icon: Users,
-      classes: 'bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-500/30'
+      classes: 'bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/30'
     };
   }
   return {
@@ -157,6 +158,8 @@ export const FaceEnrollmentsPage = () => {
 
   return (
     <div className="container max-w-7xl mx-auto py-8 px-4 sm:px-6 space-y-6">
+      {/* Opened from enrollment notifications → back to where the user came from */}
+      <BackButton fallback="/attendance/team" />
       {/* Top Header & Context */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="space-y-1">
@@ -166,15 +169,10 @@ export const FaceEnrollmentsPage = () => {
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h1 className="text-2xl font-bold tracking-tight text-foreground font-mono-title">
-                  Face Biometric Approvals
-                </h1>
-                <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 font-semibold">
-                  M12 Core
-                </span>
+                <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">Face Approvals</h1>
               </div>
-              <p className="text-xs text-muted-foreground">
-                Audit, inspect facial descriptors, and authorize employee contactless attendance biometrics.
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Review employees' face enrollments and approve them for camera check-in.
               </p>
             </div>
           </div>
@@ -185,7 +183,7 @@ export const FaceEnrollmentsPage = () => {
             type="button"
             onClick={() => refetch()}
             disabled={isFetching}
-            className="flex items-center gap-2 px-3.5 py-2 text-xs font-semibold border rounded-xl bg-card hover:bg-muted text-foreground transition shadow-xs active:scale-95 disabled:opacity-50 cursor-pointer"
+            className="flex items-center gap-2 h-9 px-3.5 text-xs font-semibold border border-slate-200 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-900 dark:text-white transition-colors shadow-xs disabled:opacity-50 cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isFetching ? 'animate-spin text-emerald-500' : ''}`} />
             <span>{isFetching ? 'Refreshing...' : 'Refresh Records'}</span>
@@ -201,11 +199,11 @@ export const FaceEnrollmentsPage = () => {
           className={`p-4 rounded-2xl border transition-all cursor-pointer relative overflow-hidden ${
             activeTab === 'pending'
               ? 'bg-amber-500/10 border-amber-500/40 shadow-sm ring-1 ring-amber-500/30'
-              : 'bg-card border-border hover:border-amber-500/30'
+              : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-amber-500/30'
           }`}
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
               Pending Review
             </span>
             <span className="flex h-2.5 w-2.5 relative">
@@ -216,7 +214,7 @@ export const FaceEnrollmentsPage = () => {
             </span>
           </div>
           <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-2xl sm:text-3xl font-extrabold text-foreground font-mono">
+            <span className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white font-mono">
               {counts.pending ?? 0}
             </span>
             <span className="text-xs text-amber-600 dark:text-amber-400 font-medium">Awaiting HR</span>
@@ -229,17 +227,17 @@ export const FaceEnrollmentsPage = () => {
           className={`p-4 rounded-2xl border transition-all cursor-pointer relative overflow-hidden ${
             activeTab === 'approved'
               ? 'bg-emerald-500/10 border-emerald-500/40 shadow-sm ring-1 ring-emerald-500/30'
-              : 'bg-card border-border hover:border-emerald-500/30'
+              : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-emerald-500/30'
           }`}
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
               Approved Active
             </span>
             <CheckCircle2 className="w-4 h-4 text-emerald-500" />
           </div>
           <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-2xl sm:text-3xl font-extrabold text-foreground font-mono">
+            <span className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white font-mono">
               {counts.approved ?? 0}
             </span>
             <span className="text-xs text-emerald-600 dark:text-emerald-400 font-medium">Active Passes</span>
@@ -252,17 +250,17 @@ export const FaceEnrollmentsPage = () => {
           className={`p-4 rounded-2xl border transition-all cursor-pointer relative overflow-hidden ${
             activeTab === 'rejected'
               ? 'bg-rose-500/10 border-rose-500/40 shadow-sm ring-1 ring-rose-500/30'
-              : 'bg-card border-border hover:border-rose-500/30'
+              : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-rose-500/30'
           }`}
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
               Rejected
             </span>
             <XCircle className="w-4 h-4 text-rose-500" />
           </div>
           <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-2xl sm:text-3xl font-extrabold text-foreground font-mono">
+            <span className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white font-mono">
               {counts.rejected ?? 0}
             </span>
             <span className="text-xs text-rose-600 dark:text-rose-400 font-medium">Recaptures</span>
@@ -274,27 +272,27 @@ export const FaceEnrollmentsPage = () => {
           onClick={() => { setActiveTab('all'); setPage(1); }}
           className={`p-4 rounded-2xl border transition-all cursor-pointer relative overflow-hidden ${
             activeTab === 'all'
-              ? 'bg-primary/10 border-primary/40 shadow-sm ring-1 ring-primary/30'
-              : 'bg-card border-border hover:border-primary/30'
+              ? 'bg-emerald-500/10 border-emerald-500/40 shadow-sm ring-1 ring-emerald-500/30'
+              : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-emerald-500/30'
           }`}
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
               Total Recorded
             </span>
-            <UserCheck className="w-4 h-4 text-primary" />
+            <UserCheck className="w-4 h-4 text-emerald-600" />
           </div>
           <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-2xl sm:text-3xl font-extrabold text-foreground font-mono">
+            <span className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white font-mono">
               {counts.all ?? 0}
             </span>
-            <span className="text-xs text-muted-foreground font-medium">Employees</span>
+            <span className="text-xs text-slate-500 dark:text-slate-400 font-medium">Employees</span>
           </div>
         </div>
       </div>
 
       {/* Control Bar: Filters, Tabs, Search & View Switcher */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 p-2 bg-card border rounded-2xl shadow-xs">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 p-2 bg-white dark:bg-slate-900 border rounded-2xl shadow-xs">
         {/* Status Filter Tabs */}
         <div className="flex items-center gap-1.5 overflow-x-auto p-1 bg-slate-100/80 dark:bg-[#0A1610] rounded-2xl shrink-0 border border-slate-200/60 dark:border-emerald-950/40">
           {[
@@ -327,7 +325,7 @@ export const FaceEnrollmentsPage = () => {
               label: 'All Records',
               icon: Filter,
               count: counts.all,
-              activeCls: 'bg-slate-900 dark:bg-emerald-900/80 text-white shadow-xs',
+              activeCls: 'bg-[#00C471] text-white shadow-xs shadow-emerald-500/25',
               inactiveIconCls: 'text-slate-500 dark:text-slate-400'
             }
           ].map((tab) => {
@@ -367,7 +365,7 @@ export const FaceEnrollmentsPage = () => {
         {/* Search & View Toggle */}
         <div className="flex items-center gap-3">
           <div className="relative w-full sm:w-72">
-            <Search className="w-3.5 h-3.5 absolute left-3 top-3 text-muted-foreground" />
+            <Search className="pointer-events-none w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400" />
             <input
               type="text"
               placeholder="Search by name, ID, email..."
@@ -376,19 +374,19 @@ export const FaceEnrollmentsPage = () => {
                 setSearchTerm(e.target.value);
                 setPage(1);
               }}
-              className="w-full pl-9 pr-3.5 py-2 text-xs border rounded-xl bg-background text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+              className="w-full h-9 pl-9 pr-3.5 text-xs border border-slate-200 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-900 text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
             />
           </div>
 
           {/* Card / Table Switcher */}
-          <div className="flex items-center bg-muted/60 p-1 rounded-xl border border-border">
+          <div className="flex items-center bg-slate-100 dark:bg-slate-800/60 p-1 rounded-xl border border-slate-200 dark:border-slate-800">
             <button
               type="button"
               onClick={() => setViewMode('grid')}
               className={`p-1.5 rounded-lg transition-all cursor-pointer ${
                 viewMode === 'grid'
-                  ? 'bg-background text-foreground shadow-xs'
-                  : 'text-muted-foreground hover:text-foreground'
+                  ? 'bg-[#00C471] text-white shadow-xs'
+                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
               }`}
               title="Card Grid View"
             >
@@ -399,8 +397,8 @@ export const FaceEnrollmentsPage = () => {
               onClick={() => setViewMode('table')}
               className={`p-1.5 rounded-lg transition-all cursor-pointer ${
                 viewMode === 'table'
-                  ? 'bg-background text-foreground shadow-xs'
-                  : 'text-muted-foreground hover:text-foreground'
+                  ? 'bg-[#00C471] text-white shadow-xs'
+                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
               }`}
               title="Audit Table View"
             >
@@ -412,25 +410,25 @@ export const FaceEnrollmentsPage = () => {
 
       {/* Main Content Area */}
       {isLoading ? (
-        <div className="flex flex-col items-center justify-center min-h-[350px] rounded-2xl border bg-card p-12 space-y-3">
+        <div className="flex flex-col items-center justify-center min-h-[350px] rounded-2xl border bg-white dark:bg-slate-900 p-12 space-y-3">
           <RefreshCw className="w-8 h-8 animate-spin text-emerald-500" />
-          <p className="text-xs font-semibold text-foreground tracking-wide uppercase">
+          <p className="text-xs font-semibold text-slate-900 dark:text-white tracking-wide uppercase">
             Loading Biometric Records...
           </p>
-          <p className="text-xs text-muted-foreground">Fetching neural face descriptors and employee assignments</p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">Fetching neural face descriptors and employee assignments</p>
         </div>
       ) : users.length === 0 ? (
-        <div className="text-center py-20 px-4 border rounded-3xl bg-card space-y-3 max-w-xl mx-auto shadow-xs">
-          <div className="w-14 h-14 rounded-2xl bg-muted/60 border border-border flex items-center justify-center mx-auto text-muted-foreground">
-            <Camera className="w-7 h-7 text-muted-foreground/70" />
+        <div className="text-center py-20 px-4 border rounded-3xl bg-white dark:bg-slate-900 space-y-3 max-w-xl mx-auto shadow-xs">
+          <div className="w-14 h-14 rounded-2xl bg-slate-100 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 flex items-center justify-center mx-auto text-slate-500 dark:text-slate-400">
+            <Camera className="w-7 h-7 text-slate-400" />
           </div>
           <div className="space-y-1">
-            <h3 className="font-bold text-base text-foreground font-mono-title">
+            <h3 className="font-bold text-base text-slate-900 dark:text-white">
               {activeTab === 'pending'
                 ? 'No Pending Biometric Reviews'
                 : `No ${activeTab} Records Found`}
             </h3>
-            <p className="text-xs text-muted-foreground max-w-sm mx-auto">
+            <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto">
               {activeTab === 'pending'
                 ? 'All employee face enrollments have been reviewed. When an employee submits their facial capture, it will appear here.'
                 : 'Try clearing your search query or switching to another status filter tab.'}
@@ -440,7 +438,7 @@ export const FaceEnrollmentsPage = () => {
             <button
               type="button"
               onClick={() => setSearchTerm('')}
-              className="mt-2 text-xs px-3.5 py-1.5 rounded-xl border bg-background hover:bg-muted font-medium transition"
+              className="mt-2 text-xs px-3.5 py-1.5 rounded-xl border bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 font-medium transition"
             >
               Clear Search Filter
             </button>
@@ -477,7 +475,7 @@ export const FaceEnrollmentsPage = () => {
             return (
               <div
                 key={user._id}
-                className="bg-card border rounded-3xl p-5 shadow-xs hover:shadow-md transition-all flex flex-col justify-between space-y-4 group relative overflow-hidden"
+                className="bg-white dark:bg-slate-900 border rounded-3xl p-5 shadow-xs hover:shadow-md transition-all flex flex-col justify-between space-y-4 group relative overflow-hidden"
               >
                 {/* Status Indicator Bar Top */}
                 <div
@@ -514,7 +512,7 @@ export const FaceEnrollmentsPage = () => {
                       {status === 'approved' ? 'Approved Active' : status === 'pending' ? 'Pending Review' : 'Rejected'}
                     </span>
 
-                    <span className="text-[11px] font-mono text-muted-foreground font-semibold px-2 py-0.5 bg-muted rounded-md border border-border">
+                    <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400 font-semibold px-2 py-0.5 bg-slate-100 dark:bg-slate-800 rounded-md border border-slate-200 dark:border-slate-800">
                       {employeeCode}
                     </span>
                   </div>
@@ -550,7 +548,7 @@ export const FaceEnrollmentsPage = () => {
                           photoUrl: enrollment.enrollmentPhotoUrl
                         })
                       }
-                      className="relative w-24 h-28 rounded-2xl overflow-hidden bg-slate-950 border-2 border-border flex-shrink-0 group/photo cursor-pointer shadow-inner"
+                      className="relative w-24 h-28 rounded-2xl overflow-hidden bg-slate-950 border-2 border-slate-200 dark:border-slate-800 flex-shrink-0 group/photo cursor-pointer shadow-inner"
                       title="Click to inspect captured face photo in full resolution"
                     >
                       {enrollment.enrollmentPhotoUrl ? (
@@ -580,12 +578,12 @@ export const FaceEnrollmentsPage = () => {
                     {/* Employee Identity Details */}
                     <div className="space-y-1.5 flex-1 min-w-0">
                       {/* Full Name */}
-                      <h3 className="font-extrabold text-base text-foreground truncate" title={employeeName}>
+                      <h3 className="font-extrabold text-base text-slate-900 dark:text-white truncate" title={employeeName}>
                         {employeeName}
                       </h3>
 
                       {/* Email */}
-                      <p className="text-xs text-muted-foreground font-mono truncate" title={employeeEmail}>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 font-mono truncate" title={employeeEmail}>
                         {employeeEmail}
                       </p>
 
@@ -602,7 +600,7 @@ export const FaceEnrollmentsPage = () => {
 
                       {/* Assigned Designation */}
                       {designation && (
-                        <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground pt-0.5">
+                        <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-white pt-0.5">
                           <Briefcase className="w-3.5 h-3.5 text-emerald-500 flex-shrink-0" />
                           <span className="truncate">{designation}</span>
                         </div>
@@ -610,8 +608,8 @@ export const FaceEnrollmentsPage = () => {
 
                       {/* Assigned Department */}
                       {department && (
-                        <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                          <Building2 className="w-3 h-3 text-muted-foreground flex-shrink-0" />
+                        <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                          <Building2 className="w-3 h-3 text-slate-500 dark:text-slate-400 flex-shrink-0" />
                           <span className="truncate">{department}</span>
                         </div>
                       )}
@@ -619,32 +617,32 @@ export const FaceEnrollmentsPage = () => {
                   </div>
 
                   {/* Biometric Technical Details */}
-                  <div className="bg-muted/40 border rounded-2xl p-3 space-y-1.5 text-xs">
+                  <div className="bg-slate-50 dark:bg-slate-800/40 border rounded-2xl p-3 space-y-1.5 text-xs">
                     <div className="flex items-center justify-between">
-                      <span className="text-muted-foreground flex items-center gap-1.5">
+                      <span className="text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
                         <Camera className="w-3.5 h-3.5 text-emerald-500" />
                         <span>Facial Embeddings:</span>
                       </span>
-                      <span className="font-mono font-bold text-foreground">
+                      <span className="font-mono font-bold text-slate-900 dark:text-white">
                         {enrollment.descriptors?.length || 0} vectors (128-d)
                       </span>
                     </div>
 
                     {enrollment.enrolledAt && (
                       <div className="flex items-center justify-between">
-                        <span className="text-muted-foreground flex items-center gap-1.5">
-                          <Calendar className="w-3.5 h-3.5 text-muted-foreground" />
+                        <span className="text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                          <Calendar className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
                           <span>Captured Date:</span>
                         </span>
-                        <span className="font-mono text-foreground">
+                        <span className="font-mono text-slate-900 dark:text-white">
                           {new Date(enrollment.enrolledAt).toLocaleDateString()}
                         </span>
                       </div>
                     )}
 
                     {status === 'approved' && enrollment.approvedAt && (
-                      <div className="flex items-center justify-between pt-1 border-t border-border/60">
-                        <span className="text-muted-foreground">Approved On:</span>
+                      <div className="flex items-center justify-between pt-1 border-t border-slate-200 dark:border-slate-800/60">
+                        <span className="text-slate-500 dark:text-slate-400">Approved On:</span>
                         <span className="font-mono text-emerald-600 dark:text-emerald-400">
                           {new Date(enrollment.approvedAt).toLocaleDateString()}
                         </span>
@@ -671,7 +669,7 @@ export const FaceEnrollmentsPage = () => {
                         className={`flex-1 py-2 px-3 font-semibold text-xs rounded-xl transition flex items-center justify-center gap-1.5 shadow-xs ${
                           user.collision?.hasConflict
                             ? 'bg-rose-500/20 text-rose-700 dark:text-rose-300 border border-rose-500/30 cursor-not-allowed opacity-80'
-                            : 'bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer active:scale-95 disabled:opacity-50'
+                            : 'bg-[#00C471] hover:bg-[#049856] text-white cursor-pointer active:scale-95 disabled:opacity-50'
                         }`}
                         title={
                           user.collision?.hasConflict
@@ -680,7 +678,7 @@ export const FaceEnrollmentsPage = () => {
                         }
                       >
                         <Check className="w-3.5 h-3.5" />
-                        <span>{user.collision?.hasConflict ? 'Approval Blocked' : 'Approve Biometric'}</span>
+                        <span>{user.collision?.hasConflict ? 'Approval Blocked' : 'Approve'}</span>
                       </button>
                       <button
                         type="button"
@@ -704,7 +702,7 @@ export const FaceEnrollmentsPage = () => {
                             photoUrl: enrollment.enrollmentPhotoUrl
                           })
                         }
-                        className="flex-1 py-2 px-3 border border-border bg-card hover:bg-muted text-xs font-semibold rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer text-muted-foreground hover:text-foreground"
+                        className="flex-1 py-2 px-3 border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
                       >
                         <Eye className="w-3.5 h-3.5" />
                         <span>Inspect Photo</span>
@@ -713,7 +711,7 @@ export const FaceEnrollmentsPage = () => {
                         type="button"
                         onClick={() => handleOpenResetModal(user, employeeName)}
                         disabled={isResetting}
-                        className="py-2 px-3 border border-border hover:bg-rose-500/10 hover:border-rose-500/30 text-muted-foreground hover:text-rose-600 dark:hover:text-rose-400 text-xs font-semibold rounded-xl transition flex items-center justify-center gap-1 cursor-pointer active:scale-95"
+                        className="py-2 px-3 border border-slate-200 dark:border-slate-800 hover:bg-rose-500/10 hover:border-rose-500/30 text-slate-500 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 text-xs font-semibold rounded-xl transition flex items-center justify-center gap-1 cursor-pointer active:scale-95"
                         title="Reset biometric enrollment and prompt employee to re-enroll"
                       >
                         <RotateCcw className="w-3.5 h-3.5" />
@@ -728,11 +726,11 @@ export const FaceEnrollmentsPage = () => {
         </div>
       ) : (
         /* ================= HIGH-DENSITY AUDIT TABLE VIEW ================= */
-        <div className="bg-card border rounded-3xl overflow-hidden shadow-xs">
+        <div className="bg-white dark:bg-slate-900 border rounded-3xl overflow-hidden shadow-xs">
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="border-b bg-muted/50 text-[11px] font-mono uppercase text-muted-foreground tracking-wider">
+                <tr className="border-b bg-slate-50 dark:bg-slate-800/50 text-[11px] font-mono uppercase text-slate-500 dark:text-slate-400 tracking-wider">
                   <th className="py-3.5 px-4">Employee Details</th>
                   <th className="py-3.5 px-4">Role & Designation</th>
                   <th className="py-3.5 px-4 text-center">Biometric Capture</th>
@@ -768,21 +766,21 @@ export const FaceEnrollmentsPage = () => {
                   };
 
                   return (
-                    <tr key={user._id} className="hover:bg-muted/30 transition-colors">
+                    <tr key={user._id} className="hover:bg-slate-50 dark:hover:bg-slate-800/30 transition-colors">
                       {/* Employee Details (Name, Code, Email) */}
                       <td className="py-3.5 px-4">
                         <div className="flex items-center gap-3">
-                          <div className="w-10 h-10 rounded-xl bg-muted flex items-center justify-center text-foreground font-bold text-xs uppercase border border-border flex-shrink-0 shadow-xs">
+                          <div className="w-10 h-10 rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-900 dark:text-white font-bold text-xs uppercase border border-slate-200 dark:border-slate-800 flex-shrink-0 shadow-xs">
                             {employeeName.charAt(0)}
                           </div>
                           <div className="min-w-0 space-y-0.5">
                             <div className="flex items-center gap-2">
-                              <span className="font-bold text-sm text-foreground truncate">{employeeName}</span>
-                              <span className="font-mono text-[10px] text-muted-foreground px-1.5 py-0.5 bg-muted rounded border border-border">
+                              <span className="font-bold text-sm text-slate-900 dark:text-white truncate">{employeeName}</span>
+                              <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400 px-1.5 py-0.5 bg-slate-100 dark:bg-slate-800 rounded border border-slate-200 dark:border-slate-800">
                                 {employeeCode}
                               </span>
                             </div>
-                            <p className="text-[11px] text-muted-foreground font-mono truncate">{employeeEmail}</p>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono truncate">{employeeEmail}</p>
                           </div>
                         </div>
                       </td>
@@ -797,10 +795,10 @@ export const FaceEnrollmentsPage = () => {
                               <RoleIcon className="w-3 h-3" />
                               <span>{primaryRole}</span>
                             </span>
-                            <span className="font-semibold text-foreground text-xs">{designation}</span>
+                            <span className="font-semibold text-slate-900 dark:text-white text-xs">{designation}</span>
                           </div>
-                          <p className="text-[11px] text-muted-foreground flex items-center gap-1">
-                            <Building2 className="w-3 h-3 text-muted-foreground/70" />
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1">
+                            <Building2 className="w-3 h-3 text-slate-400" />
                             <span>{department}</span>
                           </p>
                         </div>
@@ -817,7 +815,7 @@ export const FaceEnrollmentsPage = () => {
                                 photoUrl: enrollment.enrollmentPhotoUrl
                               })
                             }
-                            className="relative inline-block w-12 h-14 rounded-xl overflow-hidden border-2 border-border bg-black cursor-pointer group shadow-xs"
+                            className="relative inline-block w-12 h-14 rounded-xl overflow-hidden border-2 border-slate-200 dark:border-slate-800 bg-black cursor-pointer group shadow-xs"
                             title="Click to view full captured photo"
                           >
                             <img
@@ -830,7 +828,7 @@ export const FaceEnrollmentsPage = () => {
                             </div>
                           </div>
                         ) : (
-                          <span className="text-[11px] font-mono text-muted-foreground">No Photo</span>
+                          <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">No Photo</span>
                         )}
                       </td>
 
@@ -842,7 +840,7 @@ export const FaceEnrollmentsPage = () => {
                             {enrollment.descriptors?.length || 0} Vectors
                           </span>
                           {enrollment.enrolledAt && (
-                            <p className="text-muted-foreground text-[10px]">
+                            <p className="text-slate-500 dark:text-slate-400 text-[10px]">
                               {new Date(enrollment.enrolledAt).toLocaleDateString()}
                             </p>
                           )}
@@ -891,7 +889,7 @@ export const FaceEnrollmentsPage = () => {
                                 className={`px-2.5 py-1.5 rounded-lg font-semibold text-xs transition cursor-pointer shadow-xs ${
                                   user.collision?.hasConflict
                                     ? 'bg-rose-500/20 text-rose-700 dark:text-rose-300 border border-rose-500/30 cursor-not-allowed opacity-80'
-                                    : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                                    : 'bg-[#00C471] hover:bg-[#049856] text-white'
                                 }`}
                                 title={
                                   user.collision?.hasConflict
@@ -916,7 +914,7 @@ export const FaceEnrollmentsPage = () => {
                               type="button"
                               onClick={() => handleOpenResetModal(user, employeeName)}
                               disabled={isResetting}
-                              className="px-2.5 py-1.5 border hover:bg-muted text-muted-foreground hover:text-foreground rounded-lg text-xs font-medium transition cursor-pointer flex items-center gap-1"
+                              className="px-2.5 py-1.5 border hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white rounded-lg text-xs font-medium transition cursor-pointer flex items-center gap-1"
                               title="Reset Biometric"
                             >
                               <RotateCcw className="w-3 h-3" />
@@ -945,7 +943,7 @@ export const FaceEnrollmentsPage = () => {
                   <Camera className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="font-bold text-base text-slate-900 dark:text-white font-mono-title">
+                  <h3 className="font-bold text-base text-slate-900 dark:text-white">
                     Biometric Verification Inspector
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -965,7 +963,7 @@ export const FaceEnrollmentsPage = () => {
             {/* Modal Body: Photo with Biometric Oval Guide + Details */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 items-center">
               {/* Photo Frame */}
-              <div className="relative aspect-4/3 rounded-2xl overflow-hidden bg-slate-950 border-2 border-emerald-500/50 shadow-lg flex items-center justify-center">
+              <div className="relative aspect-[4/3] rounded-2xl overflow-hidden bg-slate-950 border-2 border-emerald-500/50 shadow-lg flex items-center justify-center">
                 <img
                   src={selectedPhotoModal.photoUrl}
                   alt={selectedPhotoModal.details.name}

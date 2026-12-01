@@ -49,7 +49,7 @@ export const getLeaveTypes = asyncHandler(async (req, res) => {
  * GET /api/v1/leave-types/:id
  */
 export const getLeaveTypeById = asyncHandler(async (req, res) => {
-  const leaveType = await leaveService.getLeaveTypeById(req.params.id);
+  const leaveType = await leaveService.getLeaveTypeById(req.params.id, req.user);
   res.status(200).json({
     success: true,
     statusCode: 200,
@@ -147,7 +147,7 @@ export const getHolidays = asyncHandler(async (req, res) => {
  * GET /api/v1/holidays/:id
  */
 export const getHolidayById = asyncHandler(async (req, res) => {
-  const holiday = await leaveService.getHolidayById(req.params.id);
+  const holiday = await leaveService.getHolidayById(req.params.id, req.user);
   res.status(200).json({
     success: true,
     statusCode: 200,
@@ -224,7 +224,12 @@ export const seedHolidays = asyncHandler(async (req, res) => {
     success: true,
     statusCode: 200,
     data: result,
-    message: `Successfully seeded ${result.seeded} Pakistan official holidays for year ${year}`
+    message:
+      `Added ${result.seeded} official holiday(s) for ${year}` +
+      (result.seeded < result.total ? ` (${result.total - result.seeded} already existed)` : '') +
+      (result.lunarSkipped
+        ? `. ${result.lunarSkipped} lunar holidays (Eid, Ashura, Milad) were not added: their ${year} dates depend on moon sighting, add them manually.`
+        : '.')
   });
 });
 
@@ -394,7 +399,7 @@ export const cancelLeave = asyncHandler(async (req, res) => {
  * GET /api/v1/leaves/calendar
  */
 export const getLeaveCalendar = asyncHandler(async (req, res) => {
-  const data = await leaveService.getLeaveCalendar(req.query, req.user);
+  const data = await leaveService.getLeaveCalendar(req.query, req.user, req.permissionScope);
   res.status(200).json({
     success: true,
     statusCode: 200,
@@ -419,16 +424,64 @@ export const requestLeaveEncashment = asyncHandler(async (req, res) => {
 });
 
 /**
+ * 6.13: Caller's encashment limits and real daily rate (for the request form)
+ * GET /api/v1/leaves/encash/preview?year=
+ */
+export const getEncashmentPreview = asyncHandler(async (req, res) => {
+  const employeeId = await leaveService.resolveEmployeeId(req.user);
+  const year = Number(req.query.year) || new Date().getUTCFullYear();
+  const data = await leaveService.getEncashmentContext(employeeId, year);
+  res.status(200).json({ success: true, statusCode: 200, data, message: 'Encashment preview retrieved' });
+});
+
+/**
  * 6.13: Get Leave Encashment Records
  * GET /api/v1/leaves/encash
  */
 export const getLeaveEncashments = asyncHandler(async (req, res) => {
-  const data = await leaveService.getLeaveEncashments(req.query, req.user);
+  const result = await leaveService.getLeaveEncashments(req.query, req.user);
+  if (result && Array.isArray(result.items)) {
+    return res.status(200).json({
+      success: true,
+      statusCode: 200,
+      data: result.items,
+      meta: result.meta,
+      message: 'Leave encashment records retrieved successfully'
+    });
+  }
+  res.status(200).json({
+    success: true,
+    statusCode: 200,
+    data: result,
+    message: 'Leave encashment records retrieved successfully'
+  });
+});
+
+/**
+ * 6.13: Get Single Leave Encashment Dossier
+ * GET /api/v1/leaves/encash/:id
+ */
+export const getLeaveEncashmentById = asyncHandler(async (req, res) => {
+  const data = await leaveService.getLeaveEncashmentById(req.params.id, req.user);
   res.status(200).json({
     success: true,
     statusCode: 200,
     data,
-    message: 'Leave encashment records retrieved successfully'
+    message: 'Leave encashment dossier retrieved successfully'
+  });
+});
+
+/**
+ * 6.13: Cancel / Withdraw Leave Encashment Request
+ * PATCH /api/v1/leaves/encash/:id/cancel
+ */
+export const cancelLeaveEncashment = asyncHandler(async (req, res) => {
+  const data = await leaveService.cancelLeaveEncashment(req.params.id, req.body?.reason, req.user);
+  res.status(200).json({
+    success: true,
+    statusCode: 200,
+    data,
+    message: 'Leave encashment request cancelled and quota restored successfully'
   });
 });
 

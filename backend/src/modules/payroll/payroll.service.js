@@ -669,6 +669,17 @@ export class PayrollService {
       console.warn('[PayrollService] Expense reimbursement settlement warning:', err?.message);
     }
 
+    // Leave Encashment: Settle processed encashments to paid
+    try {
+      const { LeaveEncashment } = await import('../../models/leaveEncashment.model.js');
+      await LeaveEncashment.updateMany(
+        { payrollRunId: run._id },
+        { paymentStatus: 'paid' }
+      );
+    } catch (encErr) {
+      console.warn(`[payroll.service] Non-fatal encashment paymentStatus update failure: ${encErr?.message}`);
+    }
+
     // Multi-Channel Notification: Alert employees of disbursed payslips (BUILD-GUIDE Row 9.11)
     try {
       const { notify } = await import('../../services/notify.service.js');
@@ -1651,7 +1662,7 @@ export class PayrollService {
     const { LeaveEncashment } = await import('../../models/leaveEncashment.model.js');
     await LeaveEncashment.updateMany(
       { payrollRunId: run._id },
-      { $set: { status: 'approved', payrollRunId: null } }
+      { $set: { status: 'approved', paymentStatus: 'unpaid', payrollRunId: null } }
     );
 
     // Revert any loan installments

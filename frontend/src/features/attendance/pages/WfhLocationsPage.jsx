@@ -31,6 +31,9 @@ import { WfhLocationModal } from '../components/WfhLocationModal.jsx';
 import { usePermission } from '../../../hooks/usePermission.js';
 import { useAuth } from '../../../hooks/useAuth.js';
 import { toast } from 'sonner';
+import { PersonAvatar } from '../../../components/common/Person.jsx';
+import { useModalDismiss } from '../../../hooks/useModalDismiss.js';
+import { ConfirmDialog } from '../../../components/common/ConfirmDialog.jsx';
 
 export const WfhLocationsPage = () => {
   const { can } = usePermission();
@@ -45,9 +48,11 @@ export const WfhLocationsPage = () => {
 
   const { data, isLoading, isFetching, refetch } = useGetWfhLocationsQuery();
   const [updateStatus, { isLoading: isUpdating }] = useUpdateWfhLocationStatusMutation();
-  const [deleteLocation] = useDeleteWfhLocationMutation();
+  const [deleteLocation, { isLoading: isDeleting }] = useDeleteWfhLocationMutation();
+  const [deleteTarget, setDeleteTarget] = useState(null);
 
   const locations = data?.data || [];
+  useModalDismiss(decisionModalOpen, () => setDecisionModalOpen(false));
 
   const handleOpenDecision = (loc, status) => {
     setSelectedLocation(loc);
@@ -65,7 +70,7 @@ export const WfhLocationsPage = () => {
         remarks: remarks.trim()
       }).unwrap();
 
-      toast.success(`WFH Location ${decisionStatus} successfully.`);
+      toast.success(`WFH location ${decisionStatus === 'approved' ? 'approved' : 'rejected'}.`);
       setDecisionModalOpen(false);
       refetch();
     } catch (err) {
@@ -73,11 +78,12 @@ export const WfhLocationsPage = () => {
     }
   };
 
-  const handleDelete = async (id) => {
-    if (!window.confirm('Are you sure you want to remove this WFH location?')) return;
+  const handleDelete = async () => {
+    if (!deleteTarget) return;
     try {
-      await deleteLocation(id).unwrap();
+      await deleteLocation(deleteTarget._id).unwrap();
       toast.success('Location removed successfully.');
+      setDeleteTarget(null);
       refetch();
     } catch (err) {
       toast.error(err.data?.message || err.message || 'Failed to delete location.');
@@ -116,11 +122,10 @@ export const WfhLocationsPage = () => {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white flex items-center gap-2">
-            <Home className="w-6 h-6 text-indigo-600 dark:text-indigo-400" />
-            Approved WFH Locations
+            WFH Locations
           </h1>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-            Register your verified home residence coordinates for authorized Work-From-Home attendance check-ins.
+            Register the places you work from at home. Once approved, WFH check-ins are verified against them.
           </p>
         </div>
 
@@ -129,15 +134,15 @@ export const WfhLocationsPage = () => {
             type="button"
             onClick={() => refetch()}
             disabled={isFetching}
-            className="inline-flex items-center gap-2 px-3.5 py-2.5 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:text-indigo-600 dark:hover:text-indigo-400 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-semibold shadow-xs transition-all active:scale-95 disabled:opacity-50 cursor-pointer"
+            className="inline-flex items-center gap-2 h-9 px-3.5 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-semibold shadow-xs transition-all active:scale-95 disabled:opacity-50 cursor-pointer"
             title="Reload WFH locations"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${isFetching ? 'animate-spin text-indigo-500' : ''}`} />
+            <RefreshCw className={`w-3.5 h-3.5 ${isFetching ? 'animate-spin text-emerald-500' : ''}`} />
             <span>{isFetching ? 'Refreshing...' : 'Refresh'}</span>
           </button>
           <button
             onClick={() => setModalOpen(true)}
-            className="inline-flex items-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-xl shadow-sm transition-all cursor-pointer"
+            className="inline-flex items-center gap-2 h-9 px-4 bg-[#00C471] hover:bg-[#049856] text-white text-xs font-semibold rounded-xl shadow-sm transition-colors cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             <span>Register WFH Location</span>
@@ -158,7 +163,9 @@ export const WfhLocationsPage = () => {
           </div>
         ) : locations.length === 0 ? (
           <div className="py-20 text-center space-y-3">
-            <MapPin className="w-10 h-10 text-indigo-400 mx-auto" />
+            <div className="w-12 h-12 mx-auto rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 flex items-center justify-center">
+              <MapPin className="w-6 h-6 text-emerald-600 dark:text-emerald-400" />
+            </div>
             <h3 className="text-base font-semibold text-slate-800 dark:text-slate-200">
               No WFH locations registered
             </h3>
@@ -167,7 +174,7 @@ export const WfhLocationsPage = () => {
             </p>
             <button
               onClick={() => setModalOpen(true)}
-              className="mt-2 px-4 py-2 bg-indigo-600 text-white rounded-xl text-xs font-medium cursor-pointer"
+              className="mt-2 inline-flex items-center gap-1.5 h-9 px-4 bg-[#00C471] hover:bg-[#049856] text-white rounded-xl text-xs font-semibold shadow-sm cursor-pointer"
             >
               Add First Location
             </button>
@@ -176,7 +183,7 @@ export const WfhLocationsPage = () => {
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 text-slate-500 dark:text-slate-400 font-semibold uppercase tracking-wider">
+                <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 text-slate-500 dark:text-slate-400 text-[11px] font-semibold uppercase tracking-wider whitespace-nowrap">
                   <th className="py-3 px-4">Location Name</th>
                   {canApprove && <th className="py-3 px-4">Employee</th>}
                   <th className="py-3 px-4">Address</th>
@@ -190,26 +197,29 @@ export const WfhLocationsPage = () => {
                   <tr key={loc._id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/30 transition-colors">
                     <td className="py-3.5 px-4 font-semibold text-slate-900 dark:text-white">
                       <div className="flex items-center gap-2">
-                        <Home className="w-4 h-4 text-indigo-500 shrink-0" />
-                        <span>{loc.name}</span>
+                        <span className="w-8 h-8 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200/70 dark:border-emerald-800/50 flex items-center justify-center shrink-0">
+                          <Home className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                        </span>
+                        <span className="truncate max-w-[180px]" title={loc.name}>{loc.name}</span>
                       </div>
                     </td>
                     {canApprove && (
                       <td className="py-3.5 px-4">
-                        <div className="font-semibold text-slate-900 dark:text-slate-100">
-                          {loc.employeeId?.name || 'Employee'}
-                        </div>
-                        <div className="text-[11px] text-slate-400 font-mono">
-                          {loc.employeeId?.employeeCode || ''}
+                        <div className="flex items-center gap-2.5">
+                          <PersonAvatar name={loc.employeeId?.name} src={loc.employeeId?.avatar} size="sm" />
+                          <div className="min-w-0">
+                            <div className="font-semibold text-slate-900 dark:text-slate-100 truncate">{loc.employeeId?.name || 'Employee'}</div>
+                            <div className="text-[11px] text-slate-400 font-mono">{loc.employeeId?.employeeCode || ''}</div>
+                          </div>
                         </div>
                       </td>
                     )}
-                    <td className="py-3.5 px-4 max-w-xs truncate text-slate-600 dark:text-slate-400">
+                    <td className="py-3.5 px-4 max-w-xs truncate text-slate-600 dark:text-slate-400" title={loc.address}>
                       {loc.address}
                     </td>
                     <td className="py-3.5 px-4 font-mono text-[11px]">
                       <div>{loc.latitude?.toFixed(4)}, {loc.longitude?.toFixed(4)}</div>
-                      <div className="text-indigo-600 dark:text-indigo-400 font-medium font-sans">
+                      <div className="text-emerald-700 dark:text-emerald-400 font-medium font-sans">
                         Radius: {loc.radiusMeters || 100}m
                       </div>
                     </td>
@@ -227,24 +237,25 @@ export const WfhLocationsPage = () => {
                           <>
                             <button
                               onClick={() => handleOpenDecision(loc, 'approved')}
-                              className="p-1.5 text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 rounded-lg transition-colors cursor-pointer"
-                              title="Approve Location"
+                              className="inline-flex items-center gap-1 h-8 px-3 rounded-xl text-xs font-semibold text-white bg-[#00C471] hover:bg-[#049856] shadow-sm transition-colors cursor-pointer"
+                              title="Approve location"
                             >
-                              <Check className="w-4 h-4" />
+                              <Check className="w-3.5 h-3.5" /> Approve
                             </button>
                             <button
                               onClick={() => handleOpenDecision(loc, 'rejected')}
-                              className="p-1.5 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 rounded-lg transition-colors cursor-pointer"
-                              title="Reject Location"
+                              className="inline-flex items-center gap-1 h-8 px-3 rounded-xl text-xs font-semibold text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 hover:bg-rose-100 transition-colors cursor-pointer"
+                              title="Reject location"
                             >
-                              <X className="w-4 h-4" />
+                              <X className="w-3.5 h-3.5" /> Reject
                             </button>
                           </>
                         )}
                         <button
-                          onClick={() => handleDelete(loc._id)}
-                          className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
-                          title="Delete Location"
+                          onClick={() => setDeleteTarget(loc)}
+                          className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition-colors cursor-pointer"
+                          title="Delete location"
+                          aria-label="Delete location"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -258,6 +269,22 @@ export const WfhLocationsPage = () => {
         )}
       </div>
 
+      {/* Delete Confirmation */}
+      <ConfirmDialog
+        isOpen={Boolean(deleteTarget)}
+        title="Delete WFH location"
+        message={
+          deleteTarget
+            ? `Delete "${deleteTarget.name}"${deleteTarget.employeeId?.name ? ` (${deleteTarget.employeeId.name})` : ''}? WFH check-ins will no longer be verified against this address. This cannot be undone.`
+            : ''
+        }
+        confirmText="Delete location"
+        confirmVariant="danger"
+        isLoading={isDeleting}
+        onConfirm={handleDelete}
+        onClose={() => setDeleteTarget(null)}
+      />
+
       {/* Registration Modal */}
       <WfhLocationModal
         isOpen={modalOpen}
@@ -267,27 +294,29 @@ export const WfhLocationsPage = () => {
 
       {/* Approval / Rejection Decision Modal */}
       {decisionModalOpen && selectedLocation && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/15 backdrop-blur-xs p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-sm w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800 space-y-4">
+        <div role="dialog" aria-modal="true" onClick={() => setDecisionModalOpen(false)} className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/40 backdrop-blur-sm p-4">
+          <div onClick={(e) => e.stopPropagation()} className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 shadow-2xl border border-[#EAECF0] dark:border-slate-800 space-y-4">
             <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-              <ShieldCheck className="w-5 h-5 text-indigo-600" />
+              <ShieldCheck className={`w-5 h-5 ${decisionStatus === 'approved' ? 'text-emerald-600' : 'text-rose-600'}`} />
               {decisionStatus === 'approved' ? 'Approve WFH Location' : 'Reject WFH Location'}
             </h3>
-            <p className="text-xs text-slate-500">
-              {selectedLocation.name} — {selectedLocation.employeeId?.name || 'Employee'}
-            </p>
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/60 text-xs space-y-1">
+              <p className="font-semibold text-slate-900 dark:text-white">{selectedLocation.name}</p>
+              <p className="text-slate-500 dark:text-slate-400">{selectedLocation.employeeId?.name || 'Employee'}</p>
+              <p className="text-slate-500 dark:text-slate-400 break-words">{selectedLocation.address}</p>
+            </div>
 
             <form onSubmit={handleConfirmDecision} className="space-y-3 text-xs">
               <div>
                 <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Manager Remarks (Optional)
+                  Remarks <span className="font-normal text-slate-400">(optional)</span>
                 </label>
                 <textarea
                   rows={2}
                   placeholder="Verification comments or feedback..."
                   value={remarks}
                   onChange={(e) => setRemarks(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500 resize-none"
                 />
               </div>
 
@@ -295,20 +324,20 @@ export const WfhLocationsPage = () => {
                 <button
                   type="button"
                   onClick={() => setDecisionModalOpen(false)}
-                  className="px-3 py-1.5 rounded-lg text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  className="h-9 px-4 rounded-xl font-semibold text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={isUpdating}
-                  className={`px-4 py-1.5 font-semibold text-white rounded-lg cursor-pointer ${
+                  className={`h-9 px-5 font-semibold text-white rounded-xl shadow-sm cursor-pointer disabled:opacity-50 transition-colors ${
                     decisionStatus === 'approved'
-                      ? 'bg-emerald-600 hover:bg-emerald-700'
+                      ? 'bg-[#00C471] hover:bg-[#049856]'
                       : 'bg-rose-600 hover:bg-rose-700'
                   }`}
                 >
-                  {isUpdating ? 'Saving...' : `Confirm ${decisionStatus}`}
+                  {isUpdating ? 'Saving...' : decisionStatus === 'approved' ? 'Approve location' : 'Reject location'}
                 </button>
               </div>
             </form>

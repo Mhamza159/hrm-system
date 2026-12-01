@@ -171,6 +171,44 @@ export const decideEncashmentSchema = z.object({
 });
 
 /**
+ * 6.13: Query Leave Encashments Schema
+ */
+export const queryEncashmentsSchema = z.object({
+  query: z.object({
+    year: z.string().regex(/^\d{4}$/).optional(),
+    status: z.enum(['all', 'pending', 'approved', 'processed', 'rejected', 'cancelled']).optional(),
+    paymentStatus: z.enum(['all', 'unpaid', 'in_payroll', 'paid']).optional(),
+    search: z.string().trim().max(100).optional(),
+    departmentId: objectIdSchema.optional(),
+    employeeId: objectIdSchema.optional(),
+    leaveTypeId: objectIdSchema.optional(),
+    page: z.string().regex(/^\d+$/).optional(),
+    limit: z.string().regex(/^\d+$/).optional()
+  }).optional()
+});
+
+/**
+ * 6.13: Cancel Leave Encashment Schema
+ */
+export const cancelEncashmentSchema = z.object({
+  params: z.object({
+    id: objectIdSchema
+  }),
+  body: z.object({
+    reason: z.string().trim().max(500).optional().default('')
+  }).optional()
+});
+
+/**
+ * 6.13: Encashment ID Param Schema
+ */
+export const encashmentIdParamSchema = z.object({
+  params: z.object({
+    id: objectIdSchema
+  })
+});
+
+/**
  * 6.14: HR Manual Leave Balance Adjustment Schema
  */
 export const adjustBalanceSchema = z.object({

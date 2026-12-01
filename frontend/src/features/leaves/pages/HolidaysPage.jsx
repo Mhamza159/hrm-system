@@ -1,43 +1,33 @@
 /**
  * @file HolidaysPage.jsx
- * @description Master Public & Gazetted Holidays Calendar Screen with Table & Card View Modes.
- * 
- * SPECIFICATION & THEME:
- * - Module: M6 Leave & Holidays (BUILD-GUIDE Section 11 · Row 6.11)
- * - Features: Dual View (Table & Card Grid), Category Filter Pills, Live Search, Year Selector,
- *             Pakistan Official Holiday Seeder, Add/Edit/Delete Modals.
- * - Theme: ELVARA Emerald Design System (100% Light & Dark Mode Compatible)
+ * @description Public holidays: everyone sees the active calendar; leave.settings:all (and Super Admin)
+ * can add, edit, archive, restore, permanently delete and seed official holidays.
  */
 
 import React, { useState, useMemo } from 'react';
+import { toast } from 'sonner';
 import {
-  Calendar,
   Plus,
-  Edit2,
+  Pencil,
+  Archive,
+  RotateCcw,
   Trash2,
-  CheckCircle2,
-  AlertCircle,
   Moon,
   Sparkles,
-  Flag,
   CalendarDays,
+  CalendarCheck2,
   List,
   LayoutGrid,
   Search,
   X,
   RefreshCw,
-  Clock,
-  ShieldCheck,
-  ChevronDown,
-  RotateCcw,
-  Archive
+  ChevronDown
 } from 'lucide-react';
 import { PageHeader } from '../../../components/common/PageHeader.jsx';
 import { ScreenSkeleton } from '../../../components/common/ScreenSkeleton.jsx';
 import { StatCard } from '../../../components/common/StatCard.jsx';
 import { DataTable } from '../../../components/common/DataTable.jsx';
 import { ConfirmDialog } from '../../../components/common/ConfirmDialog.jsx';
-import { Can } from '../../../components/common/Can.jsx';
 import { usePermission } from '../../../hooks/usePermission.js';
 import {
   useGetHolidaysQuery,
@@ -47,749 +37,427 @@ import {
   useSeedHolidaysMutation
 } from '../leavesApi.js';
 import { HolidayModal } from '../components/HolidayModal.jsx';
+import {
+  DateStamp,
+  HolidayTypeBadge,
+  LunarBadge,
+  HolidaySummary,
+  formatHolidayDate,
+  weekdayOf,
+  whenLabel,
+  daysUntil
+} from '../components/HolidayParts.jsx';
 import { cn } from '../../../lib/utils.js';
 
+const LUNAR_DATES_YEAR = 2026; // keep in sync with backend seed/holidays.seed.js
+
+const iconBtn =
+  'w-8 h-8 inline-flex items-center justify-center rounded-lg border transition-colors cursor-pointer disabled:opacity-50';
+
 export function HolidaysPage() {
-  const { can, isSuperAdmin } = usePermission();
-  const canManageSettings = isSuperAdmin || can('leave.settings', 'Leave') || can('leave.settings', 'all');
+  const { canScope } = usePermission();
+  // Same rule as the API: holiday management needs leave.settings with company-wide scope
+  const canManage = canScope('leave.settings', 'all');
 
   const currentYear = new Date().getFullYear();
   const [selectedYear, setSelectedYear] = useState(currentYear);
-  const [viewMode, setViewMode] = useState('table'); // 'table' | 'card'
-  const [categoryFilter, setCategoryFilter] = useState('all'); // 'all' | 'gazetted' | 'lunar' | 'optional'
+  const [viewMode, setViewMode] = useState('table');
+  const [tab, setTab] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
-
-  // Fallback if categoryFilter is archive but user lacks settings permission
-  React.useEffect(() => {
-    if (!canManageSettings && categoryFilter === 'archive') {
-      setCategoryFilter('all');
-    }
-  }, [canManageSettings, categoryFilter]);
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectedHoliday, setSelectedHoliday] = useState(null);
-  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [archiveTarget, setArchiveTarget] = useState(null);
   const [restoreTarget, setRestoreTarget] = useState(null);
-  const [permanentDeleteTarget, setPermanentDeleteTarget] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
   const [showSeedConfirm, setShowSeedConfirm] = useState(false);
-  const [feedback, setFeedback] = useState({ type: '', message: '' });
 
-  const { data: response, isLoading, isFetching, refetch } = useGetHolidaysQuery({ year: selectedYear });
-  const rawHolidays = response?.data || [];
+  // currentData: switching year must not show the previous year's holidays while loading
+  const { currentData: response, isFetching, refetch } = useGetHolidaysQuery({ year: selectedYear });
+  const isLoading = isFetching && !response;
+  const all = response?.data || [];
 
-  const [deleteHoliday, { isLoading: isDeleting }] = useDeleteHolidayMutation();
+  const [archiveHoliday, { isLoading: isArchiving }] = useDeleteHolidayMutation();
   const [restoreHoliday, { isLoading: isRestoring }] = useRestoreHolidayMutation();
-  const [permanentDeleteHoliday, { isLoading: isPermanentDeleting }] = usePermanentDeleteHolidayMutation();
+  const [permanentDeleteHoliday, { isLoading: isDeleting }] = usePermanentDeleteHolidayMutation();
   const [seedHolidays, { isLoading: isSeeding }] = useSeedHolidaysMutation();
 
-  // Metrics (scoped to active holidays for stat cards)
-  const activeHolidays = rawHolidays.filter((h) => h.isActive !== false);
-  const archivedHolidays = rawHolidays.filter((h) => h.isActive === false);
+  const active = all.filter((h) => h.isActive !== false);
+  const archived = all.filter((h) => h.isActive === false);
+  const counts = {
+    all: active.length,
+    gazetted: active.filter((h) => h.type === 'gazetted').length,
+    optional: active.filter((h) => h.type === 'optional').length,
+    restricted: active.filter((h) => h.type === 'restricted').length,
+    lunar: active.filter((h) => h.isLunar).length,
+    archive: archived.length
+  };
 
-  const totalHolidays = activeHolidays.length;
-  const gazettedHolidays = activeHolidays.filter((h) => h.type === 'gazetted').length;
-  const lunarHolidays = activeHolidays.filter((h) => h.isLunar).length;
-  const optionalHolidays = activeHolidays.filter((h) => h.type === 'optional' || h.type === 'restricted').length;
-  const archivedCount = archivedHolidays.length;
+  const nextHoliday = useMemo(
+    () =>
+      active
+        .filter((h) => daysUntil(h.date) >= 0)
+        .sort((a, b) => new Date(a.date) - new Date(b.date))[0],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [all]
+  );
 
-  const now = new Date();
-  const upcoming = useMemo(() => {
-    return rawHolidays
-      .filter((h) => new Date(h.date) >= now && h.isActive)
-      .sort((a, b) => new Date(a.date) - new Date(b.date))[0];
-  }, [rawHolidays]);
+  const tabs = [
+    { id: 'all', label: 'All', on: 'bg-[#00C471] text-white' },
+    { id: 'gazetted', label: 'Gazetted', on: 'bg-emerald-700 text-white' },
+    { id: 'optional', label: 'Optional', on: 'bg-amber-500 text-white' },
+    { id: 'restricted', label: 'Restricted', on: 'bg-sky-600 text-white' },
+    { id: 'lunar', label: 'Lunar', on: 'bg-violet-600 text-white' },
+    ...(canManage ? [{ id: 'archive', label: 'Archive', on: 'bg-slate-700 text-white dark:bg-slate-600' }] : [])
+  ];
+  const activeTab = tabs.some((t) => t.id === tab) ? tab : 'all';
 
-  // Filtered dataset
-  const filteredHolidays = useMemo(() => {
-    return rawHolidays.filter((h) => {
-      // Archive vs Active partition
-      if (categoryFilter === 'archive') {
-        if (h.isActive !== false) return false;
-      } else {
-        if (h.isActive === false) return false;
-        if (categoryFilter === 'gazetted' && h.type !== 'gazetted') return false;
-        if (categoryFilter === 'lunar' && !h.isLunar) return false;
-        if (categoryFilter === 'optional' && h.type !== 'optional' && h.type !== 'restricted') return false;
-      }
-
-      // Search filter
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
-        const d = new Date(h.date);
-        const dateStr = d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }).toLowerCase();
-        const dayStr = d.toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' }).toLowerCase();
-        const matchesName = h.name?.toLowerCase().includes(q);
-        const matchesDesc = h.description?.toLowerCase().includes(q);
-        const matchesType = h.type?.toLowerCase().includes(q);
-        if (!matchesName && !matchesDesc && !matchesType && !dateStr.includes(q) && !dayStr.includes(q)) {
-          return false;
-        }
-      }
-      return true;
+  const visible = useMemo(() => {
+    const source = activeTab === 'archive' ? archived : active;
+    const q = searchQuery.trim().toLowerCase();
+    return source.filter((h) => {
+      if (activeTab === 'lunar' && !h.isLunar) return false;
+      if (['gazetted', 'optional', 'restricted'].includes(activeTab) && h.type !== activeTab) return false;
+      if (!q) return true;
+      return [h.name, h.description, h.type, formatHolidayDate(h.date), weekdayOf(h.date)]
+        .filter(Boolean)
+        .some((v) => v.toLowerCase().includes(q));
     });
-  }, [rawHolidays, categoryFilter, searchQuery]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [all, activeTab, searchQuery]);
 
-  const handleCreate = () => {
-    setSelectedHoliday(null);
-    setIsModalOpen(true);
-  };
-
-  const handleEdit = (holiday) => {
-    setSelectedHoliday(holiday);
-    setIsModalOpen(true);
-  };
-
-  const handleDeleteConfirm = async () => {
-    if (!deleteTarget) return;
+  const run = async (promise, success, close) => {
     try {
-      await deleteHoliday(deleteTarget._id).unwrap();
-      setFeedback({ type: 'success', message: `Holiday '${deleteTarget.name}' moved to Archive successfully.` });
+      await promise.unwrap();
+      toast.success(success);
     } catch (err) {
-      setFeedback({ type: 'error', message: err?.data?.message || err?.message || 'Failed to archive holiday' });
+      toast.error(err?.data?.message || err?.message || 'Something went wrong');
     } finally {
-      setDeleteTarget(null);
+      close();
     }
   };
 
-  const handleRestoreConfirm = async () => {
-    if (!restoreTarget) return;
-    try {
-      await restoreHoliday(restoreTarget._id).unwrap();
-      setFeedback({ type: 'success', message: `Holiday '${restoreTarget.name}' restored to active schedule.` });
-    } catch (err) {
-      setFeedback({ type: 'error', message: err?.data?.message || err?.message || 'Failed to restore holiday' });
-    } finally {
-      setRestoreTarget(null);
-    }
-  };
-
-  const handlePermanentDeleteConfirm = async () => {
-    if (!permanentDeleteTarget) return;
-    try {
-      await permanentDeleteHoliday(permanentDeleteTarget._id).unwrap();
-      setFeedback({ type: 'success', message: `Holiday '${permanentDeleteTarget.name}' permanently deleted from database.` });
-    } catch (err) {
-      setFeedback({ type: 'error', message: err?.data?.message || err?.message || 'Failed to permanently delete holiday' });
-    } finally {
-      setPermanentDeleteTarget(null);
-    }
-  };
-
-  const handleSeedConfirm = async () => {
+  const handleSeed = async () => {
     try {
       const res = await seedHolidays({ year: selectedYear }).unwrap();
-      setFeedback({
-        type: 'success',
-        message: res.message || `Successfully seeded official holidays for ${selectedYear}.`
-      });
+      toast.success(res?.message || `Official holidays added for ${selectedYear}`, { duration: 8000 });
     } catch (err) {
-      setFeedback({
-        type: 'error',
-        message: err?.data?.message || err?.message || 'Failed to seed holidays'
-      });
+      toast.error(err?.data?.message || err?.message || 'Could not add official holidays');
     } finally {
       setShowSeedConfirm(false);
     }
   };
 
-  // Table Columns Definition
+  const openEdit = (h) => {
+    setSelectedHoliday(h);
+    setIsModalOpen(true);
+  };
+
+  const renderActions = (h) => {
+    if (!canManage) return null;
+    return h.isActive === false ? (
+      <div className="flex items-center justify-end gap-1.5">
+        <button
+          type="button"
+          onClick={() => setRestoreTarget(h)}
+          className="h-8 px-2.5 inline-flex items-center gap-1 rounded-lg border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 text-xs font-semibold cursor-pointer"
+        >
+          <RotateCcw className="w-3.5 h-3.5" />
+          Restore
+        </button>
+        <button
+          type="button"
+          onClick={() => setDeleteTarget(h)}
+          aria-label={`Delete ${h.name} permanently`}
+          title="Delete permanently"
+          className={cn(iconBtn, 'border-rose-200 dark:border-rose-800/60 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40')}
+        >
+          <Trash2 className="w-3.5 h-3.5" />
+        </button>
+      </div>
+    ) : (
+      <div className="flex items-center justify-end gap-1.5">
+        <button
+          type="button"
+          onClick={() => openEdit(h)}
+          aria-label={`Edit ${h.name}`}
+          title="Edit"
+          className={cn(iconBtn, 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-emerald-400 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/40')}
+        >
+          <Pencil className="w-3.5 h-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={() => setArchiveTarget(h)}
+          aria-label={`Archive ${h.name}`}
+          title="Archive"
+          className={cn(iconBtn, 'border-slate-200 dark:border-slate-700 text-amber-600 hover:border-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/40')}
+        >
+          <Archive className="w-3.5 h-3.5" />
+        </button>
+      </div>
+    );
+  };
+
+  const WhenChip = ({ h }) => {
+    if (h.isActive === false) {
+      return <span className="inline-flex px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-[11px] font-semibold text-slate-500">Archived</span>;
+    }
+    const d = daysUntil(h.date);
+    return (
+      <span
+        className={cn(
+          'inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap',
+          d === 0 ? 'bg-[#00C471] text-white' : d > 0 && d <= 14 ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300' : d > 0 ? 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300' : 'text-slate-400'
+        )}
+      >
+        {whenLabel(h.date)}
+      </span>
+    );
+  };
+
   const columns = [
     {
-      header: 'Date & Day',
-      accessor: (row) => {
-        const d = new Date(row.date);
-        const dateStr = d.toLocaleDateString('en-GB', {
-          day: '2-digit',
-          month: 'short',
-          year: 'numeric',
-          timeZone: 'UTC'
-        });
-        const dayStr = d.toLocaleDateString('en-US', {
-          weekday: 'long',
-          timeZone: 'UTC'
-        });
-        return (
-          <div className="space-y-0.5">
-            <div className="font-bold text-slate-900 dark:text-white tracking-wide text-xs">
-              {dateStr}
-            </div>
-            <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-              {dayStr}
-            </div>
-          </div>
-        );
-      }
+      header: 'Date',
+      width: '90px',
+      accessor: (h) => <DateStamp date={h.date} muted={h.isActive === false || daysUntil(h.date) < 0} />
     },
     {
-      header: 'Holiday Name & Notes',
-      accessor: (row) => (
-        <div className="space-y-1 max-w-sm">
+      header: 'Holiday',
+      accessor: (h) => (
+        <div className="min-w-0 max-w-md">
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="font-bold text-slate-900 dark:text-white text-xs">
-              {row.name}
-            </span>
-            {row.isLunar && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/60 rounded-full">
-                <Moon className="w-2.5 h-2.5 text-amber-500" />
-                <span>Lunar</span>
-              </span>
-            )}
+            <span className="text-sm font-semibold text-slate-900 dark:text-white">{h.name}</span>
+            {h.isLunar && <LunarBadge />}
           </div>
-          {row.description && (
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-              {row.description}
-            </p>
-          )}
+          {h.description && <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 line-clamp-1" title={h.description}>{h.description}</p>}
         </div>
       )
     },
-    {
-      header: 'Category',
-      accessor: (row) => (
-        <span
-          className={cn(
-            'inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded-full border',
-            row.type === 'gazetted'
-              ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-300'
-              : 'bg-purple-50 dark:bg-purple-950/40 border-purple-200 dark:border-purple-800/60 text-purple-700 dark:text-purple-300'
-          )}
-        >
-          {row.type === 'gazetted' && <Flag className="w-3 h-3 text-emerald-600" />}
-          <span>{row.type.toUpperCase()}</span>
-        </span>
-      )
-    },
-    {
-      header: 'Exemption Policy',
-      accessor: () => (
-        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300 bg-emerald-50/60 dark:bg-emerald-950/30 px-2 py-0.5 rounded-lg border border-emerald-200/50 dark:border-emerald-800/40">
-          <ShieldCheck className="w-3 h-3 text-emerald-600" />
-          <span>Excluded from Leaves</span>
-        </span>
-      )
-    },
-    {
-      header: 'Status',
-      accessor: (row) => (
-        <span
-          className={cn(
-            'inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-full border',
-            row.isActive
-              ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-300'
-              : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
-          )}
-        >
-          <span className={cn('w-1.5 h-1.5 rounded-full', row.isActive ? 'bg-emerald-500' : 'bg-slate-400')} />
-          <span>{row.isActive ? 'Active' : 'Disabled'}</span>
-        </span>
-      )
-    },
-    {
-      header: 'Actions',
-      accessor: (row) => (
-        <div className="flex items-center justify-end gap-1.5">
-          <Can I="leave.settings" a="Leave">
-            {row.isActive === false ? (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setRestoreTarget(row)}
-                  disabled={isRestoring}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 border border-emerald-200/80 dark:border-emerald-800/60 transition-colors cursor-pointer"
-                  title="Restore Holiday to Active List"
-                >
-                  <RotateCcw className="w-3 h-3 text-emerald-600" />
-                  <span>Restore</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPermanentDeleteTarget(row)}
-                  disabled={isPermanentDeleting}
-                  className="p-1.5 rounded-xl text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 border border-rose-200/80 dark:border-rose-800/60 transition-colors cursor-pointer"
-                  title="Permanently Delete Holiday"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              </>
-            ) : (
-              <>
-                <button
-                  onClick={() => handleEdit(row)}
-                  className="p-1.5 rounded-xl text-slate-600 dark:text-slate-300 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 border border-slate-200/60 dark:border-slate-800 transition-colors cursor-pointer"
-                  title="Edit Holiday"
-                >
-                  <Edit2 className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  onClick={() => setDeleteTarget(row)}
-                  className="p-1.5 rounded-xl text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 border border-slate-200/60 dark:border-slate-800 transition-colors cursor-pointer"
-                  title="Archive Holiday"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              </>
-            )}
-          </Can>
-        </div>
-      )
-    }
+    { header: 'Type', width: '130px', accessor: (h) => <HolidayTypeBadge type={h.type} /> },
+    { header: activeTab === 'archive' ? 'Status' : 'When', width: '120px', accessor: (h) => <WhenChip h={h} /> },
+    ...(canManage ? [{ header: 'Actions', align: 'right', width: '120px', accessor: renderActions }] : [])
   ];
 
   return (
-    <div className="p-6 space-y-6 max-w-7xl mx-auto">
-      {/* 1. Page Header */}
+    <div className="space-y-6">
       <PageHeader
-        title="Gazetted & Public Holidays"
-        subtitle="Pakistan official statutory holidays and lunar festival schedules. Excluded automatically from employee leave deductions."
-        breadcrumbs={[
-          { label: 'Dashboard', href: '/' },
-          { label: 'Leaves', href: '/leaves/my' },
-          { label: 'Holidays' }
-        ]}
+        title="Public Holidays"
+        subtitle="Company days off. Active holidays are skipped in leave, attendance and payroll."
         actions={
-          <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
-            {/* Year Selector */}
+          <div className="flex items-center gap-2 flex-wrap">
             <div className="relative">
               <select
                 value={selectedYear}
                 onChange={(e) => setSelectedYear(Number(e.target.value))}
-                aria-label="Filter by Year"
-                className="appearance-none bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white text-xs font-semibold rounded-xl pl-3.5 pr-8 h-9 hover:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 shadow-xs cursor-pointer transition-colors"
+                aria-label="Year"
+                className="appearance-none bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200 text-xs font-semibold rounded-xl pl-3 pr-8 h-9 hover:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 shadow-xs cursor-pointer"
               >
                 {[currentYear - 1, currentYear, currentYear + 1].map((yr) => (
-                  <option key={yr} value={yr}>
-                    Year {yr}
-                  </option>
+                  <option key={yr} value={yr}>Year {yr}</option>
                 ))}
               </select>
               <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             </div>
-
-            <Can I="leave.settings" a="Leave">
-              {/* Seed Standard Holidays Button */}
-              <button
-                type="button"
-                onClick={() => setShowSeedConfirm(true)}
-                disabled={isSeeding}
-                className="inline-flex items-center gap-1.5 px-3.5 h-9 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-emerald-500/60 rounded-xl transition-all shadow-xs disabled:opacity-50 cursor-pointer whitespace-nowrap"
-                title="Seed standard Pakistan official gazetted and public holidays"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-emerald-500" />
-                <span>{isSeeding ? 'Seeding...' : 'Seed Official Holidays'}</span>
-              </button>
-
-              {/* Add Holiday Button */}
-              <button
-                type="button"
-                onClick={handleCreate}
-                className="inline-flex items-center gap-1.5 px-4 h-9 text-xs font-bold text-white bg-[#00C471] hover:bg-[#049856] rounded-xl transition-all shadow-sm shadow-emerald-600/20 cursor-pointer whitespace-nowrap"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Add Holiday</span>
-              </button>
-            </Can>
-          </div>
-        }
-      />
-
-      {/* 2. Feedback Alert */}
-      {feedback.message && (
-        <div
-          className={cn(
-            'flex items-center justify-between p-4 rounded-2xl border text-xs shadow-xs',
-            feedback.type === 'success'
-              ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/40 text-emerald-800 dark:text-emerald-300'
-              : 'bg-rose-50 dark:bg-rose-950/30 border-rose-200 dark:border-rose-800/40 text-rose-800 dark:text-rose-300'
-          )}
-        >
-          <div className="flex items-center gap-2.5">
-            {feedback.type === 'success' ? (
-              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
-            ) : (
-              <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
-            )}
-            <span className="font-semibold">{feedback.message}</span>
-          </div>
-          <button
-            onClick={() => setFeedback({ type: '', message: '' })}
-            className="text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-      )}
-
-      {isLoading ? (
-
-
-        <div className="py-4">
-
-
-          <ScreenSkeleton
-
-
-            variant={viewMode === 'card' ? 'cards' : 'table'}
-
-
-            title="Public & Gazetted Holidays"
-
-
-            message="Retrieving statutory holidays, lunar festivals, and exemption policies..."
-
-
-            rows={5}
-
-
-            cards={6}
-
-
-          />
-
-
-        </div>
-
-
-      ) : (
-
-
-        <>
-
-
-          {/* 3. Stat Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard
-          icon={Calendar}
-          label={`Holidays in ${selectedYear}`}
-          value={totalHolidays}
-          caption={`${gazettedHolidays} official gazetted`}
-          variant="emerald"
-        />
-        <StatCard
-          icon={Flag}
-          label="Gazetted Days"
-          value={gazettedHolidays}
-          caption="Mandatory office closures"
-          variant="blue"
-        />
-        <StatCard
-          icon={Moon}
-          label="Lunar Festivals"
-          value={lunarHolidays}
-          caption="Subject to moon sighting"
-          variant="purple"
-        />
-        <StatCard
-          icon={Sparkles}
-          label="Next Public Holiday"
-          value={upcoming ? upcoming.name : 'None upcoming'}
-          caption={
-            upcoming
-              ? new Date(upcoming.date).toLocaleDateString('en-GB', {
-                  day: 'numeric',
-                  month: 'short',
-                  timeZone: 'UTC'
-                })
-              : 'All observed for year'
-          }
-          variant="rose"
-        />
-      </div>
-
-      {/* 4. Filter & View Switcher Bar */}
-      <section className="rounded-2xl border border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-slate-900 p-5 shadow-xs space-y-4">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          {/* Category Filter Pills */}
-          <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none p-1 bg-slate-100/80 dark:bg-[#0A1610] rounded-2xl border border-slate-200/60 dark:border-emerald-950/40">
-            {[
-              {
-                id: 'all',
-                label: 'All Holidays',
-                count: totalHolidays,
-                activeCls: 'bg-[#00C471] text-white shadow-xs shadow-emerald-500/20',
-                inactiveIcon: Flag
-              },
-              {
-                id: 'gazetted',
-                label: 'Gazetted',
-                count: gazettedHolidays,
-                activeCls: 'bg-blue-600 text-white shadow-xs shadow-blue-500/20',
-                inactiveIcon: Flag
-              },
-              {
-                id: 'lunar',
-                label: 'Lunar Festivals',
-                count: lunarHolidays,
-                activeCls: 'bg-purple-600 text-white shadow-xs shadow-purple-500/20',
-                inactiveIcon: Moon
-              },
-              {
-                id: 'optional',
-                label: 'Optional / Cultural',
-                count: optionalHolidays,
-                activeCls: 'bg-amber-500 text-white shadow-xs shadow-amber-500/20',
-                inactiveIcon: Sparkles
-              },
-              ...(canManageSettings
-                ? [
-                    {
-                      id: 'archive',
-                      label: 'Archive',
-                      count: archivedCount,
-                      activeCls: 'bg-slate-700 dark:bg-slate-600 text-white shadow-xs',
-                      inactiveIcon: Archive
-                    }
-                  ]
-                : [])
-            ].map((st) => (
-              <button
-                key={st.id}
-                type="button"
-                onClick={() => setCategoryFilter(st.id)}
-                className={cn(
-                  'flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer',
-                  categoryFilter === st.id
-                    ? st.activeCls
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-white dark:hover:bg-slate-800/60'
-                )}
-              >
-                <span>{st.label}</span>
-                <span
-                  className={cn(
-                    'px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold leading-none',
-                    categoryFilter === st.id
-                      ? 'bg-white/25 text-white'
-                      : 'bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
-                  )}
-                >
-                  {st.count}
-                </span>
-              </button>
-            ))}
-          </div>
-
-          {/* Right Controls: Search, View Mode, Refresh */}
-          <div className="flex items-center gap-2.5">
-            {/* Search Input */}
-            <div className="relative flex-1 sm:w-64">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search holiday name or date..."
-                className="w-full pl-9 pr-7 py-1.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 shadow-2xs transition-all"
-              />
-              {searchQuery && (
-                <button
-                  onClick={() => setSearchQuery('')}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-
-            {/* View Mode Toggle */}
-            <div className="flex items-center border border-slate-200 dark:border-slate-800 rounded-xl bg-slate-50 dark:bg-slate-800/60 p-0.5 shadow-2xs shrink-0">
-              <button
-                onClick={() => setViewMode('table')}
-                className={cn(
-                  'p-1.5 rounded-lg transition-colors cursor-pointer',
-                  viewMode === 'table'
-                    ? 'bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 shadow-xs'
-                    : 'text-slate-400 hover:text-slate-600 dark:hover:text-slate-200'
-                )}
-                title="Table View"
-              >
-                <List className="w-4 h-4" />
-              </button>
-              <button
-                onClick={() => setViewMode('card')}
-                className={cn(
-                  'p-1.5 rounded-lg transition-colors cursor-pointer',
-                  viewMode === 'card'
-                    ? 'bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 shadow-xs'
-                    : 'text-slate-400 hover:text-slate-600 dark:hover:text-slate-200'
-                )}
-                title="Cards Grid View"
-              >
-                <LayoutGrid className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Refresh */}
             <button
               type="button"
               onClick={() => refetch()}
               disabled={isFetching}
-              className="flex items-center gap-1.5 px-3.5 py-2 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800 transition shadow-2xs active:scale-95 disabled:opacity-50 cursor-pointer text-xs font-semibold"
-              title="Refresh Holidays"
+              className="inline-flex items-center gap-1.5 px-3.5 h-9 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:border-emerald-500/60 shadow-xs disabled:opacity-50 cursor-pointer whitespace-nowrap"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${isFetching ? 'animate-spin text-emerald-500' : ''}`} />
-              <span>{isFetching ? 'Refreshing...' : 'Refresh'}</span>
+              <RefreshCw className={cn('w-3.5 h-3.5', isFetching && 'animate-spin text-emerald-500')} />
+              Refresh
             </button>
-          </div>
-        </div>
-
-        {/* 5. Main Content: Table or Card Grid */}
-        {filteredHolidays.length === 0 ? (
-          <div className="py-16 text-center space-y-3">
-            <div className="w-14 h-14 mx-auto rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
-              <Calendar className="w-7 h-7" />
-            </div>
-            <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-              {searchQuery ? `No holidays match "${searchQuery}"` : `No holidays for ${selectedYear}`}
-            </h4>
-            <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto">
-              {searchQuery
-                ? 'Try searching with a different holiday name or clear filters.'
-                : 'Click "Seed Official Holidays" to populate statutory dates or add custom holidays.'}
-            </p>
-            {searchQuery && (
-              <button
-                onClick={() => setSearchQuery('')}
-                className="mt-2 px-3.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold cursor-pointer"
-              >
-                Clear Search Filter
-              </button>
+            {canManage && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setShowSeedConfirm(true)}
+                  disabled={isSeeding}
+                  className="inline-flex items-center gap-1.5 px-3.5 h-9 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:border-emerald-500/60 shadow-xs disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-emerald-500" />
+                  Add official holidays
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedHoliday(null);
+                    setIsModalOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 h-9 rounded-xl bg-[#00C471] hover:bg-[#049856] text-white text-xs font-bold shadow-sm cursor-pointer whitespace-nowrap"
+                >
+                  <Plus className="w-4 h-4" />
+                  Add holiday
+                </button>
+              </>
             )}
           </div>
-        ) : viewMode === 'table' ? (
-          /* TABLE VIEW */
-          <div className="border border-slate-200/80 dark:border-slate-800 rounded-xl overflow-hidden">
-            <DataTable
-              columns={columns}
-              data={filteredHolidays}
-              isLoading={isLoading}
-              emptyMessage={`No holidays found matching filters.`}
-            />
-          </div>
-        ) : (
-          /* CARD GRID VIEW */
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4.5 pt-1">
-            {filteredHolidays.map((holiday) => {
-              const d = new Date(holiday.date);
-              const monthStr = d.toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' }).toUpperCase();
-              const dayNum = d.toLocaleDateString('en-GB', { day: '2-digit', timeZone: 'UTC' });
-              const weekdayStr = d.toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' });
+        }
+      />
 
-              return (
-                <div
-                  key={holiday._id}
-                  className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-xs hover:border-emerald-500/50 hover:shadow-md transition-all flex flex-col justify-between space-y-4 group"
-                >
-                  {/* Card Top: Date Stamp & Badges */}
-                  <div className="flex items-start justify-between gap-3">
-                    {/* Calendar Stamp */}
-                    <div className="w-14 h-15 rounded-2xl border border-emerald-200/80 dark:border-emerald-800/60 bg-emerald-50/60 dark:bg-emerald-950/40 flex flex-col items-center justify-center shrink-0">
-                      <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-400 uppercase tracking-wider leading-none">
-                        {monthStr}
-                      </span>
-                      <span className="text-xl font-extrabold text-slate-900 dark:text-white tabular-nums leading-tight">
-                        {dayNum}
-                      </span>
-                      <span className="text-[9px] font-medium text-slate-500 dark:text-slate-400 leading-none">
-                        {weekdayStr.slice(0, 3)}
-                      </span>
-                    </div>
-
-                    {/* Category & Lunar Badges */}
-                    <div className="flex flex-col items-end gap-1.5">
-                      <span
-                        className={cn(
-                          'inline-flex items-center gap-1 px-2.5 py-0.5 text-[11px] font-bold rounded-full border',
-                          holiday.type === 'gazetted'
-                            ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-300'
-                            : 'bg-purple-50 dark:bg-purple-950/40 border-purple-200 dark:border-purple-800/60 text-purple-700 dark:text-purple-300'
-                        )}
-                      >
-                        {holiday.type === 'gazetted' && <Flag className="w-2.5 h-2.5 text-emerald-600" />}
-                        <span>{holiday.type.toUpperCase()}</span>
-                      </span>
-
-                      {holiday.isLunar && (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/60 rounded-full">
-                          <Moon className="w-2.5 h-2.5 text-amber-500" />
-                          <span>Lunar Sighting</span>
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Card Body: Title & Description */}
-                  <div className="space-y-1.5 flex-1">
-                    <h3 className="text-sm font-bold text-slate-900 dark:text-white tracking-tight group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors">
-                      {holiday.name}
-                    </h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed line-clamp-2">
-                      {holiday.description || 'Statutory public holiday observed across all branch offices and departments.'}
+      {isLoading ? (
+        <ScreenSkeleton variant="table" title="Public Holidays" message="Loading the holiday calendar…" rows={5} />
+      ) : (
+        <>
+          {/* Summary: the next day off leads, counts support it */}
+          <section className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+            <div className="md:col-span-2 rounded-2xl border border-emerald-200/80 dark:border-emerald-900/60 bg-gradient-to-br from-emerald-50 to-white dark:from-emerald-950/40 dark:to-slate-900 p-5 flex items-center gap-4 shadow-xs">
+              {nextHoliday ? (
+                <>
+                  <DateStamp date={nextHoliday.date} size="lg" />
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-300">Next day off · {whenLabel(nextHoliday.date)}</p>
+                    <p className="mt-0.5 text-lg font-bold text-slate-900 dark:text-white truncate">{nextHoliday.name}</p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      {weekdayOf(nextHoliday.date)}, {formatHolidayDate(nextHoliday.date)}
                     </p>
                   </div>
-
-                  {/* Card Bottom: Exemption Policy & Action Buttons */}
-                  <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400 bg-emerald-50/60 dark:bg-emerald-950/30 px-2 py-0.5 rounded-lg border border-emerald-200/50 dark:border-emerald-800/40">
-                      <ShieldCheck className="w-3 h-3 text-emerald-600" />
-                      <span>Leaves Excluded</span>
-                    </span>
-
-                    <Can I="leave.settings" a="Leave">
-                      <div className="flex items-center gap-1">
-                        {holiday.isActive === false ? (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => setRestoreTarget(holiday)}
-                              disabled={isRestoring}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 border border-emerald-200/80 dark:border-emerald-800/60 transition-colors cursor-pointer"
-                              title="Restore Holiday"
-                            >
-                              <RotateCcw className="w-3 h-3 text-emerald-600" />
-                              <span>Restore</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setPermanentDeleteTarget(holiday)}
-                              disabled={isPermanentDeleting}
-                              className="p-1.5 rounded-xl text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 border border-rose-200/80 dark:border-rose-800/60 transition-colors cursor-pointer"
-                              title="Permanently Delete Holiday"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </>
-                        ) : (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => handleEdit(holiday)}
-                              className="p-1.5 rounded-xl text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 border border-slate-200/60 dark:border-slate-800 transition-colors cursor-pointer"
-                              title="Edit Holiday"
-                            >
-                              <Edit2 className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setDeleteTarget(holiday)}
-                              className="p-1.5 rounded-xl text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 border border-slate-200/60 dark:border-slate-800 transition-colors cursor-pointer"
-                              title="Archive Holiday"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    </Can>
+                </>
+              ) : (
+                <>
+                  <span className="w-12 h-12 rounded-xl bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800/60 text-[#00C471] flex items-center justify-center shrink-0">
+                    <CalendarCheck2 className="w-6 h-6" />
+                  </span>
+                  <div>
+                    <p className="text-sm font-bold text-slate-900 dark:text-white">No more holidays in {selectedYear}</p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">Pick next year to see upcoming days off.</p>
                   </div>
+                </>
+              )}
+            </div>
+            <StatCard
+              icon={CalendarDays}
+              label={`Days off in ${selectedYear}`}
+              value={counts.all}
+              caption={`${counts.gazetted} gazetted · ${counts.optional + counts.restricted} optional/restricted`}
+              variant="emerald"
+            />
+            <StatCard
+              icon={Moon}
+              label="Lunar dates"
+              value={counts.lunar}
+              caption="Confirm after moon sighting"
+              variant="purple"
+            />
+          </section>
+
+          <section className="rounded-2xl border border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-slate-900 p-5 shadow-xs space-y-4">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div role="tablist" aria-label="Holiday type" className="flex items-center gap-1 overflow-x-auto scrollbar-none p-1 bg-slate-100/80 dark:bg-slate-800/60 rounded-xl">
+                {tabs.map((t) => {
+                  const on = activeTab === t.id;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={on}
+                      onClick={() => setTab(t.id)}
+                      className={cn(
+                        'flex items-center gap-1.5 px-3 h-8 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer',
+                        on ? cn(t.on, 'shadow-xs') : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-white dark:hover:bg-slate-800'
+                      )}
+                    >
+                      {t.label}
+                      <span className={cn('min-w-5 px-1.5 rounded-full text-[10px] font-bold tabular-nums leading-4', on ? 'bg-white/25 text-white' : 'bg-slate-200/80 dark:bg-slate-700 text-slate-600 dark:text-slate-300')}>
+                        {counts[t.id]}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1 sm:w-64">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="search"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Search name, date or day"
+                    aria-label="Search holidays"
+                    className="w-full h-9 pl-9 pr-8 bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
+                  />
+                  {searchQuery && (
+                    <button type="button" onClick={() => setSearchQuery('')} aria-label="Clear search" className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer">
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                 </div>
-              );
-            })}
-          </div>
-        )}
-      </section>
-      </>
+                <div className="flex items-center p-0.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 shrink-0">
+                  {[
+                    { id: 'table', icon: List, label: 'Table view' },
+                    { id: 'card', icon: LayoutGrid, label: 'Card view' }
+                  ].map(({ id, icon: Icon, label }) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setViewMode(id)}
+                      aria-label={label}
+                      aria-pressed={viewMode === id}
+                      className={cn(
+                        'w-8 h-8 inline-flex items-center justify-center rounded-lg transition-colors cursor-pointer',
+                        viewMode === id ? 'bg-white dark:bg-slate-900 text-[#00C471] shadow-xs' : 'text-slate-400 hover:text-slate-600 dark:hover:text-slate-200'
+                      )}
+                    >
+                      <Icon className="w-4 h-4" />
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {visible.length === 0 ? (
+              <div className="py-16 text-center">
+                <span className="w-12 h-12 mx-auto rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 text-[#00C471] flex items-center justify-center">
+                  <CalendarDays className="w-6 h-6" />
+                </span>
+                <h4 className="mt-3 text-sm font-bold text-slate-900 dark:text-white">
+                  {searchQuery ? `Nothing matches "${searchQuery}"` : activeTab === 'archive' ? 'The archive is empty' : `No holidays here for ${selectedYear}`}
+                </h4>
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto">
+                  {searchQuery
+                    ? 'Try a holiday name, a month like "Mar" or a day like "Friday".'
+                    : canManage && activeTab === 'all'
+                    ? 'Use "Add official holidays" for Pakistan’s gazetted days, or add one yourself.'
+                    : 'Holidays your HR team adds will show up here.'}
+                </p>
+                {searchQuery && (
+                  <button type="button" onClick={() => setSearchQuery('')} className="mt-3 h-8 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">
+                    Clear search
+                  </button>
+                )}
+              </div>
+            ) : viewMode === 'table' ? (
+              <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 overflow-hidden">
+                <DataTable columns={columns} data={visible} showSearch={false} minWidth={760} />
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                {visible.map((h) => (
+                  <article key={h._id} className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 flex flex-col gap-3 hover:border-emerald-300 dark:hover:border-emerald-800 transition-colors">
+                    <div className="flex items-start gap-3">
+                      <DateStamp date={h.date} muted={h.isActive === false || daysUntil(h.date) < 0} />
+                      <div className="min-w-0 flex-1">
+                        <h3 className="text-sm font-bold text-slate-900 dark:text-white">{h.name}</h3>
+                        <div className="mt-1.5 flex flex-wrap gap-1.5">
+                          <HolidayTypeBadge type={h.type} />
+                          {h.isLunar && <LunarBadge />}
+                        </div>
+                      </div>
+                      <WhenChip h={h} />
+                    </div>
+                    {h.description && <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400 line-clamp-2">{h.description}</p>}
+                    {canManage && <div className="mt-auto pt-3 border-t border-slate-100 dark:border-slate-800">{renderActions(h)}</div>}
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
+        </>
       )}
 
-      {/* 6. Create / Edit Modal */}
       {isModalOpen && (
         <HolidayModal
           isOpen={isModalOpen}
@@ -801,58 +469,58 @@ export function HolidaysPage() {
         />
       )}
 
-      {/* 7. Archive / Deactivate Confirmation Dialog */}
       <ConfirmDialog
-        isOpen={Boolean(deleteTarget)}
-        onCancel={() => setDeleteTarget(null)}
-        onConfirm={handleDeleteConfirm}
-        title="Move Holiday to Archive?"
-        message={`Are you sure you want to archive '${deleteTarget?.name}'? It will move to the Archive tab and will no longer be excluded from employee leave deductions.`}
-        confirmText={isDeleting ? 'Archiving...' : 'Move to Archive'}
-        isDestructive={true}
-        isLoading={isDeleting}
+        isOpen={Boolean(archiveTarget)}
+        icon={Archive}
+        confirmVariant="warning"
+        title="Archive this holiday?"
+        message="It becomes a normal working day: leave will be deducted for it, attendance will expect people in, and payroll will count it. You can restore it from the Archive tab."
+        details={<HolidaySummary holiday={archiveTarget} />}
+        confirmText="Archive holiday"
+        isLoading={isArchiving}
+        onCancel={() => setArchiveTarget(null)}
+        onConfirm={() => run(archiveHoliday(archiveTarget._id), `'${archiveTarget.name}' archived`, () => setArchiveTarget(null))}
       />
 
-      {/* 8. Restore Confirmation Dialog */}
       <ConfirmDialog
         isOpen={Boolean(restoreTarget)}
-        onCancel={() => setRestoreTarget(null)}
-        onConfirm={handleRestoreConfirm}
-        title="Restore Public Holiday?"
-        message={`Restore '${restoreTarget?.name}' back to the active holiday calendar? It will be immediately recognized in workforce scheduling and excluded from leave deductions.`}
-        confirmText={isRestoring ? 'Restoring...' : 'Yes, Restore Holiday'}
-        isDestructive={false}
-        confirmVariant="primary"
+        icon={RotateCcw}
+        title="Restore this holiday?"
+        message="It goes back on the calendar and is skipped again in leave, attendance and payroll."
+        details={<HolidaySummary holiday={restoreTarget} />}
+        confirmText="Restore holiday"
         isLoading={isRestoring}
+        onCancel={() => setRestoreTarget(null)}
+        onConfirm={() => run(restoreHoliday(restoreTarget._id), `'${restoreTarget.name}' restored`, () => setRestoreTarget(null))}
       />
 
-      {/* 9. Permanent Delete Confirmation Dialog */}
       <ConfirmDialog
-        isOpen={Boolean(permanentDeleteTarget)}
-        onCancel={() => setPermanentDeleteTarget(null)}
-        onConfirm={handlePermanentDeleteConfirm}
-        title="Permanently Delete Public Holiday?"
-        message={
-          permanentDeleteTarget
-            ? `You are about to permanently delete '${permanentDeleteTarget.name}'. This action cannot be undone. Please make sure you understand the consequences before proceeding.`
-            : 'You are about to permanently delete this public holiday. This action cannot be undone. Please make sure you understand the consequences before proceeding.'
-        }
-        confirmText={isPermanentDeleting ? 'Deleting...' : 'Permanently Delete'}
-        cancelText="Cancel"
-        isDestructive={true}
+        isOpen={Boolean(deleteTarget)}
+        icon={Trash2}
         confirmVariant="danger"
-        isLoading={isPermanentDeleting}
+        title="Delete this holiday forever?"
+        message="The record is removed for good and cannot be restored. Past payroll and leave already calculated are not changed."
+        details={<HolidaySummary holiday={deleteTarget} />}
+        requireText="DELETE"
+        confirmText="Delete forever"
+        isLoading={isDeleting}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => run(permanentDeleteHoliday(deleteTarget._id), `'${deleteTarget.name}' deleted`, () => setDeleteTarget(null))}
       />
 
-      {/* 10. Confirm Seed Dialog */}
       <ConfirmDialog
         isOpen={showSeedConfirm}
+        icon={Sparkles}
+        title={`Add Pakistan’s official holidays for ${selectedYear}?`}
+        message={
+          selectedYear === LUNAR_DATES_YEAR
+            ? 'Adds the gazetted and optional holidays, including estimated Eid, Ashura and Milad dates. Holidays already on the calendar are skipped.'
+            : `Adds the fixed-date holidays (Kashmir Day, Pakistan Day, Labour Day, Independence Day and others). Eid, Ashura and Milad are not added for ${selectedYear}: their dates depend on moon sighting, so add them yourself once announced. Holidays already on the calendar are skipped.`
+        }
+        confirmText="Add holidays"
+        isLoading={isSeeding}
         onCancel={() => setShowSeedConfirm(false)}
-        onConfirm={handleSeedConfirm}
-        title={`Seed Official Holidays for ${selectedYear}`}
-        message={`This will populate official Pakistan gazetted and public statutory holidays for ${selectedYear} without duplicating existing dates. Continue?`}
-        confirmText={isSeeding ? 'Seeding...' : 'Seed Holidays'}
-        isDestructive={false}
+        onConfirm={handleSeed}
       />
     </div>
   );

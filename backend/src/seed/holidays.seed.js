@@ -132,8 +132,15 @@ export const getPakistanHolidaysData = (year = 2026) => [
   }
 ];
 
+// Lunar (Islamic) dates below are the 2026 estimates; they move ~11 days earlier every year.
+// For any other year they are skipped so payroll/leave never run on a wrong Eid date: add them by hand
+// after the moon-sighting announcement.
+const LUNAR_DATES_YEAR = 2026;
+
 export const seedPakistanHolidays = async (year = 2026, actorId = null) => {
-  const holidays = getPakistanHolidaysData(year);
+  const all = getPakistanHolidaysData(year);
+  const holidays = year === LUNAR_DATES_YEAR ? all : all.filter((h) => !h.isLunar);
+  const lunarSkipped = all.length - holidays.length;
 
   // Batch query to locate already existing holidays for the target year
   const existingDocs = await Holiday.find({
@@ -158,5 +165,5 @@ export const seedPakistanHolidays = async (year = 2026, actorId = null) => {
     await Holiday.insertMany(toInsert, { ordered: false });
   }
 
-  return { total: holidays.length, seeded: toInsert.length };
+  return { total: holidays.length, seeded: toInsert.length, lunarSkipped };
 };

@@ -12,6 +12,11 @@ import mongoose from 'mongoose';
 
 const leaveEncashmentSchema = new mongoose.Schema(
   {
+    referenceNo: {
+      type: String,
+      trim: true,
+      index: true
+    },
     employeeId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Employee',
@@ -46,15 +51,32 @@ const leaveEncashmentSchema = new mongoose.Schema(
     status: {
       type: String,
       enum: {
-        values: ['pending', 'approved', 'processed', 'rejected'],
+        values: ['pending', 'approved', 'processed', 'rejected', 'cancelled'],
         message: 'Invalid encashment status'
       },
       default: 'pending',
       index: true
     },
+    paymentStatus: {
+      type: String,
+      enum: {
+        values: ['unpaid', 'in_payroll', 'paid'],
+        message: 'Invalid payment status'
+      },
+      default: 'unpaid',
+      index: true
+    },
+    calculationSnapshot: {
+      basicSalaryPaisa: { type: Number, default: 0 },
+      calculationBasis: { type: String, default: 'Basic Salary ÷ 30' },
+      annualCapDays: { type: Number, default: 15 },
+      availableBalanceBefore: { type: Number, default: 0 }
+    },
     payrollRunId: {
       type: mongoose.Schema.Types.ObjectId,
-      default: null
+      ref: 'PayrollRun',
+      default: null,
+      index: true
     },
     approvedBy: {
       type: mongoose.Schema.Types.ObjectId,
@@ -66,6 +88,20 @@ const leaveEncashmentSchema = new mongoose.Schema(
       default: null
     },
     rejectionReason: {
+      type: String,
+      default: null,
+      trim: true
+    },
+    cancelledBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null
+    },
+    cancelledAt: {
+      type: Date,
+      default: null
+    },
+    cancellationReason: {
       type: String,
       default: null,
       trim: true

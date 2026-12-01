@@ -146,6 +146,19 @@ router.get(
   attendanceController.getAttendanceHistory
 );
 
+// My Attendance → Employee Wise: monthly statement. Everyone can open their own; which other
+// employees are reachable follows the attendance.view scope (checked again in the service).
+router.get(
+  '/statement/employees',
+  checkPermission('attendance.view', 'own'),
+  attendanceController.getStatementEmployees
+);
+router.get(
+  '/statement',
+  checkPermission('attendance.view', 'own'),
+  attendanceController.getEmployeeStatement
+);
+
 /**
  * 5.14: Pre-Payroll Monthly Attendance Lock Control
  */
@@ -390,10 +403,12 @@ const qrStreamLimiter = rateLimit({
 });
 
 // 13.2: Rotating Dynamic QR Code Vector Stream
+// Only the kiosk display (run by kiosk managers) may fetch the live QR. With attendance.mark any
+// employee could pull a kiosk's QR from home and punch in without being on site.
 router.get(
   '/qr/current',
   qrStreamLimiter,
-  checkPermission('attendance.mark', 'own'),
+  checkPermission('attendance.kiosk.manage', 'all'),
   validate(getKioskQrSchema),
   attendanceController.getCurrentKioskQr
 );

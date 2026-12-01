@@ -1,41 +1,32 @@
 /**
  * @file LeaveDecideModal.jsx
- * @description Leave Approval/Rejection Decision Dialog with Applicant Audit Dossier (BUILD-GUIDE Row 6.7).
- * 
- * SPECIFICATION & FEATURES:
- * - Module: M6 Leave & Holidays
- * - Two-Stage Workflow: Mandatory Applicant History Audit (Leaves Balance + 30-Day Attendance Matrix) before Approval.
- * - Multi-Tier Transition: Disables buttons when Step 1 is finalized and transfers to Phase 2 (HR).
- * - Theme: ELVARA Emerald & Enterprise Slate Tokens (100% Light & Dark Mode Compatible).
+ * @description Approver's view of one leave application: dates first, the applicant's message
+ * as written, approval steps, balance and attendance audit — and the decision, only when the
+ * API says this user is the current step's approver (`leave.canDecide`).
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { toast } from 'sonner';
-import {
-  X,
-  CheckCircle2,
-  XCircle,
-  AlertCircle,
-  FileText,
-  User,
-  Calendar,
-  Clock,
-  Check,
-  ShieldCheck,
-  BarChart3,
-  History,
-  TrendingUp,
-  Award
-} from 'lucide-react';
+import { X, CheckCircle2, XCircle, Lock, CalendarDays } from 'lucide-react';
 import { useDecideLeaveMutation, useGetLeaveApplicantAuditQuery } from '../leavesApi.js';
+import { PersonAvatar } from '../../../components/common/Person.jsx';
+import { useModalDismiss } from '../../../hooks/useModalDismiss.js';
 import { cn } from '../../../lib/utils.js';
+import { LeaveWindow, ApplicantMessage, ApprovalSteps, formatDateTime } from './LeaveDetailParts.jsx';
+
+const ATTENDANCE_TILES = [
+  { key: 'present', label: 'Present', cls: 'text-emerald-700 dark:text-emerald-400' },
+  { key: 'late', label: 'Late', cls: 'text-amber-600 dark:text-amber-400' },
+  { key: 'halfDay', label: 'Half day', cls: 'text-purple-600 dark:text-purple-400' },
+  { key: 'absent', label: 'Absent', cls: 'text-rose-600 dark:text-rose-400' },
+  { key: 'onLeave', label: 'On leave', cls: 'text-sky-600 dark:text-sky-400' }
+];
 
 export function LeaveDecideModal({ isOpen, onClose, leave, initialAction = 'approve', onSuccess }) {
-  const [activeTab, setActiveTab] = useState('audit'); // 'audit' | 'decision'
   const [action, setAction] = useState(initialAction);
-  const [reason, setReason] = useState('');
-
+  const [note, setNote] = useState('');
   const [decideLeave, { isLoading }] = useDecideLeaveMutation();
+  useModalDismiss(isOpen, onClose);
 
   const { data: auditResponse, isLoading: isLoadingAudit } = useGetLeaveApplicantAuditQuery(leave?._id, {
     skip: !isOpen || !leave?._id
@@ -44,539 +35,228 @@ export function LeaveDecideModal({ isOpen, onClose, leave, initialAction = 'appr
 
   useEffect(() => {
     setAction(initialAction);
-    setReason('');
-    setActiveTab('audit'); // Always start by showing the audit tab first
+    setNote('');
   }, [initialAction, leave, isOpen]);
 
   if (!isOpen || !leave) return null;
 
-  const applicant = leave.employeeId || {};
-  const leaveType = leave.leaveTypeId || {};
-  const startStr = leave.startDate ? leave.startDate.split('T')[0] : '';
-  const endStr = leave.endDate ? leave.endDate.split('T')[0] : '';
-
-  const currentStep = (leave.approvalChain || []).find((s) => s.status === 'pending');
-  const step1 = (leave.approvalChain || []).find((s) => s.step === 1);
-  const isStep1Approved = step1?.status === 'approved';
-  const isFinalStep = currentStep?.step === leave.approvalChain?.length;
+  // The audit response carries the authoritative leave (full approval chain, approver names,
+  // canDecide). Callers such as the dashboard widget pass a partial object — never decide from that.
+  const full = audit?.leave ? { ...leave, ...audit.leave } : leave;
+  const applicant = full.employeeId || {};
+  const chain = [...(full.approvalChain || [])].sort((a, b) => a.step - b.step);
+  const currentStep = chain.find((s) => s.status === 'pending');
+  const isFinalStep = currentStep && currentStep.step === chain.length;
+  const nextStep = currentStep ? chain.find((s) => s.step === currentStep.step + 1) : null;
+  const canDecide = !isLoadingAudit && Boolean(audit) && full.status === 'pending' && full.canDecide === true;
+  const stats = audit?.attendanceStats;
+  const thisTypeBalance = (audit?.balances || []).find((b) => String(b.leaveTypeId?._id) === String(full.leaveTypeId?._id));
+  const available = (b) =>
+    b.availableDays ??
+    Math.max(0, (b.allocatedDays || 0) + (b.carriedForwardDays || 0) - (b.usedDays || 0) - (b.pendingDays || 0) - (b.encashedDays || 0));
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (action === 'reject' && (!reason || reason.trim().length < 3)) {
-      toast.error('Rejection reason is required (at least 3 characters).');
+    if (action === 'reject' && note.trim().length < 3) {
+      toast.error('Add a reason for rejecting (at least 3 characters).');
       return;
     }
-
     try {
-      await decideLeave({
-        id: leave._id,
-        action,
-        reason: reason.trim()
-      }).unwrap();
-
+      await decideLeave({ id: full._id, action, reason: note.trim() }).unwrap();
       toast.success(
-        action === 'approve'
-          ? isFinalStep
-            ? 'Leave request fully approved and attendance synced.'
-            : 'Step 1 approved! Forwarded to HR Manager for Phase 2 review.'
-          : 'Leave request rejected.'
+        action === 'reject'
+          ? 'Leave rejected. The applicant has been notified.'
+          : isFinalStep
+          ? 'Leave approved. Attendance has been updated.'
+          : `Approved. Sent to Step ${nextStep?.step}: ${nextStep?.approverRole}.`
       );
-      if (typeof onSuccess === 'function') {
-        onSuccess();
-      }
+      onSuccess?.();
       onClose();
     } catch (err) {
-      toast.error(err?.data?.message || err?.message || 'Failed to submit decision.');
+      toast.error(err?.data?.message || 'Could not save the decision. Please try again.');
     }
-  };
-
-  const attendanceStats = audit?.attendanceStats || {
-    present: 0,
-    late: 0,
-    halfDay: 0,
-    absent: 0,
-    onLeave: 0,
-    attendanceRate: 100
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/15 backdrop-blur-xs">
-      <div className="relative w-full max-w-2xl rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-2xl animate-in fade-in zoom-in-95 duration-200 max-h-[90vh] flex flex-col">
-        {/* Modal Header */}
-        <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-800 shrink-0">
-          <div className="flex items-center gap-3">
-            <div
-              className={cn(
-                'w-10 h-10 rounded-2xl border flex items-center justify-center',
-                action === 'approve'
-                  ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800'
-                  : 'bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 border-rose-200 dark:border-rose-800'
-              )}
-            >
-              {action === 'approve' ? <CheckCircle2 className="w-5 h-5" /> : <XCircle className="w-5 h-5" />}
-            </div>
-            <div>
-              <h2 className="text-base font-bold text-slate-900 dark:text-white tracking-tight flex items-center gap-2">
-                <span>{action === 'approve' ? 'Review & Approve Leave' : 'Review & Reject Leave'}</span>
-                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
-                  Step {currentStep?.step || 1}: {currentStep?.approverRole || 'Approver'}
-                </span>
+    <div role="dialog" aria-modal="true" aria-labelledby="leave-review-title" onClick={onClose} className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/40 backdrop-blur-sm p-3 sm:p-6">
+      <div onClick={(e) => e.stopPropagation()} className="w-full max-w-4xl max-h-[calc(100vh-1.5rem)] sm:max-h-[calc(100vh-3rem)] flex flex-col rounded-2xl border border-[#EAECF0] dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden">
+        {/* Header: who */}
+        <header className="flex items-start justify-between gap-4 px-6 pt-5 pb-4 border-b border-slate-100 dark:border-slate-800">
+          <div className="flex items-center gap-3 min-w-0">
+            <PersonAvatar name={applicant.name} src={applicant.avatar} size="xl" />
+            <div className="min-w-0">
+              <h2 id="leave-review-title" className="text-base font-bold text-slate-900 dark:text-white truncate">
+                {applicant.name || 'Employee'}&rsquo;s leave request
               </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Audit applicant leaves & attendance history before submitting decision
+              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                {[applicant.employeeCode, audit?.employee?.designation, audit?.employee?.department].filter(Boolean).join(' · ')}
               </p>
             </div>
           </div>
-          <button
-            onClick={onClose}
-            className="p-1.5 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-all cursor-pointer"
-          >
+          <button type="button" onClick={onClose} aria-label="Close" className="p-2 -mr-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer">
             <X className="w-5 h-5" />
           </button>
-        </div>
+        </header>
 
-        {/* Tab Navigation */}
-        <div className="flex items-center gap-2 mt-4 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-2xl shrink-0">
-          <button
-            type="button"
-            onClick={() => setActiveTab('audit')}
-            className={cn(
-              'flex-1 py-2 px-3 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center justify-center gap-1.5',
-              activeTab === 'audit'
-                ? 'bg-white dark:bg-slate-700 text-emerald-700 dark:text-emerald-300 shadow-xs'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-            )}
-          >
-            <BarChart3 className="w-3.5 h-3.5" />
-            <span>1. Applicant Audit (Leaves & Attendance)</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('decision')}
-            className={cn(
-              'flex-1 py-2 px-3 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center justify-center gap-1.5',
-              activeTab === 'decision'
-                ? 'bg-white dark:bg-slate-700 text-emerald-700 dark:text-emerald-300 shadow-xs'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-            )}
-          >
-            <ShieldCheck className="w-3.5 h-3.5" />
-            <span>2. Decision & Action</span>
-          </button>
-        </div>
+        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
+          {/* When — first */}
+          <LeaveWindow leave={full} />
 
-        {/* Tab Content Container */}
-        <div className="mt-4 flex-1 overflow-y-auto pr-1 space-y-4">
-          {/* TAB 1: AUDIT DOSSIER */}
-          {activeTab === 'audit' && (
-            <div className="space-y-4">
-              {/* Applicant Snapshot */}
-              <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/40 p-4 text-xs">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-2xl bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 flex items-center justify-center font-bold text-sm">
-                      {(applicant.name || 'EM').slice(0, 2).toUpperCase()}
-                    </div>
-                    <div>
-                      <h4 className="font-bold text-slate-900 dark:text-white text-sm">{applicant.name || 'Employee'}</h4>
-                      <p className="text-slate-500 dark:text-slate-400 text-[11px]">
-                        Code: {applicant.employeeCode || '—'} · Dept: {audit?.employee?.department || 'General'} · Role: {audit?.employee?.designation || 'Staff'}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="text-right">
-                    <span className="text-slate-500 dark:text-slate-400 block text-[11px]">Application Target:</span>
-                    <span className="font-semibold text-emerald-600 dark:text-emerald-400">
-                      {leaveType.name || 'Leave'} ({leave.days} day{leave.days > 1 ? 's' : ''})
-                    </span>
-                  </div>
-                </div>
-              </div>
+          <div className="grid grid-cols-1 lg:grid-cols-5 gap-5">
+            <div className="lg:col-span-3 space-y-5">
+              <ApplicantMessage leave={full} />
+              {isLoadingAudit && !audit ? <p className="text-xs text-slate-400">Loading approval steps…</p> : <ApprovalSteps leave={full} />}
+            </div>
 
-              {/* Attendance Matrix (Last 30 Days) */}
-              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-4 space-y-3">
-                <div className="flex items-center justify-between">
-                  <h4 className="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-1.5">
-                    <TrendingUp className="w-4 h-4 text-emerald-600" />
-                    <span>Attendance Record (Last 30 Days)</span>
-                  </h4>
-                  <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-                    {attendanceStats.attendanceRate}% Attendance Rate
-                  </span>
-                </div>
-
+            {/* Audit */}
+            <aside className="lg:col-span-2 space-y-4">
+              <section className="rounded-2xl border border-slate-200 dark:border-slate-800 p-4">
+                <h4 className="text-xs font-semibold text-slate-700 dark:text-slate-300">{full.leaveTypeId?.name || 'Leave'} balance</h4>
                 {isLoadingAudit ? (
-                  <div className="py-6 text-center text-xs text-slate-400 animate-pulse">Loading attendance audit...</div>
-                ) : (
+                  <p className="mt-3 text-xs text-slate-400">Loading…</p>
+                ) : thisTypeBalance ? (
                   <>
-                    <div className="grid grid-cols-5 gap-2 text-center text-xs">
-                      <div className="p-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-100 dark:border-emerald-900/40">
-                        <span className="block text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold">Present</span>
-                        <span className="font-bold text-emerald-800 dark:text-emerald-200 text-sm">{attendanceStats.present}</span>
-                      </div>
-                      <div className="p-2 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-100 dark:border-amber-900/40">
-                        <span className="block text-[10px] text-amber-600 dark:text-amber-400 font-semibold">Late</span>
-                        <span className="font-bold text-amber-800 dark:text-amber-200 text-sm">{attendanceStats.late}</span>
-                      </div>
-                      <div className="p-2 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-900/40">
-                        <span className="block text-[10px] text-indigo-600 dark:text-indigo-400 font-semibold">Half Day</span>
-                        <span className="font-bold text-indigo-800 dark:text-indigo-200 text-sm">{attendanceStats.halfDay}</span>
-                      </div>
-                      <div className="p-2 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-100 dark:border-rose-900/40">
-                        <span className="block text-[10px] text-rose-600 dark:text-rose-400 font-semibold">Absent</span>
-                        <span className="font-bold text-rose-800 dark:text-rose-200 text-sm">{attendanceStats.absent}</span>
-                      </div>
-                      <div className="p-2 rounded-xl bg-purple-50 dark:bg-purple-950/40 border border-purple-100 dark:border-purple-900/40">
-                        <span className="block text-[10px] text-purple-600 dark:text-purple-400 font-semibold">On Leave</span>
-                        <span className="font-bold text-purple-800 dark:text-purple-200 text-sm">{attendanceStats.onLeave}</span>
-                      </div>
-                    </div>
-
-                    {/* Recent Attendance Entries */}
-                    {audit?.recentAttendance && audit.recentAttendance.length > 0 && (
-                      <div className="mt-2 text-xs">
-                        <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 block mb-1">
-                          Recent Log Entries:
-                        </span>
-                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 max-h-24 overflow-y-auto">
-                          {audit.recentAttendance.slice(0, 6).map((rec, i) => (
-                            <div key={i} className="p-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 text-[11px] flex items-center justify-between">
-                              <span className="text-slate-600 dark:text-slate-300 font-mono">
-                                {rec.date ? rec.date.split('T')[0] : '—'}
-                              </span>
-                              <span className={cn(
-                                'text-[10px] font-bold px-1.5 py-0.2 rounded',
-                                rec.status === 'present' && 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300',
-                                rec.status === 'late' && 'bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300',
-                                rec.status === 'absent' && 'bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300',
-                                rec.status === 'half_day' && 'bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300',
-                                rec.status === 'on_leave' && 'bg-purple-100 text-purple-700 dark:bg-purple-950 dark:text-purple-300'
-                              )}>
-                                {rec.status}
-                              </span>
-                            </div>
+                    <p className="mt-2 text-2xl font-bold text-slate-900 dark:text-white tabular-nums">
+                      {available(thisTypeBalance)} <span className="text-sm font-medium text-slate-500">days left</span>
+                    </p>
+                    <dl className="mt-2 grid grid-cols-3 gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                      <div><dt>Allocated</dt><dd className="font-semibold text-slate-800 dark:text-slate-200">{thisTypeBalance.allocatedDays || 0}</dd></div>
+                      <div><dt>Used</dt><dd className="font-semibold text-slate-800 dark:text-slate-200">{thisTypeBalance.usedDays || 0}</dd></div>
+                      <div><dt>Pending</dt><dd className="font-semibold text-slate-800 dark:text-slate-200">{thisTypeBalance.pendingDays || 0}</dd></div>
+                    </dl>
+                    {(audit?.balances || []).length > 1 && (
+                      <ul className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 space-y-1 text-xs">
+                        {audit.balances
+                          .filter((b) => b !== thisTypeBalance)
+                          .map((b, i) => (
+                            <li key={i} className="flex justify-between text-slate-600 dark:text-slate-300">
+                              <span>{b.leaveTypeId?.name || 'Leave'}</span>
+                              <span className="tabular-nums">{available(b)} left</span>
+                            </li>
                           ))}
-                        </div>
-                      </div>
+                      </ul>
                     )}
                   </>
-                )}
-              </div>
-
-              {/* Leave Quota Matrix & Past Leaves */}
-              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-4 space-y-3">
-                <h4 className="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-1.5">
-                  <Calendar className="w-4 h-4 text-emerald-600" />
-                  <span>Annual Quotas & Leave Balance</span>
-                </h4>
-
-                {isLoadingAudit ? (
-                  <div className="py-4 text-center text-xs text-slate-400 animate-pulse">Loading quota audit...</div>
-                ) : audit?.balances && audit.balances.length > 0 ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                    {audit.balances.map((b, idx) => {
-                      const typeObj = b.leaveTypeId || {};
-                      const isCurrentCategory = typeObj._id === leaveType._id;
-                      const computedAvailable = b.availableDays ?? Math.max(
-                        0,
-                        (b.allocatedDays || 0) + (b.carriedForwardDays || 0) - (b.usedDays || 0) - (b.pendingDays || 0) - (b.encashedDays || 0)
-                      );
-                      return (
-                        <div
-                          key={idx}
-                          className={cn(
-                            'p-2.5 rounded-xl border transition-colors',
-                            isCurrentCategory
-                              ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-300 dark:border-emerald-800'
-                              : 'bg-slate-50/50 dark:bg-slate-800/40 border-slate-200 dark:border-slate-800'
-                          )}
-                        >
-                          <div className="flex items-center justify-between font-semibold">
-                            <span className="text-slate-900 dark:text-white">
-                              {typeObj.name || 'Leave'} {isCurrentCategory && '★'}
-                            </span>
-                            <span className="text-emerald-600 dark:text-emerald-400 font-bold">
-                              {computedAvailable} available
-                            </span>
-                          </div>
-                          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 flex justify-between">
-                            <span>Allocated: {b.allocatedDays || 0}d</span>
-                            <span>Used: {b.usedDays || 0}d</span>
-                            <span>Pending: {b.pendingDays || 0}d</span>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
                 ) : (
-                  <p className="text-xs text-slate-500 italic">No explicit quota breakdown configured.</p>
+                  <p className="mt-2 text-xs text-slate-400">No balance recorded for this leave type.</p>
                 )}
+              </section>
 
-                {/* Recent Leaves History */}
-                {audit?.recentLeaves && audit.recentLeaves.length > 0 && (
-                  <div className="pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
-                    <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 block mb-1.5">
-                      Recent Past Leave Applications:
-                    </span>
-                    <div className="space-y-1.5">
-                      {audit.recentLeaves.map((rl) => (
-                        <div key={rl._id} className="p-2 rounded-xl bg-slate-50 dark:bg-slate-800/60 flex items-center justify-between text-[11px]">
-                          <div>
-                            <span className="font-semibold text-slate-800 dark:text-slate-200">{rl.leaveTypeId?.name || 'Leave'}</span>
-                            <span className="text-slate-400 ml-2">
-                              {rl.startDate ? rl.startDate.split('T')[0] : '—'} ({rl.days}d)
-                            </span>
-                          </div>
-                          <span className={cn(
-                            'text-[10px] font-bold px-2 py-0.5 rounded-full capitalize',
-                            rl.status === 'approved' && 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300',
-                            rl.status === 'rejected' && 'bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300',
-                            rl.status === 'pending' && 'bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300'
-                          )}>
+              <section className="rounded-2xl border border-slate-200 dark:border-slate-800 p-4">
+                <div className="flex items-baseline justify-between">
+                  <h4 className="text-xs font-semibold text-slate-700 dark:text-slate-300">Attendance, last 30 days</h4>
+                  {stats?.attendanceRate != null && <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">{stats.attendanceRate}% attended</span>}
+                </div>
+                {isLoadingAudit ? (
+                  <p className="mt-3 text-xs text-slate-400">Loading…</p>
+                ) : stats ? (
+                  <dl className="mt-3 grid grid-cols-5 gap-1 text-center">
+                    {ATTENDANCE_TILES.map((t) => (
+                      <div key={t.key}>
+                        <dd className={cn('text-lg font-bold tabular-nums', t.cls)}>{stats[t.key] ?? 0}</dd>
+                        <dt className="text-[10px] text-slate-500 dark:text-slate-400">{t.label}</dt>
+                      </div>
+                    ))}
+                  </dl>
+                ) : (
+                  <p className="mt-2 text-xs text-slate-400">No attendance recorded.</p>
+                )}
+                {audit?.recentLeaves?.length > 0 && (
+                  <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800">
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-1.5">Recent leave requests</p>
+                    <ul className="space-y-1 text-xs">
+                      {audit.recentLeaves.slice(0, 4).map((rl) => (
+                        <li key={rl._id} className="flex items-center justify-between gap-2 text-slate-600 dark:text-slate-300">
+                          <span className="truncate">
+                            <CalendarDays className="inline w-3 h-3 mr-1 text-slate-400" />
+                            {rl.startDate?.slice(0, 10)} · {rl.leaveTypeId?.name || 'Leave'} ({rl.days}d)
+                          </span>
+                          <span className={cn('capitalize font-semibold', rl.status === 'approved' ? 'text-emerald-600' : rl.status === 'rejected' ? 'text-rose-600' : 'text-amber-600')}>
                             {rl.status}
                           </span>
-                        </div>
+                        </li>
                       ))}
-                    </div>
+                    </ul>
                   </div>
                 )}
-              </div>
+              </section>
+            </aside>
+          </div>
+        </div>
 
-              {/* Proceed CTA */}
-              <div className="pt-2 flex items-center justify-between">
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 transition-colors cursor-pointer"
-                >
-                  Close Dossier
-                </button>
-                {leave.status === 'pending' ? (
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('decision')}
-                    className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs flex items-center gap-1.5 transition-colors cursor-pointer"
-                  >
-                    <span>Audit Complete — Proceed to Decision</span>
-                    <Check className="w-4 h-4" />
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('decision')}
-                    className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
-                  >
-                    <span>View Decision Record</span>
-                  </button>
-                )}
+        {/* Decision */}
+        <footer className="border-t border-slate-100 dark:border-slate-800 px-6 py-4 bg-slate-50/60 dark:bg-slate-900">
+          {canDecide ? (
+            <form onSubmit={handleSubmit} className="space-y-3">
+              <div className="flex flex-col gap-3">
+                <div role="radiogroup" aria-label="Decision" className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 sm:w-64 shrink-0 self-start">
+                  {[
+                    { id: 'approve', label: 'Approve', icon: CheckCircle2, on: 'bg-[#00C471] text-white' },
+                    { id: 'reject', label: 'Reject', icon: XCircle, on: 'bg-rose-600 text-white' }
+                  ].map((o) => (
+                    <button
+                      key={o.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={action === o.id}
+                      onClick={() => setAction(o.id)}
+                      className={cn('h-9 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer', action === o.id ? o.on : 'text-slate-600 dark:text-slate-300 hover:text-slate-900')}
+                    >
+                      <o.icon className="w-4 h-4" /> {o.label}
+                    </button>
+                  ))}
+                </div>
+                <label className="block">
+                  <span className="flex items-baseline justify-between mb-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    {action === 'reject' ? 'Reason for rejecting (required)' : 'Note to the applicant (optional)'}
+                    <span className="font-normal text-[11px] text-slate-400 tabular-nums">{note.length}/1000</span>
+                  </span>
+                  <textarea
+                    rows={5}
+                    maxLength={1000}
+                    value={note}
+                    onChange={(e) => setNote(e.target.value)}
+                    required={action === 'reject'}
+                    placeholder={action === 'reject' ? 'Explain why. The applicant will see this exactly as written.' : 'The applicant will see this exactly as written.'}
+                    className="block w-full min-h-[7rem] max-h-[40vh] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2.5 text-sm leading-relaxed text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 resize-y"
+                  />
+                </label>
               </div>
+              <div className="flex items-center justify-between gap-3">
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  You are deciding Step {currentStep?.step} of {chain.length}
+                  {action === 'approve' && nextStep ? `. Next: ${nextStep.approverRole}.` : '.'}
+                </p>
+                <div className="flex items-center gap-2">
+                  <button type="button" onClick={onClose} disabled={isLoading} className="h-9 px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800 cursor-pointer">
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isLoading}
+                    className={cn('h-9 px-5 rounded-xl text-xs font-semibold text-white shadow-sm disabled:opacity-50 cursor-pointer', action === 'approve' ? 'bg-[#00C471] hover:bg-[#049856]' : 'bg-rose-600 hover:bg-rose-700')}
+                  >
+                    {isLoading ? 'Saving…' : action === 'reject' ? 'Reject leave' : isFinalStep ? 'Approve leave' : `Approve and send to ${nextStep?.approverRole || 'next step'}`}
+                  </button>
+                </div>
+              </div>
+            </form>
+          ) : (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <p className="flex items-start gap-2 text-xs text-slate-600 dark:text-slate-300">
+                <Lock className="w-4 h-4 shrink-0 text-slate-400 mt-0.5" />
+                {isLoadingAudit && !audit
+                  ? 'Loading the latest status…'
+                  : full.status === 'pending'
+                  ? `View only. This request is waiting for Step ${currentStep?.step}: ${currentStep?.approverRole}. You can act once it reaches your step.`
+                  : `This request was ${full.status}${full.decisionBy?.name ? ` by ${full.decisionBy.name}` : ''}${full.decisionAt ? ` on ${formatDateTime(full.decisionAt)}` : ''}.`}
+              </p>
+              <button type="button" onClick={onClose} className="h-9 px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800 cursor-pointer self-end sm:self-auto">
+                Close
+              </button>
             </div>
           )}
-
-          {/* TAB 2: DECISION FORM / FINAL RECORD */}
-          {activeTab === 'decision' && (
-            <div className="space-y-4">
-              {/* Application Summary Card */}
-              <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/40 p-4 space-y-2.5 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-500 dark:text-slate-400">Applicant:</span>
-                  <span className="font-semibold text-slate-900 dark:text-white">
-                    {applicant.name || 'Employee'} ({applicant.employeeCode || '—'})
-                  </span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-500 dark:text-slate-400">Leave Category:</span>
-                  <span className="font-semibold text-slate-800 dark:text-slate-200">{leaveType.name || 'Leave'}</span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-500 dark:text-slate-400">Window & Duration:</span>
-                  <span className="font-semibold text-emerald-600 dark:text-emerald-400">
-                    {startStr === endStr ? startStr : `${startStr} → ${endStr}`} ({leave.days} day{leave.days > 1 ? 's' : ''})
-                  </span>
-                </div>
-                {leave.reason && (
-                  <div className="pt-2 border-t border-slate-200 dark:border-slate-700/60">
-                    <span className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">Reason stated:</span>
-                    <p className="text-slate-700 dark:text-slate-300 italic bg-white dark:bg-slate-900 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800">
-                      "{leave.reason}"
-                    </p>
-                  </div>
-                )}
-              </div>
-
-              {/* If leave is already decided (approved/rejected/cancelled), show historical record banner */}
-              {leave.status !== 'pending' ? (
-                <div className="space-y-4">
-                  <div
-                    className={cn(
-                      'p-4 rounded-2xl border flex items-start gap-3',
-                      leave.status === 'approved' &&
-                        'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-300',
-                      leave.status === 'rejected' &&
-                        'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800 text-rose-900 dark:text-rose-300',
-                      leave.status === 'cancelled' &&
-                        'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-300'
-                    )}
-                  >
-                    {leave.status === 'approved' ? (
-                      <CheckCircle2 className="w-5 h-5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                    ) : (
-                      <XCircle className="w-5 h-5 shrink-0 text-rose-600 dark:text-rose-400" />
-                    )}
-                    <div className="space-y-1 text-xs">
-                      <div className="font-bold uppercase tracking-wider">Leave Record: {leave.status}</div>
-                      {leave.decisionBy?.name && (
-                        <div>
-                          <span className="font-semibold">Decided by:</span> {leave.decisionBy.name}{' '}
-                          {leave.decisionBy.email && `(${leave.decisionBy.email})`}
-                        </div>
-                      )}
-                      {leave.decisionAt && (
-                        <div>
-                          <span className="font-semibold">Decision Date:</span>{' '}
-                          {new Date(leave.decisionAt).toLocaleString()}
-                        </div>
-                      )}
-                      {leave.decisionReason && (
-                        <div>
-                          <span className="font-semibold">Authorizer Note:</span> &ldquo;{leave.decisionReason}&rdquo;
-                        </div>
-                      )}
-                      {leave.cancellationReason && (
-                        <div>
-                          <span className="font-semibold">Cancellation Reason:</span> &ldquo;{leave.cancellationReason}&rdquo;
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between pt-3 border-t border-slate-100 dark:border-slate-800">
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab('audit')}
-                      className="px-3.5 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors cursor-pointer"
-                    >
-                      ← Back to Audit
-                    </button>
-                    <button
-                      type="button"
-                      onClick={onClose}
-                      className="px-5 py-2 text-xs font-semibold rounded-xl bg-slate-900 hover:bg-slate-800 text-white dark:bg-slate-100 dark:hover:bg-slate-200 dark:text-slate-900 shadow-xs cursor-pointer"
-                    >
-                      Close
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <>
-                  {/* Status Alert if Step 1 is already approved */}
-                  {isStep1Approved && currentStep?.step > 1 && (
-                    <div className="p-3.5 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-2xl text-emerald-800 dark:text-emerald-300 text-xs flex items-center gap-2.5">
-                      <CheckCircle2 className="w-5 h-5 shrink-0 text-emerald-600" />
-                      <div>
-                        <span className="font-bold block">Step 1 (Department Manager) Approved</span>
-                        <span className="text-[11px] text-emerald-700/80 dark:text-emerald-400">
-                          This leave application has successfully passed manager audit and is currently in Step 2 awaiting HR review.
-                        </span>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Decision Form */}
-                  <form onSubmit={handleSubmit} className="space-y-4">
-                    {/* Action Switcher */}
-                    <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-2xl">
-                      <button
-                        type="button"
-                        onClick={() => setAction('approve')}
-                        className={cn(
-                          'py-2 px-3 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center justify-center gap-1.5',
-                          action === 'approve'
-                            ? 'bg-white dark:bg-slate-700 text-emerald-700 dark:text-emerald-300 shadow-xs'
-                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                        )}
-                      >
-                        <CheckCircle2 className="w-4 h-4" />
-                        <span>Approve</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setAction('reject')}
-                        className={cn(
-                          'py-2 px-3 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center justify-center gap-1.5',
-                          action === 'reject'
-                            ? 'bg-white dark:bg-slate-700 text-rose-700 dark:text-rose-300 shadow-xs'
-                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                        )}
-                      >
-                        <XCircle className="w-4 h-4" />
-                        <span>Reject</span>
-                      </button>
-                    </div>
-
-                    {/* Decision Reason / Review Notes */}
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                        {action === 'approve' ? 'Approval Notes (Optional)' : 'Rejection Reason (Mandatory)'}
-                      </label>
-                      <textarea
-                        rows={3}
-                        value={reason}
-                        onChange={(e) => setReason(e.target.value)}
-                        placeholder={
-                          action === 'approve'
-                            ? 'e.g. Audit verified. Attendance history and quota balance confirmed.'
-                            : 'e.g. Critical project sprint in progress. Reschedule required.'
-                        }
-                        className="w-full bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white text-xs rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-emerald-500 resize-none"
-                        required={action === 'reject'}
-                      />
-                    </div>
-
-                    {/* Action CTAs */}
-                    <div className="flex items-center justify-between pt-3 border-t border-slate-100 dark:border-slate-800">
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('audit')}
-                    className="px-3.5 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors cursor-pointer"
-                  >
-                    ← Back to Audit
-                  </button>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={onClose}
-                      disabled={isLoading}
-                      className="px-4 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors cursor-pointer"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={isLoading}
-                      className={cn(
-                        'px-5 py-2 text-xs font-semibold rounded-xl text-white shadow-xs transition-colors cursor-pointer disabled:opacity-50',
-                        action === 'approve'
-                          ? 'bg-emerald-600 hover:bg-emerald-700'
-                          : 'bg-rose-600 hover:bg-rose-700'
-                      )}
-                    >
-                      {isLoading
-                        ? 'Submitting...'
-                        : action === 'approve'
-                        ? isFinalStep
-                          ? 'Confirm Final Approval'
-                          : 'Approve & Advance to HR'
-                        : 'Confirm Rejection'}
-                    </button>
-                  </div>
-                </div>
-              </form>
-            </>
-          )}
-        </div>
-      )}
-        </div>
+        </footer>
       </div>
     </div>
   );

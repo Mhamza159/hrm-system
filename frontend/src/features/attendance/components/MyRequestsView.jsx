@@ -193,7 +193,10 @@ export const MyRequestsView = ({ onApplyWFH, onRequestCorrection }) => {
     }
 
     const approverName = item.decisionBy?.name || 'Authorized Manager';
-    const approverRole = (item.decisionBy?.role || item.decisionBy?.roles?.[0] || 'Approver').toUpperCase();
+    // roles may arrive unpopulated (ObjectIds) — show a role name only, never a raw database id
+    const rawRole = item.decisionBy?.role || item.decisionBy?.roles?.[0];
+    const roleName = typeof rawRole === 'object' ? rawRole?.name : rawRole;
+    const approverRole = roleName && !/^[a-f0-9]{24}$/i.test(String(roleName)) ? String(roleName) : null;
     const remarks = item.decisionNotes || item.decisionReason;
 
     return (
@@ -201,9 +204,11 @@ export const MyRequestsView = ({ onApplyWFH, onRequestCorrection }) => {
         <div className="flex items-center gap-1.5 text-slate-800 dark:text-slate-200 font-medium">
           <UserCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
           <span>{approverName}</span>
-          <span className="px-1.5 py-0.2 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 rounded text-[10px] font-semibold">
-            {approverRole}
-          </span>
+          {approverRole && (
+            <span className="px-1.5 py-0.5 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 rounded text-[10px] font-semibold">
+              {approverRole}
+            </span>
+          )}
         </div>
         <div className="text-[11px] text-slate-400 font-mono pl-5">
           {formatDateTime(item.decisionAt || item.updatedAt)}
@@ -237,7 +242,7 @@ export const MyRequestsView = ({ onApplyWFH, onRequestCorrection }) => {
             }}
             className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-all ${
               activeSubTab === 'wfh'
-                ? 'bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 shadow-xs'
+                ? 'bg-[#00C471] text-white shadow-sm'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
@@ -246,7 +251,7 @@ export const MyRequestsView = ({ onApplyWFH, onRequestCorrection }) => {
             <span
               className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
                 activeSubTab === 'wfh'
-                  ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                  ? 'bg-white/25 text-white'
                   : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
               }`}
             >
@@ -264,7 +269,7 @@ export const MyRequestsView = ({ onApplyWFH, onRequestCorrection }) => {
             }}
             className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-all ${
               activeSubTab === 'corrections'
-                ? 'bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 shadow-xs'
+                ? 'bg-[#00C471] text-white shadow-sm'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
@@ -273,7 +278,7 @@ export const MyRequestsView = ({ onApplyWFH, onRequestCorrection }) => {
             <span
               className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
                 activeSubTab === 'corrections'
-                  ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                  ? 'bg-white/25 text-white'
                   : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
               }`}
             >
@@ -333,15 +338,15 @@ export const MyRequestsView = ({ onApplyWFH, onRequestCorrection }) => {
               onClick={() => setStatusFilter(st.id)}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all border whitespace-nowrap shadow-2xs ${
                 statusFilter === st.id
-                  ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-slate-900 dark:border-white shadow-xs'
+                  ? 'bg-[#00C471] text-white border-[#00C471] shadow-sm'
                   : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800'
               }`}
             >
               <span>{st.label}</span>
               <span
-                className={`px-1.5 py-0.2 rounded-full text-[10px] ${
+                className={`px-1.5 py-0.5 rounded-full text-[10px] leading-none ${
                   statusFilter === st.id
-                    ? 'bg-white/20 dark:bg-slate-900/20 text-white dark:text-slate-900'
+                    ? 'bg-white/25 text-white'
                     : 'bg-slate-100 dark:bg-slate-800 text-slate-500'
                 }`}
               >

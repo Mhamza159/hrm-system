@@ -17,6 +17,7 @@ import {
   Calendar as CalendarIcon,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
   AlertTriangle,
   Users,
   Sparkles,
@@ -203,11 +204,10 @@ export function TeamLeaveCalendarPage() {
     <div className="space-y-6">
       {/* Page Header */}
       <PageHeader
-        title="Team Leave Calendar"
-        subtitle="Visual month schedule, gazetted holidays, and real-time team coverage conflict heatmap."
-        badge="Coverage Intelligence"
+        title="Leave Calendar"
+        subtitle="Who is away, holidays and staffing clashes."
         actions={
-          <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
+          <div className="flex items-center gap-2 flex-wrap">
             {/* Refresh Button */}
             <button
               type="button"
@@ -223,10 +223,12 @@ export function TeamLeaveCalendarPage() {
             {/* Department Filter (HR/Admin) */}
             {canFilterAllDepartments && (
               <div className="relative">
+                <Filter className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <select
                   value={selectedDeptId}
                   onChange={(e) => setSelectedDeptId(e.target.value)}
-                  className="appearance-none bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200 text-xs font-semibold rounded-xl pl-3 pr-8 h-9 hover:border-emerald-500 focus:outline-hidden focus:ring-2 focus:ring-emerald-500/20 shadow-xs transition-all cursor-pointer"
+                  aria-label="Filter by department"
+                  className="appearance-none bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200 text-xs font-semibold rounded-xl pl-8 pr-8 h-9 hover:border-emerald-500 focus:outline-hidden focus:ring-2 focus:ring-emerald-500/20 shadow-xs transition-all cursor-pointer"
                 >
                   <option value="">All Departments</option>
                   {departments.map((d) => (
@@ -235,32 +237,9 @@ export function TeamLeaveCalendarPage() {
                     </option>
                   ))}
                 </select>
-                <Filter className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               </div>
             )}
-
-            {/* Month Navigator */}
-            <div className="inline-flex items-center gap-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-1.5 h-9 rounded-xl shadow-xs">
-              <button
-                type="button"
-                onClick={handlePrevMonth}
-                aria-label="Previous Month"
-                className="p-1 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-              <span className="px-2 text-xs font-semibold text-slate-800 dark:text-slate-200 min-w-28 text-center">
-                {monthName}
-              </span>
-              <button
-                type="button"
-                onClick={handleNextMonth}
-                aria-label="Next Month"
-                className="p-1 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
-            </div>
 
             {/* Export Leave Report Button */}
             {(can('report.export', 'team') || can('report.export', 'all') || can('leave.view', 'all') || can('leave.view', 'team')) && (
@@ -278,35 +257,15 @@ export function TeamLeaveCalendarPage() {
       />
 
       {isLoading && !calendarData ? (
-
-
         <div className="py-4">
-
-
           <ScreenSkeleton
-
-
             variant="matrix"
-
-
             title="Team Leave & Coverage Heatmap"
-
-
             message="Calculating overlapping team absences, coverage conflicts, and gazetted holidays..."
-
-
           />
-
-
         </div>
-
-
       ) : (
-
-
         <>
-
-
           {/* Summary KPI Badges */}
       <section className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 flex items-center gap-3 shadow-xs">
@@ -360,8 +319,49 @@ export function TeamLeaveCalendarPage() {
       )}
 
       <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden shadow-xs">
+        {/* Calendar toolbar: month + navigation + legend */}
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 px-5 py-4 border-b border-slate-200 dark:border-slate-800">
+          <div className="flex items-center gap-3">
+            <h2 className="text-lg font-bold text-slate-900 dark:text-white min-w-40">{monthName}</h2>
+            <div className="inline-flex items-center gap-1">
+              <button
+                type="button"
+                onClick={handlePrevMonth}
+                aria-label="Previous month"
+                className="w-9 h-9 inline-flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600 transition-colors cursor-pointer"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setCurrentYear(today.getFullYear());
+                  setCurrentMonth(today.getMonth() + 1);
+                }}
+                className="h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-emerald-500 hover:text-emerald-600 transition-colors cursor-pointer"
+              >
+                Today
+              </button>
+              <button
+                type="button"
+                onClick={handleNextMonth}
+                aria-label="Next month"
+                className="w-9 h-9 inline-flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600 transition-colors cursor-pointer"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+          <ul className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] font-medium text-slate-600 dark:text-slate-400">
+            <li className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-sky-400" />Approved leave</li>
+            <li className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-amber-400" />Pending leave</li>
+            <li className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-emerald-500" />Public holiday</li>
+            <li className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-rose-500" />Too many off</li>
+          </ul>
+        </div>
+
         {/* Weekday Headers */}
-        <div className="grid grid-cols-7 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 text-center text-xs font-bold text-slate-500 dark:text-slate-400 py-3 uppercase tracking-wider">
+        <div className="grid grid-cols-7 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 text-center text-xs font-semibold text-slate-500 dark:text-slate-400 py-2.5">
           {WEEKDAYS.map((w, idx) => {
             const isOffDay = !activeWorkingDays.includes(WEEKDAY_FULL_NAMES[idx]);
             return (
@@ -478,7 +478,7 @@ export function TeamLeaveCalendarPage() {
             {/* Header with Avatar & Close */}
             <div className="flex items-start justify-between border-b border-slate-100 dark:border-slate-800 pb-4">
               <div className="flex items-center gap-3.5">
-                <div className="w-13 h-13 rounded-2xl bg-[#00C471]/15 text-[#00C471] border border-[#00C471]/30 flex items-center justify-center font-bold text-base shadow-xs">
+                <div className="w-12 h-12 shrink-0 rounded-2xl bg-[#00C471]/15 text-[#00C471] border border-[#00C471]/30 flex items-center justify-center font-bold text-base shadow-xs">
                   {profileModalLeave.employeeId?.name
                     ? profileModalLeave.employeeId.name
                         .split(' ')
@@ -542,7 +542,7 @@ export function TeamLeaveCalendarPage() {
                   <span>Designation:</span>
                 </span>
                 <span className="font-semibold text-slate-800 dark:text-slate-200">
-                  {profileModalLeave.employeeId?.designationId?.title || 'Associate Staff'}
+                  {profileModalLeave.employeeId?.designationId?.title || '—'}
                 </span>
               </div>
 
@@ -553,7 +553,7 @@ export function TeamLeaveCalendarPage() {
                   <span>Department:</span>
                 </span>
                 <span className="font-medium text-slate-800 dark:text-slate-200">
-                  {profileModalLeave.employeeId?.departmentId?.name || 'General Operations'}
+                  {profileModalLeave.employeeId?.departmentId?.name || '—'}
                 </span>
               </div>
             </div>
@@ -583,11 +583,11 @@ export function TeamLeaveCalendarPage() {
                     {profileModalLeave.startDate?.split('T')[0]} to {profileModalLeave.endDate?.split('T')[0]}
                   </span>
                 </div>
-                {profileModalLeave.duration && (
+                {profileModalLeave.days > 0 && (
                   <div className="flex justify-between">
                     <span>Duration:</span>
                     <span className="font-semibold text-slate-900 dark:text-white">
-                      {profileModalLeave.duration} day{profileModalLeave.duration > 1 ? 's' : ''}
+                      {profileModalLeave.days} day{profileModalLeave.days > 1 ? 's' : ''}
                     </span>
                   </div>
                 )}

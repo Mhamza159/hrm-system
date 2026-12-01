@@ -9,9 +9,12 @@
 import { useAbility } from '../lib/ability.js';
 import { useSelector } from 'react-redux';
 
+const SCOPE_RANK = { own: 1, team: 2, department: 3, all: 4 };
+
 export const usePermission = () => {
   const ability = useAbility();
   const user = useSelector((state) => state.auth?.user);
+  const statePermissions = useSelector((state) => state.auth?.permissions);
 
   const isSuperAdmin = user?.roles?.some((r) =>
     typeof r === 'string' ? r === 'Super Admin' : r?.name === 'Super Admin'
@@ -47,10 +50,29 @@ export const usePermission = () => {
     return !can(action, subject, field);
   };
 
+  // can() ignores scope (CASL rules carry none). canScope() checks the granted scope, mirroring the
+  // backend's checkPermission(action, scope): e.g. canScope('leave.settings', 'all') is false for an 'own' grant.
+  const canScope = (action, minScope = 'all') => {
+    if (isSuperAdmin) return true;
+    const rules = [
+      ...(Array.isArray(statePermissions) ? statePermissions : []),
+      ...(Array.isArray(user?.permissions) ? user.permissions : []),
+      ...(Array.isArray(user?.effectivePermissions) ? user.effectivePermissions : []),
+      ...(user?.roles || []).flatMap((r) => (typeof r === 'object' && Array.isArray(r?.permissions) ? r.permissions : []))
+    ];
+    const need = SCOPE_RANK[minScope] || SCOPE_RANK.all;
+    return rules.some(
+      (r) =>
+        (r?.action === action || (r?.action === 'manage' && (!r.subject || r.subject === 'all'))) &&
+        (SCOPE_RANK[r.scope || 'all'] || 0) >= need
+    );
+  };
+
   return {
     ability,
     can,
     canAll,
+    canScope,
     cannot,
     isSuperAdmin
   };

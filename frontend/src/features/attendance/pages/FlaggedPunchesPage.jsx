@@ -13,15 +13,17 @@ import {
   XCircle,
   Clock,
   MapPin,
-  Search,
-  Filter,
   Check,
   X,
-  User,
   ShieldAlert,
-  RefreshCw
+  RefreshCw,
+  Camera,
+  ChevronLeft,
+  ChevronRight
 } from 'lucide-react';
 import { ScreenSkeleton } from '../../../components/common/ScreenSkeleton.jsx';
+import { PersonAvatar } from '../../../components/common/Person.jsx';
+import { useModalDismiss } from '../../../hooks/useModalDismiss.js';
 import {
   useGetFlaggedPunchesQuery,
   useReviewFlaggedPunchMutation
@@ -56,6 +58,7 @@ export const FlaggedPunchesPage = () => {
     setSelectedPunch(null);
     setComments('');
   };
+  useModalDismiss(Boolean(selectedPunch), handleCloseReview);
 
   const handleSubmitReview = async (e) => {
     e.preventDefault();
@@ -91,6 +94,8 @@ export const FlaggedPunchesPage = () => {
         return { label: 'Low GPS Accuracy', color: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800' };
       case 'mock_gps':
         return { label: 'Mock GPS Spoof', color: 'bg-red-100 text-red-800 border-red-300 dark:bg-red-950/60 dark:text-red-300 dark:border-red-800' };
+      case 'face_match_failed':
+        return { label: 'Face Match Failed', color: 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/50 dark:text-purple-300 dark:border-purple-800' };
       default:
         return { label: reason || 'Flagged Punch', color: 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700' };
     }
@@ -128,7 +133,7 @@ export const FlaggedPunchesPage = () => {
         </div>
         {p.location?.accuracy && (
           <div className="text-[10px] text-slate-400">
-            Accuracy: ±${Math.round(p.location.accuracy)}m
+            Accuracy: ±{Math.round(p.location.accuracy)}m
           </div>
         )}
       </>
@@ -155,7 +160,7 @@ export const FlaggedPunchesPage = () => {
             type="button"
             onClick={() => refetch()}
             disabled={isFetching}
-            className="px-3.5 py-1.5 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:text-emerald-600 dark:hover:text-emerald-400 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-semibold flex items-center gap-2 shadow-xs transition active:scale-95 disabled:opacity-50 cursor-pointer"
+            className="h-9 px-3.5 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:text-emerald-600 dark:hover:text-emerald-400 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-semibold flex items-center gap-2 shadow-xs transition active:scale-95 disabled:opacity-50 cursor-pointer"
             title="Reload flagged punches"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isFetching ? 'animate-spin text-emerald-500' : ''}`} />
@@ -175,10 +180,10 @@ export const FlaggedPunchesPage = () => {
                 setStatusFilter(tab.id);
                 setPage(1);
               }}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+              className={`h-8 px-3 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
                 statusFilter === tab.id
-                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  ? 'bg-[#00C471] text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-white/60 dark:hover:bg-slate-900/60'
               }`}
             >
               {tab.label}
@@ -230,9 +235,7 @@ export const FlaggedPunchesPage = () => {
                     <tr key={p._id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/30 transition-colors">
                       <td className="py-3.5 px-4 font-medium">
                         <div className="flex items-center gap-2.5">
-                          <div className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center font-bold text-slate-600 dark:text-slate-300 text-xs">
-                            {p.employeeId?.name ? p.employeeId.name.charAt(0) : 'E'}
-                          </div>
+                          <PersonAvatar name={p.employeeId?.name} src={p.employeeId?.avatar} size="sm" />
                           <div>
                             <div className="text-slate-900 dark:text-white font-semibold">
                               {p.employeeId?.name || 'Employee'}
@@ -257,19 +260,7 @@ export const FlaggedPunchesPage = () => {
                           {reasonMeta.label}
                         </span>
                       </td>
-                      <td className="py-3.5 px-4">
-                        <div className="flex items-center gap-1 font-mono">
-                          <MapPin className="w-3 h-3 text-rose-500" />
-                          <span>
-                            {p.distanceFromOfficeMeters ? `${Math.round(p.distanceFromOfficeMeters)}m from office` : 'N/A'}
-                          </span>
-                        </div>
-                        {p.location?.accuracy && (
-                          <div className="text-[10px] text-slate-400">
-                            Accuracy: ±{Math.round(p.location.accuracy)}m
-                          </div>
-                        )}
-                      </td>
+                      <td className="py-3.5 px-4">{renderPunchMetrics(p)}</td>
                       <td className="py-3.5 px-4">
                         {isResolved ? (
                           <div className="space-y-0.5">
@@ -285,7 +276,7 @@ export const FlaggedPunchesPage = () => {
                               ) : (
                                 <X className="w-3 h-3" />
                               )}
-                              {p.flagResolution?.decision?.toUpperCase()}
+                              {p.flagResolution?.decision === 'approved' ? 'Approved' : 'Rejected'}
                             </span>
                             {p.flagResolution?.comments && (
                               <div className="text-[11px] text-slate-500 truncate max-w-xs">
@@ -303,7 +294,7 @@ export const FlaggedPunchesPage = () => {
                         {!isResolved ? (
                           <button
                             onClick={() => handleOpenReview(p)}
-                            className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-lg text-xs transition-colors cursor-pointer"
+                            className="h-8 px-3.5 bg-[#00C471] hover:bg-[#049856] text-white font-semibold rounded-xl text-xs shadow-sm transition-colors cursor-pointer"
                           >
                             Review
                           </button>
@@ -329,16 +320,16 @@ export const FlaggedPunchesPage = () => {
               <button
                 disabled={page <= 1}
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
-                className="px-3 py-1 border rounded-lg disabled:opacity-40"
+                className="h-8 px-3 inline-flex items-center gap-1 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
               >
-                Previous
+                <ChevronLeft className="w-3.5 h-3.5" /> Previous
               </button>
               <button
                 disabled={page >= meta.totalPages}
                 onClick={() => setPage((p) => p + 1)}
-                className="px-3 py-1 border rounded-lg disabled:opacity-40"
+                className="h-8 px-3 inline-flex items-center gap-1 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
               >
-                Next
+                Next <ChevronRight className="w-3.5 h-3.5" />
               </button>
             </div>
           </div>
@@ -347,8 +338,8 @@ export const FlaggedPunchesPage = () => {
 
       {/* Review Modal */}
       {selectedPunch && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/15 backdrop-blur-xs p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800 space-y-4">
+        <div role="dialog" aria-modal="true" onClick={handleCloseReview} className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/40 backdrop-blur-sm p-4">
+          <div onClick={(e) => e.stopPropagation()} className="bg-white dark:bg-slate-900 rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-[#EAECF0] dark:border-slate-800 space-y-4">
             <div className="flex items-center justify-between border-b pb-3 border-slate-100 dark:border-slate-800">
               <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
                 <AlertTriangle className="w-5 h-5 text-amber-500" />
@@ -356,7 +347,8 @@ export const FlaggedPunchesPage = () => {
               </h3>
               <button
                 onClick={handleCloseReview}
-                className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                aria-label="Close"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -438,7 +430,7 @@ export const FlaggedPunchesPage = () => {
                   placeholder="Provide detailed justification for approving or rejecting this flagged punch..."
                   value={comments}
                   onChange={(e) => setComments(e.target.value)}
-                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-blue-500"
+                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500"
                 />
                 <span className="text-[10px] text-slate-400">Minimum 5 characters required.</span>
               </div>
@@ -447,16 +439,18 @@ export const FlaggedPunchesPage = () => {
                 <button
                   type="button"
                   onClick={handleCloseReview}
-                  className="px-4 py-2 text-xs font-medium text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl"
+                  className="h-9 px-4 text-xs font-semibold text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-xl cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={isSubmitting || comments.trim().length < 5}
-                  className="px-5 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 rounded-xl shadow-sm cursor-pointer"
+                  className={`h-9 px-5 text-xs font-semibold text-white disabled:opacity-50 disabled:cursor-not-allowed rounded-xl shadow-sm cursor-pointer transition-colors ${
+                    decision === 'rejected' ? 'bg-rose-600 hover:bg-rose-700' : 'bg-[#00C471] hover:bg-[#049856]'
+                  }`}
                 >
-                  {isSubmitting ? 'Saving...' : 'Confirm Resolution'}
+                  {isSubmitting ? 'Saving...' : decision === 'rejected' ? 'Reject & Mark Absent' : 'Approve & Regularize'}
                 </button>
               </div>
             </form>

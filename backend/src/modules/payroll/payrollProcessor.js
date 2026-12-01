@@ -196,6 +196,7 @@ export async function executeBatchPayrollCalculation({ month, year, actor }) {
       // Link encashment to this payroll run
       enc.payrollRunId = payrollRun._id;
       enc.status = 'processed';
+      enc.paymentStatus = 'in_payroll';
       await enc.save();
     }
 

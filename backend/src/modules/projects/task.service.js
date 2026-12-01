@@ -19,6 +19,7 @@ import { Employee } from '../../models/employee.model.js';
 import { Team } from '../../models/team.model.js';
 import { Timesheet } from '../../models/timesheet.model.js';
 import { ApiError } from '../../utils/ApiError.js';
+import { isUserSuperAdmin } from '../../utils/hrApprovalGuard.js';
 import { recordAuditLog } from '../../services/audit.service.js';
 import { broadcastCacheInvalidation } from '../../services/socket.service.js';
 import { recalculateProjectProgress } from './project.service.js';
@@ -703,7 +704,8 @@ export const decideTaskReview = async ({ id, decision, notes, user, ipAddress, u
   if (!task) throw new ApiError(404, 'Task not found');
 
   const previousStatus = task.status;
-  const isSuperAdmin = user?.roles?.includes('Super Admin') || user?.isSuperAdmin;
+  // roles arrive populated ({ name }) from authenticate, so a plain includes('Super Admin') never matched
+  const isSuperAdmin = isUserSuperAdmin(user) || user?.isSuperAdmin;
 
   // 1. Self-approval verification
   const actorEmployee = await Employee.findOne({ userId: user._id });

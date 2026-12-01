@@ -302,7 +302,7 @@ describe('Phase 40 E2E — Face Enrollment, HR Notifications & WFH Workflow Fixe
       const hrNotif = notifications.find((n) => n.userId.toString() === hrUser._id.toString());
       expect(hrNotif.body).toContain('Zainab Qasim');
       expect(hrNotif.body).toContain('EMP-040');
-      expect(hrNotif.link).toBe('/attendance/face-enrollments');
+      expect(hrNotif.link).toBe('/attendance/face/enrollments');
     });
 
     it('2.2 Blocks duplicate biometric collision and does not dispatch notification on collision', async () => {

@@ -175,7 +175,7 @@ export default function App() {
         <Route
           path="/attendance/kiosks/:id/display"
           element={
-            <ProtectedRoute>
+            <ProtectedRoute requiredPermission="attendance.kiosk.manage">
               <KioskQrPage />
             </ProtectedRoute>
           }
@@ -534,7 +534,7 @@ export default function App() {
           <Route
             path="leaves/encashment"
             element={
-              <ProtectedRoute requiredPermission="leave.view">
+              <ProtectedRoute requiredPermission="leave.encash">
                 <EncashmentPage />
               </ProtectedRoute>
             }

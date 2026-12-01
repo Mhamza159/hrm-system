@@ -273,7 +273,7 @@ describe('Module M13 — Security, Hardening & Adversarial Stress Tests', () => 
       const qrRes = await request(app)
         .get('/api/v1/attendance/qr/current')
         .query({ kioskId: testKiosk._id.toString() })
-        .set('Authorization', `Bearer ${employeeToken}`);
+        .set('Authorization', `Bearer ${superAdminToken}`);
       expect(qrRes.status).toBe(200);
       expect(qrRes.body.data.kiosk.secretKey).toBeUndefined();
     });
@@ -283,7 +283,7 @@ describe('Module M13 — Security, Hardening & Adversarial Stress Tests', () => 
       const qrRes = await request(app)
         .get('/api/v1/attendance/qr/current')
         .query({ kioskId: testKiosk._id.toString() })
-        .set('Authorization', `Bearer ${employeeToken}`);
+        .set('Authorization', `Bearer ${superAdminToken}`);
       expect(qrRes.status).toBe(200);
       const validToken = qrRes.body.data.token;
 
@@ -336,7 +336,7 @@ describe('Module M13 — Security, Hardening & Adversarial Stress Tests', () => 
       const qrRes = await request(app)
         .get('/api/v1/attendance/qr/current')
         .query({ kioskId: testKiosk._id.toString() })
-        .set('Authorization', `Bearer ${employeeToken}`);
+        .set('Authorization', `Bearer ${superAdminToken}`);
       expect(qrRes.status).toBe(200);
       const validToken = qrRes.body.data.token;
 
@@ -365,7 +365,7 @@ describe('Module M13 — Security, Hardening & Adversarial Stress Tests', () => 
       const qrRes = await request(app)
         .get('/api/v1/attendance/qr/current')
         .query({ kioskId: testKiosk._id.toString() })
-        .set('Authorization', `Bearer ${secondEmployeeToken}`);
+        .set('Authorization', `Bearer ${superAdminToken}`);
       expect(qrRes.status).toBe(200);
       const validToken = qrRes.body.data.token;
 
@@ -450,7 +450,7 @@ describe('Module M13 — Security, Hardening & Adversarial Stress Tests', () => 
       const qrRes = await request(app)
         .get('/api/v1/attendance/qr/current')
         .query({ kioskId: testKiosk._id.toString() })
-        .set('Authorization', `Bearer ${racerToken}`);
+        .set('Authorization', `Bearer ${superAdminToken}`);
       expect(qrRes.status).toBe(200);
       const validToken = qrRes.body.data.token;
 

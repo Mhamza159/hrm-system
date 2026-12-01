@@ -393,8 +393,13 @@ export async function decideLoan(id, decisionData, actor, { ip, userAgent } = {}
   await assertSuperAdminIfApplicantIsHR(loan.employeeId, actor, 'loan application');
   const isHrApplicant = await isApplicantHR(loan.employeeId);
 
+  // Super Admin's own request needs nobody else's approval: they decide it directly from any pending stage
+  const isOwnRequest =
+    String(actor?.employeeId?._id || actor?.employeeId || '') === String(loan.employeeId?._id || loan.employeeId || '');
+  const isSuperAdminSelf = isSuperAdminActor && isOwnRequest && ['pending_recommendation', 'pending_hr', 'pending_admin'].includes(loan.status);
+
   // When applicant is HR, Super Admin can directly approve or reject from any stage
-  if (isHrApplicant && isSuperAdminActor && (loan.status === 'pending_recommendation' || loan.status === 'pending_hr')) {
+  if (isSuperAdminSelf || (isHrApplicant && isSuperAdminActor && (loan.status === 'pending_recommendation' || loan.status === 'pending_hr'))) {
     const sanitized = (comments || '').replace(/<[^>]*>?/gm, '').trim();
     if (decision === 'approve') {
       loan.status = 'active';
@@ -424,7 +429,7 @@ export async function decideLoan(id, decisionData, actor, { ip, userAgent } = {}
   // Separation of duties: Applicant cannot recommend or approve their own loan
   const actorEmpId = (actor?.employeeId?._id || actor?.employeeId)?.toString();
   const applicantEmpId = (loan.employeeId?._id || loan.employeeId)?.toString();
-  if (applicantEmpId && actorEmpId && applicantEmpId === actorEmpId) {
+  if (!isSuperAdminActor && applicantEmpId && actorEmpId && applicantEmpId === actorEmpId) {
     throw new ApiError(403, 'Separation of duties: You cannot approve or recommend your own loan application');
   }
 

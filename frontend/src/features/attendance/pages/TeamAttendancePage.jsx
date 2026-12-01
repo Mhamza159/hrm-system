@@ -64,6 +64,7 @@ import { WFHReviewModal } from '../components/WFHReviewModal.jsx';
 import { getSocket } from '../../notifications/hooks/useSocket.js';
 import { usePermission } from '../../../hooks/usePermission.js';
 import { useSearchParams } from 'react-router-dom';
+import { BackButton } from '../../../components/common/BackButton.jsx';
 
 export const TeamAttendancePage = () => {
   const { can } = usePermission();
@@ -325,6 +326,8 @@ export const TeamAttendancePage = () => {
 
   return (
     <div className="space-y-6">
+      {/* Reached from My Attendance → "Employee Wise"; returns there (or to My Attendance when opened directly) */}
+      <BackButton fallback="/attendance/my" />
       {/* Page Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-center gap-3">
@@ -747,23 +750,11 @@ export const TeamAttendancePage = () => {
                       </div>
                     </div>
 
-                    {/* Footer / Edit Punch Action */}
-                    <div className="flex items-center justify-between pt-3 mt-3 border-t border-slate-100 dark:border-slate-800 text-xs h-9">
-                      <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium truncate max-w-[150px]">
-                        Shift: {emp.shift?.name || 'Standard'}
+                    {/* Footer */}
+                    <div className="flex items-center pt-3 mt-3 border-t border-slate-100 dark:border-slate-800 text-xs h-9">
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium truncate" title={emp.shift?.name || ''}>
+                        Shift: {emp.shift?.name || 'Not assigned'}
                       </span>
-                      {can('attendance.edit') && (
-                        <button
-                          onClick={() => {
-                            setSelectedAttendanceForEdit(att);
-                            setEditModalOpen(true);
-                          }}
-                          className="px-2.5 py-1 text-xs font-semibold text-emerald-600 dark:text-emerald-400 hover:text-emerald-700 dark:hover:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 rounded-lg transition-colors flex items-center gap-1.5"
-                        >
-                          <Edit className="w-3.5 h-3.5" />
-                          <span>Edit Punch</span>
-                        </button>
-                      )}
                     </div>
                   </div>
                 );
@@ -1806,19 +1797,20 @@ export const TeamAttendancePage = () => {
                             const dateKey = `${historyYear}-${String(historyMonthNum).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
                             const rec = item.records?.[dateKey];
 
-                            const checkInTime = rec?.checkIn
-                              ? new Date(rec.checkIn).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })
-                              : '--';
-                            const checkOutTime = rec?.checkOut
-                              ? new Date(rec.checkOut).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })
-                              : '--';
+                            // 68px cells: 24h "HH:mm" stacked on two lines fits; "12:19 PM  05:07 PM" side by side overflowed
+                            const fmt = (d, opts) => new Date(d).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Karachi', ...opts });
+                            const checkInTime = rec?.checkIn ? fmt(rec.checkIn, { hour12: false }) : '--';
+                            const checkOutTime = rec?.checkOut ? fmt(rec.checkOut, { hour12: false }) : '--';
+                            const cellTitle = rec?.checkIn || rec?.checkOut
+                              ? `In ${rec?.checkIn ? fmt(rec.checkIn, { hour12: true }) : '—'} · Out ${rec?.checkOut ? fmt(rec.checkOut, { hour12: true }) : '—'}`
+                              : undefined;
 
                             return (
                               <td
                                 key={dateKey}
                                 className="py-2 px-1 min-w-[68px] max-w-[68px] text-center border-r border-slate-100 dark:border-slate-800/60 align-middle"
                               >
-                                <div className="w-full h-[62px] rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 p-1 flex flex-col justify-between items-center transition-all hover:border-slate-300 dark:hover:border-slate-700">
+                                <div title={cellTitle} className="w-full h-[62px] overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 p-1 flex flex-col justify-between items-center transition-all hover:border-slate-300 dark:hover:border-slate-700">
                                   {rec?.isWeeklyOff && !rec?.checkIn && rec?.status !== 'present' ? (
                                     <div className="h-full flex items-center justify-center">
                                       <span className="px-2 py-0.5 rounded-md text-[10px] font-bold text-orange-600 dark:text-orange-300 border border-orange-300/80 dark:border-orange-800/60 bg-orange-50/70 dark:bg-orange-950/30">
@@ -1831,11 +1823,11 @@ export const TeamAttendancePage = () => {
                                     </div>
                                   ) : rec?.status === 'present' ? (
                                     <>
-                                      <div className="w-full flex items-center justify-between text-[9px] font-mono px-0.5">
-                                        <span className="text-emerald-600 font-bold">▲ {checkInTime}</span>
-                                        <span className="text-rose-600 font-bold">▼ {checkOutTime}</span>
+                                      <div className="w-full flex flex-col items-center text-[9px] font-mono leading-[11px] tabular-nums">
+                                        <span className="text-emerald-600 font-bold whitespace-nowrap">▲ {checkInTime}</span>
+                                        <span className="text-rose-600 font-bold whitespace-nowrap">▼ {checkOutTime}</span>
                                       </div>
-                                      <span className={`text-[10px] font-semibold flex items-center gap-0.5 leading-none ${
+                                      <span className={`text-[10px] font-semibold flex items-center gap-0.5 leading-none whitespace-nowrap ${
                                         rec?.flags?.includes('rest_day_work') || (rec?.isWeeklyOff && rec?.checkIn)
                                           ? 'text-amber-600 dark:text-amber-400 font-bold'
                                           : rec?.flags?.includes('wfh') || rec?.source === 'wfh'
@@ -1851,22 +1843,22 @@ export const TeamAttendancePage = () => {
                                     </>
                                   ) : rec?.status === 'late' || rec?.isLate ? (
                                     <>
-                                      <div className="w-full flex items-center justify-between text-[9px] font-mono px-0.5">
-                                        <span className="text-amber-600 font-bold">▲ {checkInTime}</span>
-                                        <span className="text-rose-600 font-bold">▼ {checkOutTime}</span>
+                                      <div className="w-full flex flex-col items-center text-[9px] font-mono leading-[11px] tabular-nums">
+                                        <span className="text-amber-600 font-bold whitespace-nowrap">▲ {checkInTime}</span>
+                                        <span className="text-rose-600 font-bold whitespace-nowrap">▼ {checkOutTime}</span>
                                       </div>
-                                      <span className="text-[10px] font-semibold text-amber-600 flex items-center gap-0.5 leading-none">
+                                      <span className="text-[10px] font-semibold text-amber-600 flex items-center gap-0.5 leading-none whitespace-nowrap">
                                         ⏰ Late
                                       </span>
                                     </>
                                   ) : rec?.status === 'half_day' ? (
                                     <>
-                                      <div className="w-full flex items-center justify-between text-[9px] font-mono px-0.5">
-                                        <span className="text-purple-600 font-bold">▲ {checkInTime}</span>
-                                        <span className="text-rose-600 font-bold">▼ {checkOutTime}</span>
+                                      <div className="w-full flex flex-col items-center text-[9px] font-mono leading-[11px] tabular-nums">
+                                        <span className="text-purple-600 font-bold whitespace-nowrap">▲ {checkInTime}</span>
+                                        <span className="text-rose-600 font-bold whitespace-nowrap">▼ {checkOutTime}</span>
                                       </div>
-                                      <span className="text-[10px] font-semibold text-purple-600 flex items-center gap-0.5 leading-none">
-                                        ½ Half Day
+                                      <span className="text-[10px] font-semibold text-purple-600 flex items-center gap-0.5 leading-none whitespace-nowrap">
+                                        ½ Day
                                       </span>
                                     </>
                                   ) : rec?.status === 'on_leave' || rec?.status === 'holiday' ? (
@@ -1877,11 +1869,11 @@ export const TeamAttendancePage = () => {
                                     </div>
                                   ) : (
                                     <>
-                                      <div className="w-full flex items-center justify-between text-[9px] font-mono px-0.5 text-slate-400">
+                                      <div className="w-full flex flex-col items-center text-[9px] font-mono leading-[11px] text-slate-400">
                                         <span className="text-emerald-600/40 font-bold">▲ --</span>
                                         <span className="text-rose-500/40 font-bold">▼ --</span>
                                       </div>
-                                      <span className="text-[10px] font-semibold text-rose-500 flex items-center gap-0.5 leading-none">
+                                      <span className="text-[10px] font-semibold text-rose-500 flex items-center gap-0.5 leading-none whitespace-nowrap">
                                         ✕ Absent
                                       </span>
                                     </>

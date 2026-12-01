@@ -212,4 +212,13 @@ attendanceSchema.index({ shiftId: 1, date: 1 });
 attendanceSchema.index({ status: 1 });
 attendanceSchema.index({ isFlagged: 1, flagResolved: 1 });
 
+// An overtime approval covers the minutes that were reviewed. If those minutes change later
+// (punch correction, HR edit), the approval lapses so payroll never pays unreviewed overtime.
+attendanceSchema.pre('save', function resetStaleOvertimeApproval(next) {
+  if (!this.isNew && this.isModified('overtimeMinutes') && !this.isModified('overtimeApproved') && this.overtimeApproved) {
+    this.overtimeApproved = false;
+  }
+  next();
+});
+
 export const Attendance = mongoose.model('Attendance', attendanceSchema);

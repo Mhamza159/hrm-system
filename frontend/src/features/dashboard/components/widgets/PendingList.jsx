@@ -47,8 +47,11 @@ export function PendingList({ leaves = [], corrections = [], wfh = [], onRefresh
       startDate: item.startDate,
       endDate: item.endDate,
       days: item.totalDays || item.days || 1,
-      reason: item.reason || 'Pending Leave Review',
-      approvalChain: item.approvalChain || []
+      reason: item.reason || '',
+      approvalChain: item.approvalChain || [],
+      createdAt: item.createdAt,
+      // Status/steps/canDecide are re-read from the server inside the modal (audit endpoint)
+      status: 'pending'
     };
     setSelectedLeave(leaveDoc);
     setIsLeaveModalOpen(true);

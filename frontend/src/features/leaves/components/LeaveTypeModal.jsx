@@ -1,36 +1,67 @@
 /**
  * @file LeaveTypeModal.jsx
- * @description Modal dialog for adding or editing company leave types.
- * 
- * SPECIFICATION:
- * - Module: M6 Leave & Holidays (BUILD-GUIDE Section 11 · Row 6.1)
- * - Theme: ELVARA Emerald Design System (100% Light & Dark Mode Compatible)
+ * @description Add / edit a leave type. Taking a type out of use is done with Archive on the list,
+ * not from this form, so a type is either active or archived (no third state).
  */
 
 import React, { useState, useEffect } from 'react';
-import { X, Calendar, AlertCircle, Shield, FileText, CheckCircle2 } from 'lucide-react';
-import {
-  useCreateLeaveTypeMutation,
-  useUpdateLeaveTypeMutation
-} from '../leavesApi.js';
+import { X, Layers, AlertCircle, Loader2, Paperclip } from 'lucide-react';
+import { toast } from 'sonner';
+import { useCreateLeaveTypeMutation, useUpdateLeaveTypeMutation } from '../leavesApi.js';
 import { cn } from '../../../lib/utils.js';
+
+const EMPTY = {
+  name: '',
+  code: '',
+  description: '',
+  daysPerYear: 14,
+  isPaid: true,
+  carryForwardMax: 0,
+  requiresAttachment: false,
+  minDaysForAttachment: 3,
+  genderConstraint: 'any'
+};
+
+const fieldCls =
+  'w-full px-3.5 py-2.5 text-sm bg-white dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-colors';
+
+function Segmented({ value, onChange, options, label }) {
+  return (
+    <div role="radiogroup" aria-label={label} className="grid gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800" style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}>
+      {options.map((o) => (
+        <button
+          key={String(o.value)}
+          type="button"
+          role="radio"
+          aria-checked={value === o.value}
+          onClick={() => onChange(o.value)}
+          className={cn(
+            'h-8 rounded-lg text-xs font-semibold transition-colors cursor-pointer',
+            value === o.value ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs' : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+          )}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function Section({ title, hint, children }) {
+  return (
+    <section className="space-y-3">
+      <div>
+        <h3 className="text-xs font-bold text-slate-900 dark:text-white">{title}</h3>
+        {hint && <p className="text-[11px] text-slate-500 dark:text-slate-400">{hint}</p>}
+      </div>
+      {children}
+    </section>
+  );
+}
 
 export function LeaveTypeModal({ isOpen, onClose, leaveType }) {
   const isEditMode = Boolean(leaveType);
-
-  const [formData, setFormData] = useState({
-    name: '',
-    code: '',
-    description: '',
-    daysPerYear: 14,
-    isPaid: true,
-    carryForwardMax: 0,
-    requiresAttachment: false,
-    minDaysForAttachment: 3,
-    genderConstraint: 'any',
-    isActive: true
-  });
-
+  const [form, setForm] = useState(EMPTY);
   const [errorMessage, setErrorMessage] = useState('');
 
   const [createLeaveType, { isLoading: isCreating }] = useCreateLeaveTypeMutation();
@@ -38,273 +69,264 @@ export function LeaveTypeModal({ isOpen, onClose, leaveType }) {
   const isSubmitting = isCreating || isUpdating;
 
   useEffect(() => {
-    if (leaveType) {
-      setFormData({
-        name: leaveType.name || '',
-        code: leaveType.code || '',
-        description: leaveType.description || '',
-        daysPerYear: leaveType.daysPerYear ?? 14,
-        isPaid: leaveType.isPaid ?? true,
-        carryForwardMax: leaveType.carryForwardMax ?? 0,
-        requiresAttachment: leaveType.requiresAttachment ?? false,
-        minDaysForAttachment: leaveType.minDaysForAttachment ?? 3,
-        genderConstraint: leaveType.genderConstraint || 'any',
-        isActive: leaveType.isActive ?? true
-      });
-    } else {
-      setFormData({
-        name: '',
-        code: '',
-        description: '',
-        daysPerYear: 14,
-        isPaid: true,
-        carryForwardMax: 0,
-        requiresAttachment: false,
-        minDaysForAttachment: 3,
-        genderConstraint: 'any',
-        isActive: true
-      });
-    }
+    setForm(
+      leaveType
+        ? {
+            name: leaveType.name || '',
+            code: leaveType.code || '',
+            description: leaveType.description || '',
+            daysPerYear: leaveType.daysPerYear ?? 14,
+            isPaid: leaveType.isPaid ?? true,
+            carryForwardMax: leaveType.carryForwardMax ?? 0,
+            requiresAttachment: leaveType.requiresAttachment ?? false,
+            minDaysForAttachment: leaveType.minDaysForAttachment ?? 3,
+            genderConstraint: leaveType.genderConstraint || 'any'
+          }
+        : EMPTY
+    );
     setErrorMessage('');
   }, [leaveType, isOpen]);
 
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    document.body.style.overflow = 'hidden';
+    const onKey = (e) => e.key === 'Escape' && !isSubmitting && onClose();
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = '';
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [isOpen, isSubmitting, onClose]);
+
   if (!isOpen) return null;
+
+  const set = (patch) => setForm((f) => ({ ...f, ...patch }));
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setErrorMessage('');
+    const name = form.name.trim();
+    const code = form.code.trim();
+    const days = Number(form.daysPerYear);
+    const carry = Number(form.carryForwardMax);
+    if (name.length < 2) return setErrorMessage('Give the leave type a name (at least 2 characters).');
+    if (code.length < 2) return setErrorMessage('The code needs at least 2 characters, e.g. ANNUAL.');
+    if (!Number.isFinite(days) || days < 0 || days > 365) return setErrorMessage('Days per year must be between 0 and 365.');
+    if (!Number.isFinite(carry) || carry < 0 || carry > 100) return setErrorMessage('Carry forward must be between 0 and 100 days.');
 
+    const body = {
+      ...form,
+      name,
+      code,
+      description: form.description.trim(),
+      daysPerYear: days,
+      carryForwardMax: carry,
+      minDaysForAttachment: Number(form.minDaysForAttachment) || 1
+    };
     try {
       if (isEditMode) {
-        await updateLeaveType({
-          id: leaveType._id,
-          ...formData,
-          daysPerYear: Number(formData.daysPerYear),
-          carryForwardMax: Number(formData.carryForwardMax),
-          minDaysForAttachment: Number(formData.minDaysForAttachment)
-        }).unwrap();
+        await updateLeaveType({ id: leaveType._id, ...body }).unwrap();
+        toast.success(`'${name}' updated. Employee balances were refreshed.`);
       } else {
-        await createLeaveType({
-          ...formData,
-          daysPerYear: Number(formData.daysPerYear),
-          carryForwardMax: Number(formData.carryForwardMax),
-          minDaysForAttachment: Number(formData.minDaysForAttachment)
-        }).unwrap();
+        await createLeaveType(body).unwrap();
+        toast.success(`'${name}' added. Eligible employees now have ${days} day(s) for it.`);
       }
       onClose();
     } catch (err) {
-      setErrorMessage(err?.data?.message || err?.message || 'Failed to save leave type');
+      setErrorMessage(err?.data?.message || err?.message || 'Could not save the leave type.');
     }
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/15 backdrop-blur-xs animate-in fade-in duration-150">
-      <div className="relative w-full max-w-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl overflow-hidden text-slate-900 dark:text-slate-100 flex flex-col max-h-[90vh]">
-        {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4.5 border-b border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800/60 flex items-center justify-center shrink-0">
-              <Calendar className="w-5 h-5" />
-            </div>
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="leave-type-modal-title"
+      onClick={() => !isSubmitting && onClose()}
+      className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-6 bg-slate-900/40 backdrop-blur-sm animate-in fade-in duration-150"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-xl max-h-[calc(100vh-1.5rem)] sm:max-h-[calc(100vh-3rem)] flex flex-col rounded-2xl border border-[#EAECF0] dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150"
+      >
+        <header className="flex items-start justify-between gap-4 px-6 pt-5 pb-4 border-b border-slate-100 dark:border-slate-800">
+          <div className="flex items-start gap-3">
+            <span className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 text-[#00C471] flex items-center justify-center shrink-0">
+              <Layers className="w-5 h-5" />
+            </span>
             <div>
-              <h2 className="text-base font-bold text-slate-900 dark:text-white tracking-tight">
-                {isEditMode ? 'Edit Leave Category Policy' : 'Create New Leave Category'}
+              <h2 id="leave-type-modal-title" className="text-base font-bold text-slate-900 dark:text-white">
+                {isEditMode ? `Edit ${leaveType.name}` : 'Add a leave type'}
               </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Configure annual quotas, carry-forward caps, and medical rules
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Saving updates every eligible employee’s balance for this year.
               </p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+            disabled={isSubmitting}
+            aria-label="Close"
+            className="p-2 -mr-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-50"
           >
             <X className="w-5 h-5" />
           </button>
-        </div>
+        </header>
 
-        {/* Form Body */}
-        <form onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto">
-          {errorMessage && (
-            <div className="flex items-center gap-2 p-3 text-xs text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 rounded-xl">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>{errorMessage}</span>
-            </div>
-          )}
-
-          {/* Name & Code */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                Leave Category Name <span className="text-rose-500">*</span>
-              </label>
-              <input
-                type="text"
-                required
-                value={formData.name}
-                onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                placeholder="e.g. Annual Leave"
-                className="w-full px-3.5 py-2.5 text-xs bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                Unique Code <span className="text-rose-500">*</span>
-              </label>
-              <input
-                type="text"
-                required
-                value={formData.code}
-                onChange={(e) => setFormData({ ...formData, code: e.target.value.toUpperCase() })}
-                placeholder="e.g. ANNUAL"
-                className="w-full px-3.5 py-2.5 text-xs uppercase font-mono font-bold bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all"
-              />
-            </div>
-          </div>
-
-          {/* Description */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-              Policy Description
-            </label>
-            <textarea
-              rows={2}
-              value={formData.description}
-              onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-              placeholder="Summary of terms, eligibility, and statutory purpose..."
-              className="w-full px-3.5 py-2.5 text-xs bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 resize-none transition-all"
-            />
-          </div>
-
-          {/* Days Per Year & Carry Forward Max */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                Annual Quota (Days) <span className="text-rose-500">*</span>
-              </label>
-              <input
-                type="number"
-                min={0}
-                max={365}
-                required
-                value={formData.daysPerYear}
-                onChange={(e) => setFormData({ ...formData, daysPerYear: e.target.value })}
-                className="w-full px-3.5 py-2.5 text-xs font-semibold bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                Max Carry-Forward (Days)
-              </label>
-              <input
-                type="number"
-                min={0}
-                max={100}
-                value={formData.carryForwardMax}
-                onChange={(e) => setFormData({ ...formData, carryForwardMax: e.target.value })}
-                className="w-full px-3.5 py-2.5 text-xs font-semibold bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all"
-              />
-            </div>
-          </div>
-
-          {/* Gender Constraint & Paid Status */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                Staff Eligibility
-              </label>
-              <select
-                value={formData.genderConstraint}
-                onChange={(e) => setFormData({ ...formData, genderConstraint: e.target.value })}
-                className="w-full px-3.5 py-2.5 text-xs bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all cursor-pointer"
-              >
-                <option value="any">Applicable to All Staff</option>
-                <option value="female">Female Only (e.g. Maternity)</option>
-                <option value="male">Male Only (e.g. Paternity)</option>
-              </select>
-            </div>
-
-            <div className="flex flex-col justify-end">
-              <label className="flex items-center gap-2.5 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 cursor-pointer hover:border-emerald-500 transition-colors">
-                <input
-                  type="checkbox"
-                  checked={formData.isPaid}
-                  onChange={(e) => setFormData({ ...formData, isPaid: e.target.checked })}
-                  className="w-4 h-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
-                />
-                <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Paid Leave (No payroll deduction)
-                </span>
-              </label>
-            </div>
-          </div>
-
-          {/* Medical Attachment Rules */}
-          <div className="p-4 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-2xl space-y-3">
-            <label className="flex items-center gap-2.5 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={formData.requiresAttachment}
-                onChange={(e) => setFormData({ ...formData, requiresAttachment: e.target.checked })}
-                className="w-4 h-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
-              />
-              <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                Enforce Medical Certificate / Proof Attachment
-              </span>
-            </label>
-
-            {formData.requiresAttachment && (
-              <div className="pl-6 pt-1 flex items-center gap-2">
-                <label className="text-xs text-slate-500 dark:text-slate-400">
-                  Enforce attachment if duration is &ge;
-                </label>
-                <input
-                  type="number"
-                  min={1}
-                  max={30}
-                  value={formData.minDaysForAttachment}
-                  onChange={(e) => setFormData({ ...formData, minDaysForAttachment: e.target.value })}
-                  className="w-20 px-2.5 py-1 text-xs font-bold text-center bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                />
-                <span className="text-xs text-slate-500 dark:text-slate-400">consecutive days</span>
+        <form onSubmit={handleSubmit} className="flex-1 flex flex-col min-h-0">
+          <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6">
+            {errorMessage && (
+              <div role="alert" className="flex items-start gap-2 p-3 text-xs text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 rounded-xl">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-px" />
+                <span>{errorMessage}</span>
               </div>
             )}
+
+            <Section title="Basics">
+              <div className="grid grid-cols-1 sm:grid-cols-[1fr_9rem] gap-4">
+                <label className="block">
+                  <span className="block mb-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    Name <span className="text-rose-500">*</span>
+                  </span>
+                  <input id="lt-name" type="text" required maxLength={100} value={form.name} onChange={(e) => set({ name: e.target.value })} placeholder="e.g. Annual Leave" className={fieldCls} />
+                </label>
+                <label className="block">
+                  <span className="block mb-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    Code <span className="text-rose-500">*</span>
+                  </span>
+                  <input
+                    id="lt-code"
+                    type="text"
+                    required
+                    maxLength={20}
+                    value={form.code}
+                    onChange={(e) => set({ code: e.target.value.toUpperCase().replace(/\s+/g, '_') })}
+                    placeholder="ANNUAL"
+                    className={cn(fieldCls, 'font-mono font-semibold tracking-wide')}
+                  />
+                </label>
+              </div>
+              <label className="block">
+                <span className="flex items-baseline justify-between mb-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  Description
+                  <span className="font-normal text-[11px] text-slate-400 tabular-nums">{form.description.length}/500</span>
+                </span>
+                <textarea
+                  id="lt-description"
+                  rows={2}
+                  maxLength={500}
+                  value={form.description}
+                  onChange={(e) => set({ description: e.target.value })}
+                  placeholder="Who it is for and when to use it. Employees see this when applying."
+                  className={cn(fieldCls, 'resize-y min-h-[4rem]')}
+                />
+              </label>
+            </Section>
+
+            <Section title="Allowance" hint="Days each eligible employee gets per calendar year.">
+              <div className="grid grid-cols-2 gap-4">
+                <label className="block">
+                  <span className="block mb-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    Days per year <span className="text-rose-500">*</span>
+                  </span>
+                  <input id="lt-days" type="number" min={0} max={365} step={0.5} required value={form.daysPerYear} onChange={(e) => set({ daysPerYear: e.target.value })} className={cn(fieldCls, 'tabular-nums')} />
+                </label>
+                <label className="block">
+                  <span className="block mb-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">Carry to next year (max)</span>
+                  <input id="lt-carry" type="number" min={0} max={100} value={form.carryForwardMax} onChange={(e) => set({ carryForwardMax: e.target.value })} className={cn(fieldCls, 'tabular-nums')} />
+                  <span className="block mt-1 text-[11px] text-slate-500 dark:text-slate-400">0 means unused days lapse.</span>
+                </label>
+              </div>
+            </Section>
+
+            <Section title="Rules">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <span className="block mb-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">Pay</span>
+                  <Segmented
+                    label="Pay"
+                    value={form.isPaid}
+                    onChange={(v) => set({ isPaid: v })}
+                    options={[
+                      { value: true, label: 'Paid' },
+                      { value: false, label: 'Unpaid' }
+                    ]}
+                  />
+                  <span className="block mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                    {form.isPaid ? 'No salary deduction. Can be encashed.' : 'Days taken are deducted in payroll.'}
+                  </span>
+                </div>
+                <div>
+                  <span className="block mb-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">Who can take it</span>
+                  <Segmented
+                    label="Who can take it"
+                    value={form.genderConstraint}
+                    onChange={(v) => set({ genderConstraint: v })}
+                    options={[
+                      { value: 'any', label: 'Everyone' },
+                      { value: 'female', label: 'Women' },
+                      { value: 'male', label: 'Men' }
+                    ]}
+                  />
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-3.5 space-y-3">
+                <label className="flex items-center justify-between gap-3 cursor-pointer">
+                  <span className="flex items-center gap-3">
+                    <span className="w-9 h-9 rounded-lg bg-sky-50 dark:bg-sky-950/40 text-sky-600 dark:text-sky-300 flex items-center justify-center shrink-0">
+                      <Paperclip className="w-4 h-4" />
+                    </span>
+                    <span>
+                      <span className="block text-xs font-bold text-slate-900 dark:text-white">Require a document</span>
+                      <span className="block text-[11px] text-slate-500 dark:text-slate-400">e.g. a medical certificate for longer sick leave</span>
+                    </span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={form.requiresAttachment}
+                    onChange={(e) => set({ requiresAttachment: e.target.checked })}
+                    className="w-4 h-4 rounded border-slate-300 accent-[#00C471] cursor-pointer"
+                  />
+                </label>
+                {form.requiresAttachment && (
+                  <label className="flex items-center gap-2 pl-12 text-xs text-slate-600 dark:text-slate-300">
+                    When the leave is
+                    <input
+                      id="lt-min-days"
+                      type="number"
+                      min={1}
+                      max={30}
+                      value={form.minDaysForAttachment}
+                      onChange={(e) => set({ minDaysForAttachment: e.target.value })}
+                      className="w-16 h-8 px-2 text-center text-sm font-semibold tabular-nums rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
+                    />
+                    days or longer
+                  </label>
+                )}
+              </div>
+            </Section>
           </div>
 
-          {/* Active Status */}
-          <div className="pt-1">
-            <label className="flex items-center gap-2.5 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={formData.isActive}
-                onChange={(e) => setFormData({ ...formData, isActive: e.target.checked })}
-                className="w-4 h-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
-              />
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                Active Category (Available in self-service leave application forms)
-              </span>
-            </label>
-          </div>
-
-          {/* Footer Actions */}
-          <div className="flex items-center justify-end gap-2.5 pt-4 border-t border-slate-100 dark:border-slate-800">
+          <footer className="flex items-center justify-end gap-2.5 px-6 py-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900">
             <button
               type="button"
+              disabled={isSubmitting}
               onClick={onClose}
-              className="px-4 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors cursor-pointer"
+              className="h-9 px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-50"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={isSubmitting}
-              className="px-5 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl shadow-xs transition-colors cursor-pointer disabled:opacity-50"
+              className="h-9 px-5 rounded-xl bg-[#00C471] hover:bg-[#049856] text-white text-xs font-bold shadow-sm cursor-pointer disabled:opacity-50 inline-flex items-center gap-2"
             >
-              {isSubmitting ? 'Saving...' : isEditMode ? 'Update Policy' : 'Create Category'}
+              {isSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              {isSubmitting ? 'Saving…' : isEditMode ? 'Save changes' : 'Add leave type'}
             </button>
-          </div>
+          </footer>
         </form>
       </div>
     </div>

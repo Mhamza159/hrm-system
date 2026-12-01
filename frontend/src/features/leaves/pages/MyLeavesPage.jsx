@@ -47,6 +47,7 @@ import { LeaveBalanceCards } from '../components/LeaveBalanceCards.jsx';
 import { ApplyLeaveModal } from '../components/ApplyLeaveModal.jsx';
 import { LeaveDecideModal } from '../components/LeaveDecideModal.jsx';
 import { LeaveCancellationModal } from '../components/LeaveCancellationModal.jsx';
+import { LeaveDetailModal } from '../components/LeaveDetailModal.jsx';
 import {
   useGetMyLeavesQuery,
   useCancelLeaveMutation,
@@ -57,6 +58,7 @@ import {
 import { usePermission } from '../../../hooks/usePermission.js';
 import { useAuth } from '../../../hooks/useAuth.js';
 import { cn } from '../../../lib/utils.js';
+import { formatDate } from '../../../lib/formatters.js';
 import { openSecureFile } from '../../../utils/fileHelper.js';
 
 const STATUS_BADGES = {
@@ -89,6 +91,7 @@ export function MyLeavesPage() {
   const currentYear = new Date().getFullYear();
   const [selectedYear, setSelectedYear] = useState(currentYear);
   const [isApplyModalOpen, setIsApplyModalOpen] = useState(false);
+  const [viewLeave, setViewLeave] = useState(null);
 
   // Executive Decision Modal State for Super Admin / Managers
   const [selectedLeaveForDecision, setSelectedLeaveForDecision] = useState(null);
@@ -179,11 +182,7 @@ export function MyLeavesPage() {
       {/* 1. Page Header with Responsive Toolbar */}
       <PageHeader
         title="Leaves & Quotas"
-        subtitle={
-          isSuperAdmin
-            ? 'Executive Workforce Leave Governance, Multi-Tier Approvals, and Holiday Calendar.'
-            : 'Live inspection of your allocated annual leave quotas, utilized days, and remaining balances.'
-        }
+        subtitle={isSuperAdmin ? 'Company leave approvals and holidays.' : 'Your leave balance and requests.'}
         badge={
           isSuperAdmin
             ? 'Executive Command Center'
@@ -227,6 +226,7 @@ export function MyLeavesPage() {
             </div>
 
             {/* Leave Encashment Shortcut */}
+            {(isSuperAdmin || can('leave.encash')) && (
             <Link
               to="/leaves/encashment"
               className="inline-flex items-center gap-1.5 px-3.5 h-9 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-amber-400/60 dark:hover:border-amber-500/40 text-slate-700 dark:text-slate-300 hover:text-amber-600 dark:hover:text-amber-400 text-xs font-semibold shadow-xs transition-colors cursor-pointer whitespace-nowrap"
@@ -235,6 +235,7 @@ export function MyLeavesPage() {
               <Coins className="w-3.5 h-3.5 text-amber-500" />
               <span>Leave Encashment</span>
             </Link>
+            )}
 
             {/* Primary Action Button by Role */}
             {isSuperAdmin ? (
@@ -500,7 +501,7 @@ export function MyLeavesPage() {
                           </td>
                           <td className="py-3 px-3 text-center">
                             <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/60">
-                              Tier {leave.currentStep || 1}
+                              Step {leave.currentStep?.step || 1}
                             </span>
                           </td>
                           <td className="py-3 px-3 text-right">
@@ -576,11 +577,11 @@ export function MyLeavesPage() {
           <section className="rounded-2xl border border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-slate-900 p-6 shadow-xs space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100 dark:border-slate-800">
               <div>
-                <h3 className="text-sm font-bold text-slate-900 dark:text-white uppercase tracking-wider">
-                  My Leave Requests History
+                <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                  My leave requests
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  Track status, supervisor approval steps, and cancellation options
+                  Status, approval steps and remarks for every request you sent
                 </p>
               </div>
 
@@ -650,17 +651,17 @@ export function MyLeavesPage() {
                 </p>
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
+              <div className="overflow-x-auto rounded-xl border border-slate-200/80 dark:border-slate-800">
+                <table className="w-full min-w-[860px] text-left border-collapse">
                   <thead>
-                    <tr className="border-b border-slate-100 dark:border-slate-800 text-[11px] font-bold text-slate-400 uppercase tracking-wider">
-                      <th className="py-3 px-3">Leave Category</th>
-                      <th className="py-3 px-3">Date Window</th>
-                      <th className="py-3 px-3 text-center">Duration</th>
+                    <tr className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200/80 dark:border-slate-800 text-[11px] font-semibold text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                      <th className="py-3 pl-4 pr-3 w-[18%]">Leave type</th>
+                      <th className="py-3 px-3 w-[17%]">Dates</th>
+                      <th className="py-3 px-3 w-[8%]">Duration</th>
                       <th className="py-3 px-3">Reason</th>
-                      <th className="py-3 px-3 text-center">Status</th>
-                      <th className="py-3 px-3">Attachment</th>
-                      <th className="py-3 px-3 text-right">Actions</th>
+                      <th className="py-3 px-3 w-[17%]">Status</th>
+                      <th className="py-3 px-3 w-[9%]">File</th>
+                      <th className="py-3 pl-3 pr-4 w-[13%] text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
@@ -668,73 +669,88 @@ export function MyLeavesPage() {
                       const badge = STATUS_BADGES[item.status] || STATUS_BADGES.pending;
                       const Icon = badge.icon;
                       const type = item.leaveTypeId || {};
-                      const startStr = item.startDate ? item.startDate.split('T')[0] : '—';
-                      const endStr = item.endDate ? item.endDate.split('T')[0] : '—';
+                      const sameDay = item.startDate?.slice(0, 10) === item.endDate?.slice(0, 10);
                       const canCancel =
                         item.status === 'pending' ||
                         (item.status === 'approved' &&
                           new Date(item.startDate) >= new Date(new Date().setHours(0, 0, 0, 0)));
 
                       return (
-                        <tr key={item._id} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors">
-                          <td className="py-3.5 px-3">
-                            <span className="font-semibold text-slate-900 dark:text-white block">
+                        <tr key={item._id} className="align-middle hover:bg-emerald-50/40 dark:hover:bg-slate-800/40 transition-colors">
+                          <td className="py-3.5 pl-4 pr-3">
+                            <span className="font-semibold text-sm text-slate-900 dark:text-white block truncate">
                               {type.name || 'Leave'}
                             </span>
-                            <span className="text-[10px] text-slate-400 uppercase tracking-wider">{type.code}</span>
+                            {type.code && <span className="text-[11px] text-slate-400">{type.code}</span>}
                           </td>
-                          <td className="py-3.5 px-3 text-slate-600 dark:text-slate-300">
-                            {startStr === endStr ? startStr : `${startStr} → ${endStr}`}
-                            {item.halfDay !== 'none' && (
-                              <span className="ml-1.5 text-[10px] px-1.5 py-0.2 bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 rounded font-semibold">
-                                {item.halfDay === 'first_half' ? '1st Half' : '2nd Half'}
+                          <td className="py-3.5 px-3 text-slate-700 dark:text-slate-300 whitespace-nowrap tabular-nums">
+                            <span className="block">{formatDate(item.startDate)}</span>
+                            {!sameDay && <span className="block text-[11px] text-slate-400">to {formatDate(item.endDate)}</span>}
+                            {item.halfDay && item.halfDay !== 'none' && (
+                              <span className="inline-block mt-1 text-[10px] px-1.5 py-0.5 bg-emerald-50 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 rounded font-semibold">
+                                {item.halfDay === 'first_half' ? '1st half' : '2nd half'}
                               </span>
                             )}
                           </td>
-                          <td className="py-3.5 px-3 text-center font-bold text-slate-800 dark:text-slate-200">
-                            {item.days} {item.days === 1 ? 'day' : 'days'}
+                          <td className="py-3.5 px-3 whitespace-nowrap">
+                            <span className="inline-flex px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 font-semibold tabular-nums text-slate-800 dark:text-slate-200">
+                              {item.days} {item.days === 1 ? 'day' : 'days'}
+                            </span>
                           </td>
-                          <td className="py-3.5 px-3 text-slate-500 max-w-xs truncate" title={item.reason}>
-                            {item.reason}
+                          <td className="py-3.5 px-3 text-slate-600 dark:text-slate-400 max-w-0">
+                            <p className="truncate" title={item.reason}>{item.reason}</p>
                           </td>
-                          <td className="py-3.5 px-3 text-center">
+                          <td className="py-3.5 px-3 max-w-0">
                             <span
                               className={cn(
-                                'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border',
+                                'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border whitespace-nowrap',
                                 badge.bg
                               )}
                             >
                               <Icon className="w-3.5 h-3.5" />
                               {badge.label}
                             </span>
+                            {item.decisionReason && (
+                              <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 truncate" title={item.decisionReason}>
+                                {item.decisionReason}
+                              </p>
+                            )}
                           </td>
-                          <td className="py-3.5 px-3">
+                          <td className="py-3.5 px-3 whitespace-nowrap">
                             {item.attachmentUrl ? (
                               <button
                                 type="button"
                                 onClick={() => openSecureFile(item.attachmentUrl)}
-                                className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 hover:underline text-[11px] font-medium cursor-pointer bg-transparent border-none p-0"
+                                className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 hover:underline text-[11px] font-semibold cursor-pointer bg-transparent border-none p-0"
                               >
                                 <FileText className="w-3.5 h-3.5" />
-                                <span>View Document</span>
+                                <span>Open</span>
                               </button>
                             ) : (
-                              <span className="text-slate-400 text-[11px]">—</span>
+                              <span className="text-slate-300 dark:text-slate-600 text-[11px]">—</span>
                             )}
                           </td>
-                          <td className="py-3.5 px-3 text-right">
-                            {canCancel ? (
+                          <td className="py-3.5 pl-3 pr-4 text-right">
+                            <div className="inline-flex items-center gap-1.5 whitespace-nowrap">
                               <button
                                 type="button"
-                                onClick={() => handleCancelClick(item)}
-                                disabled={isCancelling}
-                                className="px-3 py-1 rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+                                onClick={() => setViewLeave(item)}
+                                className="h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                                title="Dates, your message and every approver's remarks"
                               >
-                                Cancel Leave
+                                View
                               </button>
-                            ) : (
-                              <span className="text-slate-400 text-[11px]">Completed</span>
-                            )}
+                              {canCancel && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleCancelClick(item)}
+                                  disabled={isCancelling}
+                                  className="h-8 px-3 rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       );
@@ -764,6 +780,9 @@ export function MyLeavesPage() {
           initialAction={decisionAction}
         />
       )}
+
+      {/* Applicant's own request: dates, message, approvers' remarks */}
+      <LeaveDetailModal leave={viewLeave} onClose={() => setViewLeave(null)} />
 
       {/* Leave Cancellation Confirmation Modal */}
       {isCancelModalOpen && (

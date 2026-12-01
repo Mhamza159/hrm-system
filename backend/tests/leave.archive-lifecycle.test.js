@@ -167,7 +167,7 @@ describe('Module M6 — Leave Types Archive Bucket & Lifecycle Management', () =
     });
 
     // Attempting permanent deletion must be rejected
-    await expect(permanentDeleteLeaveType(archiveCandidate._id, adminUser)).rejects.toThrow(/Cannot permanently delete/);
+    await expect(permanentDeleteLeaveType(archiveCandidate._id, adminUser)).rejects.toThrow(/Cannot delete .* permanently/);
 
     // Clean up test leave
     await Leave.findByIdAndDelete(activeLeave._id);

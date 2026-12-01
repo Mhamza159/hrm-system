@@ -42,6 +42,7 @@ import { Leave } from '../src/models/leave.model.js';
 import { Holiday } from '../src/models/holiday.model.js';
 import { Delegation } from '../src/models/delegation.model.js';
 import { LeaveEncashment } from '../src/models/leaveEncashment.model.js';
+import { SalaryStructure } from '../src/models/salaryStructure.model.js';
 import { Attendance } from '../src/models/attendance.model.js';
 import { AuditLog } from '../src/models/auditLog.model.js';
 import { seedPakistanHolidays } from '../src/seed/holidays.seed.js';
@@ -604,6 +605,13 @@ describe('Module M6 — Multi-Role End-to-End Verification (E2E-M6)', () => {
     });
 
     it('4.3 HR Manager requests and Super Admin approves Year-End Leave Encashment', async () => {
+      // Encashment is priced from the active salary structure; set one for the applicant
+      const staffEmpId = (await User.findById(employeeUser._id).lean()).employeeId;
+      await SalaryStructure.updateOne(
+        { employeeId: staffEmpId, status: 'active' },
+        { $setOnInsert: { employeeId: staffEmpId, effectiveFrom: new Date('2025-01-01'), basicSalary: 6000000, grossSalary: 8000000, status: 'active', isDeleted: false } },
+        { upsert: true }
+      );
       // Request encashment for 3 days of remaining annual leave
       const encashReqRes = await request(app)
         .post('/api/v1/leaves/encash')

@@ -35,6 +35,7 @@ export function ConfirmDialog({
 
   const handleClose = onCancel || onClose;
   const isDanger = isDestructive || confirmVariant === 'danger';
+  const isWarning = !isDanger && confirmVariant === 'warning'; // reversible actions (archive, suspend)
   const textOk = !requireText || typed.trim() === requireText;
 
   useEffect(() => {
@@ -71,6 +72,8 @@ export function ConfirmDialog({
               className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${
                 isDanger
                   ? 'bg-red-50 text-red-600 ring-8 ring-red-50/60 dark:bg-red-950/40 dark:text-red-400 dark:ring-red-950/20'
+                  : isWarning
+                  ? 'bg-amber-50 text-amber-600 ring-8 ring-amber-50/60 dark:bg-amber-950/40 dark:text-amber-400 dark:ring-amber-950/20'
                   : 'bg-emerald-50 text-[#00C471] ring-8 ring-emerald-50/60 dark:bg-emerald-950/40 dark:text-emerald-400 dark:ring-emerald-950/20'
               }`}
               aria-hidden="true"
@@ -130,7 +133,7 @@ export function ConfirmDialog({
             onClick={onConfirm}
             disabled={isLoading || !textOk}
             className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold text-white shadow-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
-              isDanger ? 'bg-red-600 hover:bg-red-700' : 'bg-[#00C471] hover:bg-[#049856]'
+              isDanger ? 'bg-red-600 hover:bg-red-700' : isWarning ? 'bg-amber-500 hover:bg-amber-600' : 'bg-[#00C471] hover:bg-[#049856]'
             }`}
           >
             {isLoading && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}

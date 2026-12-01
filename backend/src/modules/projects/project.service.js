@@ -26,7 +26,7 @@ import { ApiError } from '../../utils/ApiError.js';
 import { recordAuditLog } from '../../services/audit.service.js';
 import { notify } from '../../services/notify.service.js';
 import { broadcastCacheInvalidation } from '../../services/socket.service.js';
-import { assertSuperAdminIfApplicantIsHR } from '../../utils/hrApprovalGuard.js';
+import { assertSuperAdminIfApplicantIsHR, isUserSuperAdmin } from '../../utils/hrApprovalGuard.js';
 import { notifyProjectMembersAssigned } from './projectNotification.service.js';
 
 // =========================================================================
@@ -1253,8 +1253,9 @@ export const decideTimesheet = async ({ id, decision, rejectionReason, user, sco
   }
 
   // 1. Invariant Check: Segregation of Duties (No Self-Approval) — before the HR guard so the precise reason is returned
+  // (The Super Admin approves their own timesheets — nobody sits above them)
   const actorEmployee = await Employee.findOne({ userId: user._id, isDeleted: false });
-  if (actorEmployee && actorEmployee._id.toString() === timesheet.employeeId.toString()) {
+  if (!isUserSuperAdmin(user) && actorEmployee && actorEmployee._id.toString() === timesheet.employeeId.toString()) {
     throw new ApiError(403, 'You cannot approve or reject your own timesheet submission');
   }
 
@@ -1363,7 +1364,7 @@ export const batchDecideTimesheets = async ({ ids = [], decision, rejectionReaso
 
   // Invariant Check 1: Segregation of Duties (No Self-Approval)
   const actorEmployee = await Employee.findOne({ userId: user._id, isDeleted: false });
-  if (actorEmployee) {
+  if (actorEmployee && !isUserSuperAdmin(user)) {
     const selfAssigned = timesheets.find((t) => t.employeeId.toString() === actorEmployee._id.toString());
     if (selfAssigned) {
       throw new ApiError(403, 'You cannot approve or reject your own timesheet submission');

@@ -66,6 +66,24 @@ export const getMyAttendance = asyncHandler(async (req, res) => {
   return res.status(200).json(apiResponse(200, result, 'My attendance retrieved successfully'));
 });
 
+// My Attendance → Employee Wise statement (scope enforced in the service from attendance.view)
+export const getStatementEmployees = asyncHandler(async (req, res) => {
+  const result = await attendanceService.getStatementEmployees(req.user, {
+    search: req.query.search,
+    permissionScope: req.permissionScope
+  });
+  return res.status(200).json(apiResponse(200, result, 'Statement employees retrieved successfully'));
+});
+
+export const getEmployeeStatement = asyncHandler(async (req, res) => {
+  const result = await attendanceService.getEmployeeStatement(req.user, {
+    employeeId: req.query.employeeId,
+    month: req.query.month,
+    permissionScope: req.permissionScope
+  });
+  return res.status(200).json(apiResponse(200, result, 'Attendance statement retrieved successfully'));
+});
+
 export const getTeamAttendance = asyncHandler(async (req, res) => {
   const result = await attendanceService.getTeamAttendance({
     user: req.user,

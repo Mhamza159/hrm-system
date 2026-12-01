@@ -199,7 +199,7 @@ export const EnrollmentCaptureWizard = ({ onEnrollmentComplete }) => {
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
       {/* ================= LEFT / MAIN: OPTICAL BIOMETRIC HUD ================= */}
-      <div className="lg:col-span-8 bg-card border border-border rounded-3xl p-5 sm:p-6 shadow-xs space-y-5">
+      <div className="lg:col-span-8 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-5 sm:p-6 shadow-xs space-y-5">
         {submissionError && (
           <div className="p-4 rounded-2xl bg-rose-500/15 border border-rose-500/30 flex items-start gap-3 text-xs text-rose-700 dark:text-rose-300">
             <AlertTriangle className="w-5 h-5 text-rose-500 shrink-0 mt-0.5" />
@@ -228,11 +228,11 @@ export const EnrollmentCaptureWizard = ({ onEnrollmentComplete }) => {
               <span className="text-[11px] font-mono uppercase tracking-wider font-bold px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
                 Step {currentStepIndex + 1} of {STEPS.length}
               </span>
-              <h2 className="text-lg font-bold text-foreground font-mono-title">
+              <h2 className="text-lg font-bold text-slate-900 dark:text-white">
                 {currentStep.title}
               </h2>
             </div>
-            <p className="text-xs text-muted-foreground">{currentStep.instruction}</p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">{currentStep.instruction}</p>
           </div>
 
           {/* Quick Progress Bar */}
@@ -244,8 +244,8 @@ export const EnrollmentCaptureWizard = ({ onEnrollmentComplete }) => {
                   idx < capturedFrames.length
                     ? 'w-7 bg-emerald-500'
                     : idx === currentStepIndex
-                    ? 'w-9 bg-foreground shadow-xs'
-                    : 'w-5 bg-muted'
+                    ? 'w-9 bg-[#00C471] shadow-xs'
+                    : 'w-5 bg-slate-200 dark:bg-slate-700'
                 }`}
               />
             ))}
@@ -253,14 +253,14 @@ export const EnrollmentCaptureWizard = ({ onEnrollmentComplete }) => {
         </div>
 
         {/* Viewport Frame with Optical Biometric HUD */}
-        <div className="relative rounded-2xl overflow-hidden bg-slate-950 aspect-4/3 sm:aspect-16/10 flex items-center justify-center border-2 border-border shadow-inner group">
+        <div className="relative rounded-2xl overflow-hidden bg-slate-950 aspect-[4/3] sm:aspect-[16/10] flex items-center justify-center border-2 border-slate-200 dark:border-slate-800 shadow-inner group">
           {cameraError ? (
             <div className="p-8 text-center text-rose-400 space-y-3 max-w-sm">
               <div className="w-12 h-12 rounded-2xl bg-rose-500/10 border border-rose-500/20 flex items-center justify-center mx-auto text-rose-500">
                 <AlertCircle className="w-6 h-6" />
               </div>
-              <h4 className="text-sm font-bold text-foreground">Camera Access Required</h4>
-              <p className="text-xs text-muted-foreground leading-relaxed">{cameraError}</p>
+              <h4 className="text-sm font-bold text-slate-900 dark:text-white">Camera Access Required</h4>
+              <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">{cameraError}</p>
               <button
                 type="button"
                 onClick={startCamera}
@@ -314,7 +314,7 @@ export const EnrollmentCaptureWizard = ({ onEnrollmentComplete }) => {
                   />
                   <span>
                     {modelsLoading
-                      ? 'Loading Neural Weights...'
+                      ? 'Starting camera...'
                       : isFaceDetected
                       ? 'Face In Position'
                       : modelsLoaded
@@ -324,11 +324,6 @@ export const EnrollmentCaptureWizard = ({ onEnrollmentComplete }) => {
                 </div>
               </div>
 
-              <div className="absolute top-3.5 right-3.5">
-                <div className="bg-black/75 backdrop-blur-md px-2.5 py-1 rounded-full text-[10px] font-mono text-slate-300 border border-white/10">
-                  <span>RESNET-34 128-D</span>
-                </div>
-              </div>
 
               {/* Lower Direction Guidance HUD Banner */}
               <div className="absolute bottom-3.5 inset-x-3.5 flex items-center justify-between pointer-events-none">
@@ -348,17 +343,17 @@ export const EnrollmentCaptureWizard = ({ onEnrollmentComplete }) => {
             type="button"
             onClick={handleReset}
             disabled={capturedFrames.length === 0 || isSubmitting}
-            className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white bg-slate-100 hover:bg-slate-200/80 dark:bg-slate-800/80 dark:hover:bg-slate-700/80 border border-slate-200/80 dark:border-slate-700 rounded-xl transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+            className="inline-flex items-center gap-2 h-10 px-4 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xs transition-colors cursor-pointer disabled:bg-slate-50 disabled:text-slate-400 disabled:border-slate-200 disabled:shadow-none disabled:cursor-not-allowed dark:disabled:bg-slate-900/50 dark:disabled:text-slate-600"
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            <span>Reset All Captures</span>
+            <span>Start over</span>
           </button>
 
           <button
             type="button"
             onClick={handleCaptureFrame}
             disabled={!modelsLoaded || isCapturing || isSubmitting || cameraError}
-            className="inline-flex items-center gap-2.5 px-6 py-2.5 bg-[#00C471] hover:bg-[#049856] active:bg-[#038349] text-white font-bold text-xs rounded-xl shadow-md shadow-emerald-500/20 hover:shadow-lg hover:shadow-emerald-500/30 transition-all active:scale-[0.98] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed disabled:shadow-none group"
+            className="inline-flex items-center gap-2.5 h-10 px-6 bg-[#00C471] hover:bg-[#049856] active:bg-[#038349] text-white font-bold text-xs rounded-xl shadow-md shadow-emerald-500/20 hover:shadow-lg hover:shadow-emerald-500/30 transition-all active:scale-[0.98] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed disabled:shadow-none group"
           >
             {isSubmitting ? (
               <>
@@ -368,7 +363,7 @@ export const EnrollmentCaptureWizard = ({ onEnrollmentComplete }) => {
             ) : isCapturing ? (
               <>
                 <RefreshCw className="w-4 h-4 animate-spin text-white" />
-                <span>Extracting Descriptors...</span>
+                <span>Processing...</span>
               </>
             ) : (
               <>
@@ -386,13 +381,13 @@ export const EnrollmentCaptureWizard = ({ onEnrollmentComplete }) => {
       {/* ================= RIGHT: CAPTURE TELEMETRY & SEQUENCE PANEL ================= */}
       <div className="lg:col-span-4 space-y-5">
         {/* Angle Sequence Cards */}
-        <div className="bg-card border rounded-3xl p-5 shadow-xs space-y-4">
+        <div className="bg-white dark:bg-slate-900 border rounded-3xl p-5 shadow-xs space-y-4">
           <div className="flex items-center justify-between border-b pb-3">
-            <h3 className="font-bold text-sm text-foreground flex items-center gap-2">
+            <h3 className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2">
               <Camera className="w-4 h-4 text-emerald-500" />
-              <span>Biometric Angle Slots</span>
+              <span>Capture steps</span>
             </h3>
-            <span className="text-[11px] font-mono text-muted-foreground font-semibold">
+            <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400 font-semibold">
               {capturedFrames.length} / {STEPS.length} Captured
             </span>
           </div>
@@ -410,12 +405,12 @@ export const EnrollmentCaptureWizard = ({ onEnrollmentComplete }) => {
                     isCompleted
                       ? 'bg-emerald-500/5 border-emerald-500/30'
                       : isCurrent
-                      ? 'bg-card border-foreground/30 shadow-xs ring-1 ring-foreground/20'
-                      : 'bg-muted/40 border-border opacity-70'
+                      ? 'bg-white dark:bg-slate-900 border-emerald-500/50 shadow-xs ring-1 ring-emerald-500/20'
+                      : 'bg-slate-50 dark:bg-slate-800/40 border-slate-200 dark:border-slate-800 opacity-70'
                   }`}
                 >
                   {/* Thumbnail / Indicator */}
-                  <div className="w-14 h-14 rounded-xl overflow-hidden bg-black flex-shrink-0 border border-border relative flex items-center justify-center">
+                  <div className="w-14 h-14 rounded-xl overflow-hidden bg-black flex-shrink-0 border border-slate-200 dark:border-slate-800 relative flex items-center justify-center">
                     {frame?.photo ? (
                       <img src={frame.photo} alt={step.title} className="w-full h-full object-cover" />
                     ) : (
@@ -433,13 +428,13 @@ export const EnrollmentCaptureWizard = ({ onEnrollmentComplete }) => {
                   {/* Details */}
                   <div className="min-w-0 flex-1 space-y-0.5">
                     <div className="flex items-center justify-between">
-                      <h4 className="font-bold text-xs text-foreground truncate">{step.title}</h4>
-                      <span className="text-[10px] font-mono text-muted-foreground">{step.sub}</span>
+                      <h4 className="font-bold text-xs text-slate-900 dark:text-white truncate">{step.title}</h4>
+                      <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400">{step.sub}</span>
                     </div>
 
-                    <p className="text-[11px] text-muted-foreground line-clamp-1">
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1">
                       {isCompleted
-                        ? '128-d descriptor extracted'
+                        ? 'Captured'
                         : isCurrent
                         ? 'Align face & tap capture'
                         : 'Waiting for previous angle'}
@@ -447,7 +442,7 @@ export const EnrollmentCaptureWizard = ({ onEnrollmentComplete }) => {
 
                     {isCompleted && (
                       <span className="inline-block text-[9px] font-mono font-bold text-emerald-600 dark:text-emerald-400 uppercase">
-                        Ready for verification
+                        Done
                       </span>
                     )}
                   </div>
@@ -458,12 +453,12 @@ export const EnrollmentCaptureWizard = ({ onEnrollmentComplete }) => {
         </div>
 
         {/* Quality & Guidance Best Practices */}
-        <div className="bg-card border rounded-3xl p-5 shadow-xs space-y-3">
-          <div className="flex items-center gap-2 text-xs font-bold text-foreground">
+        <div className="bg-white dark:bg-slate-900 border rounded-3xl p-5 shadow-xs space-y-3">
+          <div className="flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-white">
             <Sun className="w-4 h-4 text-amber-500" />
-            <span>Biometric Accuracy Guidelines</span>
+            <span>Tips for a good capture</span>
           </div>
-          <ul className="text-xs text-muted-foreground space-y-2">
+          <ul className="text-xs text-slate-500 dark:text-slate-400 space-y-2">
             <li className="flex items-start gap-2">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 mt-1.5 flex-shrink-0" />
               <span>Ensure adequate front-facing ambient lighting without dark shadows.</span>
@@ -479,16 +474,6 @@ export const EnrollmentCaptureWizard = ({ onEnrollmentComplete }) => {
           </ul>
         </div>
 
-        {/* Security & Data Privacy Pill */}
-        <div className="p-4 rounded-2xl bg-muted/40 border border-border flex items-start gap-3 text-xs text-muted-foreground">
-          <ShieldCheck className="w-5 h-5 text-emerald-500 flex-shrink-0 mt-0.5" />
-          <div className="space-y-0.5">
-            <span className="font-semibold text-foreground text-[11px]">Enterprise Biometric Privacy</span>
-            <p className="text-[11px] leading-relaxed">
-              Biometric embeddings are encrypted mathematically. Raw vectors are matched locally without third-party exposure.
-            </p>
-          </div>
-        </div>
       </div>
     </div>
   );

@@ -300,7 +300,7 @@ describe('Module M13 — Dynamic QR Code Attendance E2E Test Suite', () => {
     it('Generates signed HMAC SHA-256 token and SVG payload for active kiosk', async () => {
       const res = await request(app)
         .get(`/api/v1/attendance/qr/current?kioskId=${createdKioskId}`)
-        .set('Authorization', `Bearer ${employeeToken}`);
+        .set('Authorization', `Bearer ${superAdminToken}`);
 
       
       expect(res.status).toBe(200);
@@ -328,7 +328,7 @@ describe('Module M13 — Dynamic QR Code Attendance E2E Test Suite', () => {
       const fakeId = new mongoose.Types.ObjectId();
       const res = await request(app)
         .get(`/api/v1/attendance/qr/current?kioskId=${fakeId}`)
-        .set('Authorization', `Bearer ${employeeToken}`);
+        .set('Authorization', `Bearer ${superAdminToken}`);
 
       expect(res.status).toBe(404);
     });
@@ -344,7 +344,7 @@ describe('Module M13 — Dynamic QR Code Attendance E2E Test Suite', () => {
     it('Fetches a fresh QR token for clock-in test', async () => {
       const res = await request(app)
         .get(`/api/v1/attendance/qr/current?kioskId=${createdKioskId}`)
-        .set('Authorization', `Bearer ${employeeToken}`);
+        .set('Authorization', `Bearer ${superAdminToken}`);
 
       
       expect(res.status).toBe(200);
@@ -398,7 +398,7 @@ describe('Module M13 — Dynamic QR Code Attendance E2E Test Suite', () => {
     it('Enforces Kiosk directionality: Check-in at an exit-only kiosk returns HTTP 400', async () => {
       const qrRes = await request(app)
         .get(`/api/v1/attendance/qr/current?kioskId=${exitOnlyKioskId}`)
-        .set('Authorization', `Bearer ${employeeToken}`);
+        .set('Authorization', `Bearer ${superAdminToken}`);
 
       const exitQrToken = qrRes.body.data.token;
 
@@ -447,7 +447,7 @@ describe('Module M13 — Dynamic QR Code Attendance E2E Test Suite', () => {
       // Get fresh QR token
       const qrRes = await request(app)
         .get(`/api/v1/attendance/qr/current?kioskId=${createdKioskId}`)
-        .set('Authorization', `Bearer ${employeeToken}`);
+        .set('Authorization', `Bearer ${superAdminToken}`);
 
       const freshToken = qrRes.body.data.token;
 
@@ -469,7 +469,7 @@ describe('Module M13 — Dynamic QR Code Attendance E2E Test Suite', () => {
     it('Clock-out succeeds when scanned from the registered bound device', async () => {
       const qrRes = await request(app)
         .get(`/api/v1/attendance/qr/current?kioskId=${createdKioskId}`)
-        .set('Authorization', `Bearer ${employeeToken}`);
+        .set('Authorization', `Bearer ${superAdminToken}`);
 
       const res = await request(app)
         .post('/api/v1/attendance/check-out')
@@ -558,7 +558,7 @@ describe('Module M13 — Dynamic QR Code Attendance E2E Test Suite', () => {
 
       const res = await request(app)
         .get(`/api/v1/attendance/qr/current?kioskId=${createdKioskId}`)
-        .set('Authorization', `Bearer ${employeeToken}`);
+        .set('Authorization', `Bearer ${superAdminToken}`);
 
       expect(res.status).toBe(400);
       expect(res.body.message).toMatch(/disabled/i);

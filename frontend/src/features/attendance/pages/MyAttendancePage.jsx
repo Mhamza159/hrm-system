@@ -71,6 +71,7 @@ import { useGeolocation } from "../../../hooks/useGeolocation.js";
 import { usePermission } from "../../../hooks/usePermission.js";
 import { useAuth } from "../../../hooks/useAuth.js";
 import { useGetSettingByKeyQuery } from "../../settings/settingsApi.js";
+import { EmployeeStatementView } from "../components/EmployeeStatementView.jsx";
 
 export const MyAttendancePage = () => {
   const navigate = useNavigate();
@@ -1002,13 +1003,7 @@ export const MyAttendancePage = () => {
         </button>
 
         <button
-          onClick={() => {
-            if (isDeptManager || isHR || isSuperAdmin) {
-              navigate("/attendance/team");
-            } else {
-              setActiveTab("employee_wise");
-            }
-          }}
+          onClick={() => setActiveTab("employee_wise")}
           className={`pb-3 font-semibold transition-all relative ${
             activeTab === "employee_wise"
               ? "text-emerald-600 dark:text-emerald-400 font-bold"
@@ -2194,69 +2189,8 @@ export const MyAttendancePage = () => {
             </div>
           )}
 
-          {/* TAB CONTENT: EMPLOYEE WISE OVERVIEW */}
-          {activeTab === "employee_wise" && (
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 shadow-xs">
-              <div className="flex items-center justify-between mb-6">
-                <div>
-                  <h3 className="text-lg font-bold text-slate-900 dark:text-white">
-                    Individual Attendance Profile
-                  </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                    Your cumulative shifts, punctuality rate, and work duration
-                    breakdown.
-                  </p>
-                </div>
-                {(isDeptManager || isHR || isSuperAdmin) && (
-                  <button
-                    onClick={() => navigate("/attendance/team")}
-                    className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 shadow-xs transition-colors"
-                  >
-                    <Users className="w-4 h-4" />
-                    <span>Go to Team Attendance</span>
-                  </button>
-                )}
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-100 dark:border-slate-800">
-                  <div className="text-xs font-semibold text-slate-400 uppercase">
-                    Assigned Schedule
-                  </div>
-                  <div className="text-lg font-bold text-slate-800 dark:text-slate-100 mt-1">
-                    {shiftDisplay}
-                  </div>
-                  <div className="text-xs text-slate-500 mt-1">
-                    Standard Office Hours
-                  </div>
-                </div>
-                <div className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-100 dark:border-slate-800">
-                  <div className="text-xs font-semibold text-slate-400 uppercase">
-                    Monthly Work Hours
-                  </div>
-                  <div className="text-lg font-bold text-emerald-600 mt-1">
-                    {summary.totalWorkHours}h total
-                  </div>
-                  <div className="text-xs text-slate-500 mt-1">
-                    {summary.presentCount} present days recorded
-                  </div>
-                </div>
-                <div className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-100 dark:border-slate-800">
-                  <div className="text-xs font-semibold text-slate-400 uppercase">
-                    Punctuality Score
-                  </div>
-                  <div className="text-lg font-bold text-blue-600 mt-1">
-                    {summary.presentCount + summary.lateCount > 0
-                      ? `${Math.round((summary.presentCount / (summary.presentCount + summary.lateCount)) * 100)}%`
-                      : "100%"}
-                  </div>
-                  <div className="text-xs text-slate-500 mt-1">
-                    {summary.lateCount} late arrival incidents
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
+          {/* TAB CONTENT: EMPLOYEE WISE — monthly statement (own, or anyone in attendance.view scope) */}
+          {activeTab === "employee_wise" && <EmployeeStatementView />}
 
           {/* TAB CONTENT: ATTENDANCE HISTORY TABLE (Matches Screenshot & Project Theme) */}
           {activeTab === "history" && (

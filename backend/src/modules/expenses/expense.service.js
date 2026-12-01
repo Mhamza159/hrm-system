@@ -555,17 +555,18 @@ export async function decideExpense(id, decisionData, actor) {
     throw new ApiError(400, `Cannot decide expense claim with status '${expense.status}'. Claim is already settled.`);
   }
 
+  const isSuperAdmin = actor.role === 'Super Admin' || actor.roles?.some((r) => r.name === 'Super Admin');
+  const isHR = actor.role === 'HR Manager' || actor.roles?.some((r) => r.name === 'HR Manager');
+
   // 2. Separation of duties: Applicant cannot approve their own claim
+  //    (except the Super Admin — there is no one above them to approve)
   const actorEmployeeId = actor.employeeId?._id?.toString() || actor.employeeId?.toString();
-  if (actorEmployeeId && actorEmployeeId === expense.employeeId.toString()) {
+  if (!isSuperAdmin && actorEmployeeId && actorEmployeeId === expense.employeeId.toString()) {
     throw new ApiError(403, 'Separation of duties violation: You cannot decide or approve your own expense claim.');
   }
 
   // 2b. Executive Policy: HR applicant expenses can ONLY be decided by Super Admin
   await assertSuperAdminIfApplicantIsHR(expense.employeeId, actor, 'expense claim');
-
-  const isSuperAdmin = actor.role === 'Super Admin' || actor.roles?.some((r) => r.name === 'Super Admin');
-  const isHR = actor.role === 'HR Manager' || actor.roles?.some((r) => r.name === 'HR Manager');
 
   // 3. Executive Escalation Protection: Only Super Admin (or HR) can decide on claims in 'pending_admin'
   if (expense.status === 'pending_admin' && !isSuperAdmin && !isHR) {

@@ -12,6 +12,7 @@
     "clean:test-dbs": "node src/scripts/cleanTestDbs.js",
     "clean:prod-db": "node src/scripts/cleanProductionDb.js",
     "backup:restore": "node src/scripts/restoreBackup.js",
+    "e2e:server": "node src/scripts/e2eEncashmentServer.js",
     "seed:roles": "node src/seed/roles.seed.js"
   },
   "dependencies": {

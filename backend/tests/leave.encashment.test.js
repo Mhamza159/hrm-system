@@ -15,6 +15,7 @@ import { Employee } from '../src/models/employee.model.js';
 import { LeaveType } from '../src/models/leaveType.model.js';
 import { LeaveBalance } from '../src/models/leaveBalance.model.js';
 import { LeaveEncashment } from '../src/models/leaveEncashment.model.js';
+import { SalaryStructure } from '../src/models/salaryStructure.model.js';
 import { initializeEmployeeLeaveBalances } from '../src/modules/leaves/leave.service.js';
 
 describe('Module M6 — Year-End Leave Encashment Engine (Slice 6.13-TEST)', () => {
@@ -32,6 +33,7 @@ describe('Module M6 — Year-End Leave Encashment Engine (Slice 6.13-TEST)', () 
     await LeaveType.deleteMany({});
     await LeaveBalance.deleteMany({});
     await LeaveEncashment.deleteMany({});
+    await SalaryStructure.deleteMany({});
 
     // Roles
     const hrRole = await Role.create({
@@ -52,14 +54,20 @@ describe('Module M6 — Year-End Leave Encashment Engine (Slice 6.13-TEST)', () 
       ]
     });
 
-    // Employee with 60,000 PKR basic salary (= 6,000,000 paisa)
     employeeEmp = await Employee.create({
       name: 'Encashment Applicant',
       employeeCode: 'EMP-ENC-01',
       workEmail: 'encash.applicant@example.com',
-      basicSalaryPaisa: 6000000, // 60,000 PKR basic
       joiningDate: new Date('2024-01-01'),
       status: 'Active'
+    });
+    // Real salary lives in the active salary structure: 90,000 PKR basic (= 9,000,000 paisa)
+    await SalaryStructure.create({
+      employeeId: employeeEmp._id,
+      effectiveFrom: new Date('2024-01-01'),
+      basicSalary: 9000000,
+      grossSalary: 12000000,
+      status: 'active'
     });
 
     // Users
@@ -140,9 +148,7 @@ describe('Module M6 — Year-End Leave Encashment Engine (Slice 6.13-TEST)', () 
   });
 
   it('3. should successfully submit encashment request, compute daily rate & payout in integer paisa, and atomically reserve encashedDays', async () => {
-    // 5 days encashment
-    // Salary = 6,000,000 paisa (60,000 PKR) -> Daily rate = 6,000,000 / 30 = 200,000 paisa (2,000 PKR)
-    // Total payout = 5 * 200,000 = 1,000,000 paisa (10,000 PKR)
+    // Basic 9,000,000 paisa / 30 = 300,000 paisa (3,000 PKR) per day; 5 days = 1,500,000 paisa
     const res = await request(app)
       .post('/api/v1/leaves/encash')
       .set('Authorization', `Bearer ${employeeToken}`)
@@ -156,8 +162,8 @@ describe('Module M6 — Year-End Leave Encashment Engine (Slice 6.13-TEST)', () 
     expect(res.status).toBe(201);
     expect(res.body.success).toBe(true);
     expect(res.body.data.days).toBe(5);
-    expect(res.body.data.dailyRatePaisa).toBe(200000);
-    expect(res.body.data.totalAmountPaisa).toBe(1000000);
+    expect(res.body.data.dailyRatePaisa).toBe(300000);
+    expect(res.body.data.totalAmountPaisa).toBe(1500000);
     expect(res.body.data.status).toBe('pending');
 
     // Verify atomic update in LeaveBalance
@@ -213,5 +219,96 @@ describe('Module M6 — Year-End Leave Encashment Engine (Slice 6.13-TEST)', () 
     balDoc = await LeaveBalance.findOne({ employeeId: employeeEmp._id, year: currentYear });
     cat = balDoc.balances.find((b) => b.leaveTypeId.toString() === annualTypeId.toString());
     expect(cat.encashedDays).toBe(5);
+  });
+
+  it('6. preview gives the real daily rate and how much of the yearly cap is left', async () => {
+    const res = await request(app)
+      .get(`/api/v1/leaves/encash/preview?year=${currentYear}`)
+      .set('Authorization', `Bearer ${employeeToken}`);
+    expect(res.status).toBe(200);
+    // 5 approved + 2 rejected (rejected does not count)
+    expect(res.body.data).toMatchObject({ dailyRatePaisa: 300000, maxDays: 15, requestedThisYear: 5, remainingCap: 10 });
+  });
+
+  it('7. the 15-day yearly cap counts all requests together, not one at a time', async () => {
+    await LeaveBalance.updateOne(
+      { employeeId: employeeEmp._id, year: currentYear, 'balances.leaveTypeId': annualTypeId },
+      { $set: { 'balances.$.allocatedDays': 40 } }
+    );
+    const ask = (days) =>
+      request(app).post('/api/v1/leaves/encash').set('Authorization', `Bearer ${employeeToken}`).send({ leaveTypeId: annualTypeId, days, year: currentYear });
+    expect((await ask(11)).status).toBe(400); // 5 + 11 > 15
+    expect((await ask(10)).status).toBe(201); // exactly 15
+    const over = await ask(1);
+    expect(over.status).toBe(400);
+    expect(over.body.message).toMatch(/at most 0 more/);
+  });
+
+  it('8. no active salary on file means no request (no made-up rate)', async () => {
+    await SalaryStructure.updateMany({ employeeId: employeeEmp._id }, { $set: { status: 'historical' } });
+    const res = await request(app)
+      .post('/api/v1/leaves/encash')
+      .set('Authorization', `Bearer ${employeeToken}`)
+      .send({ leaveTypeId: annualTypeId, days: 1, year: currentYear - 1 });
+    expect(res.status).toBe(400);
+    expect(res.body.message).toMatch(/No active salary/);
+    await SalaryStructure.updateMany({ employeeId: employeeEmp._id }, { $set: { status: 'active' } });
+  });
+
+  it('9. a decider with leave.encash:all cannot approve their own request; employees cannot decide at all', async () => {
+    const payrollRole = await Role.create({
+      name: 'Payroll Officer',
+      permissions: [{ action: 'leave.encash', subject: 'Leave', scope: 'all' }]
+    });
+    const officerEmp = await Employee.create({ name: 'Payroll Officer', employeeCode: 'EMP-ENC-02', joiningDate: new Date('2024-01-01'), status: 'Active' });
+    const officer = await User.create({ email: 'payroll.encash@example.com', passwordHash: 'x', employeeId: officerEmp._id, roles: [payrollRole._id] });
+    officerEmp.userId = officer._id;
+    await officerEmp.save();
+    const own = await LeaveEncashment.create({
+      employeeId: officerEmp._id, year: currentYear, leaveTypeId: annualTypeId, days: 1, dailyRatePaisa: 1, totalAmountPaisa: 1
+    });
+    const officerToken = jwt.sign({ userId: officer._id, email: officer.email }, env.JWT_ACCESS_SECRET, { expiresIn: '1h' });
+
+    const self = await request(app).patch(`/api/v1/leaves/encash/${own._id}`).set('Authorization', `Bearer ${officerToken}`).send({ action: 'approve' });
+    expect(self.status).toBe(403);
+
+    const byEmployee = await request(app).patch(`/api/v1/leaves/encash/${own._id}`).set('Authorization', `Bearer ${employeeToken}`).send({ action: 'approve' });
+    expect(byEmployee.status).toBe(403);
+  });
+
+  it('10. employees only see their own encashments; HR sees everyone', async () => {
+    const mine = await request(app).get(`/api/v1/leaves/encash?year=${currentYear}`).set('Authorization', `Bearer ${employeeToken}`);
+    expect(mine.body.data.every((e) => String(e.employeeId._id) === String(employeeEmp._id))).toBe(true);
+    const all = await request(app).get(`/api/v1/leaves/encash?year=${currentYear}`).set('Authorization', `Bearer ${hrToken}`);
+    expect(all.body.data.some((e) => String(e.employeeId._id) !== String(employeeEmp._id))).toBe(true);
+  });
+
+  it('11. PBAC: a role with leave.approve:all but encashment narrowed to own sees only its own claims and cannot decide', async () => {
+    const narrowedRole = await Role.create({
+      name: 'Leave Approver Narrowed',
+      permissions: [
+        { action: 'leave.approve', subject: 'Leave', scope: 'all' },
+        { action: 'leave.encash', subject: 'Leave', scope: 'own' }
+      ]
+    });
+    const u = await User.create({ email: 'narrowed.encash@example.com', passwordHash: 'x', roles: [narrowedRole._id] });
+    const tok = jwt.sign({ userId: u._id, email: u.email }, env.JWT_ACCESS_SECRET, { expiresIn: '1h' });
+    const someone = await LeaveEncashment.findOne({ employeeId: employeeEmp._id }).lean();
+
+    const list = await request(app).get(`/api/v1/leaves/encash?year=${currentYear}`).set('Authorization', `Bearer ${tok}`);
+    // No employee profile linked -> cannot list anyone else's (salary-revealing) claims
+    expect(list.status === 404 || (list.body.data || []).length === 0).toBe(true);
+    expect((await request(app).get(`/api/v1/leaves/encash/${someone._id}`).set('Authorization', `Bearer ${tok}`)).status).toBe(403);
+    expect((await request(app).patch(`/api/v1/leaves/encash/${someone._id}`).set('Authorization', `Bearer ${tok}`).send({ action: 'approve' })).status).toBe(403);
+  });
+
+  it('12. permission off: a role without leave.encash gets 403 on every encashment endpoint', async () => {
+    const offRole = await Role.create({ name: 'No Encash', permissions: [{ action: 'leave.view', subject: 'Leave', scope: 'own' }] });
+    const u = await User.create({ email: 'off.encash@example.com', passwordHash: 'x', employeeId: employeeEmp._id, roles: [offRole._id] });
+    const tok = jwt.sign({ userId: u._id, email: u.email }, env.JWT_ACCESS_SECRET, { expiresIn: '1h' });
+    const auth = (r) => r.set('Authorization', `Bearer ${tok}`);
+    expect((await auth(request(app).get('/api/v1/leaves/encash'))).status).toBe(403);
+    expect((await auth(request(app).get('/api/v1/leaves/encash/preview'))).status).toBe(403);
+    expect((await auth(request(app).post('/api/v1/leaves/encash')).send({ leaveTypeId: annualTypeId, days: 1 })).status).toBe(403);
   });
 });

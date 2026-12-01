@@ -123,7 +123,7 @@ export function Sidebar({ isOpen = false, onClose }) {
         { name: 'My Leaves', path: '/leaves', permission: 'leave.view', excludeSuperAdmin: true },
         { name: 'Leave Approvals', path: '/leaves/approvals', permission: 'leave.approve' },
         { name: 'Leave Calendar', path: '/leaves/calendar', permission: 'leave.view' },
-        { name: 'Leave Encashment', path: '/leaves/encashment', permission: 'leave.view' },
+        { name: 'Leave Encashment', path: '/leaves/encashment', permission: 'leave.encash' },
         { name: 'Public Holidays', path: '/holidays' },
         { name: 'Leave Types', path: '/leave-types', permission: 'leave.settings' }
       ]

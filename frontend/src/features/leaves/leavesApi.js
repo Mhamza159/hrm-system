@@ -252,6 +252,11 @@ export const leavesApi = baseApi.injectEndpoints({
       providesTags: ['Leave']
     }),
 
+    getEncashmentPreview: builder.query({
+      query: (params) => ({ url: '/leaves/encash/preview', params }),
+      providesTags: ['Leave']
+    }),
+
     requestLeaveEncashment: builder.mutation({
       query: (body) => ({
         url: '/leaves/encash',
@@ -266,6 +271,20 @@ export const leavesApi = baseApi.injectEndpoints({
         url: `/leaves/encash/${id}`,
         method: 'PATCH',
         body
+      }),
+      invalidatesTags: ['Leave']
+    }),
+
+    getLeaveEncashmentById: builder.query({
+      query: (id) => `/leaves/encash/${id}`,
+      providesTags: (result, error, id) => [{ type: 'Leave', id }]
+    }),
+
+    cancelLeaveEncashment: builder.mutation({
+      query: ({ id, reason }) => ({
+        url: `/leaves/encash/${id}/cancel`,
+        method: 'PATCH',
+        body: { reason }
       }),
       invalidatesTags: ['Leave']
     }),
@@ -307,7 +326,10 @@ export const {
   useCancelLeaveMutation,
   useGetLeaveCalendarQuery,
   useGetLeaveEncashmentsQuery,
+  useGetEncashmentPreviewQuery,
   useRequestLeaveEncashmentMutation,
   useDecideLeaveEncashmentMutation,
+  useGetLeaveEncashmentByIdQuery,
+  useCancelLeaveEncashmentMutation,
   useAdjustLeaveBalanceMutation
 } = leavesApi;
