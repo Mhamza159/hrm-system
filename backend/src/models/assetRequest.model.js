@@ -52,10 +52,13 @@ const AssetRequestSchema = new mongoose.Schema(
     },
     status: {
       type: String,
-      enum: ['pending', 'approved', 'rejected', 'allocated'],
+      enum: ['pending', 'approved', 'rejected', 'allocated', 'cancelled'],
       default: 'pending',
       index: true
     },
+    // Withdrawn by the person who asked
+    cancelledAt: { type: Date, default: null },
+    cancelReason: { type: String, trim: true, default: '' },
     allocatedAssetId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Asset',

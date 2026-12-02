@@ -146,5 +146,15 @@ await ExpenseCategory.create([
   { name: 'Team meals', code: 'MEALS', description: 'Meals with clients or the team', maxLimitPaisa: 0, monthlyLimitPaisa: 0, requiresReceipt: false }
 ]);
 
+// Assets e2e: an employee and their department manager in their own department, so other
+// specs' people stay department-less
+const { Department } = await import(B('src/models/department.model.js'));
+const fieldOps = await Department.create({ name: 'Field Ops', code: 'FOPS', status: 'active' });
+// No salary structures, so payroll specs' figures are unchanged
+const aMgr = await person('amgr', 'Asma Manager', 'Department Manager', null);
+const aEmp = await person('aemp', 'Adeel Field', 'Employee', null);
+await Employee.updateMany({ _id: { $in: [aMgr.emp._id, aEmp.emp._id] } }, { departmentId: fieldOps._id });
+await Employee.updateOne({ _id: aEmp.emp._id }, { managerId: aMgr.emp._id });
+
 await mongoose.disconnect();
 await import(B('src/server.js'));

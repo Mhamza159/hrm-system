@@ -15,7 +15,7 @@ const HistorySubSchema = new mongoose.Schema(
   {
     action: {
       type: String,
-      enum: ['created', 'assigned', 'returned', 'repair_sent', 'repair_completed', 'retired', 'restored'],
+      enum: ['created', 'assigned', 'returned', 'repair_sent', 'repair_completed', 'retired', 'restored', 'lost', 'reinstated', 'issue_resolved'],
       required: true
     },
     employeeId: {
@@ -126,6 +126,15 @@ const IssueSubSchema = new mongoose.Schema(
       type: String,
       trim: true,
       default: ''
+    },
+    resolvedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null
+    },
+    resolvedAt: {
+      type: Date,
+      default: null
     }
   },
   { _id: true, timestamps: true }
@@ -211,6 +220,13 @@ const AssetSchema = new mongoose.Schema(
     hasOpenIssue: {
       type: Boolean,
       default: false
+    },
+    // Why and when it left service (retired or lost), and who was holding it if it was lost
+    disposal: {
+      reason: { type: String, trim: true, default: '' },
+      at: { type: Date, default: null },
+      by: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+      lastCustodian: { type: mongoose.Schema.Types.ObjectId, ref: 'Employee', default: null }
     },
     history: [HistorySubSchema],
     repairs: [RepairSubSchema],

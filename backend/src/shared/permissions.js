@@ -650,7 +650,7 @@ export const PERMISSIONS_CATALOGUE = [
       {
         action: 'asset.request',
         label: 'Requisition Equipment',
-        description: 'Request hardware or software licenses for subordinates or team.',
+        description: 'Request hardware or software: for yourself (own), your department (department) or anyone (all).',
         allowedScopes: ['own', 'department', 'all'],
         defaultScope: 'department'
       },

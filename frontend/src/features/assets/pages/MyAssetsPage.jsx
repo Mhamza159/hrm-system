@@ -1,353 +1,287 @@
 /**
  * @file MyAssetsPage.jsx
- * @description Employee Self-Service Equipment Custody, Health Tracking & Issue Flagging View.
- * 
- * SPECIFICATION & DESIGN:
- * - Module: M23 Asset Management (BUILD-GUIDE Section 20 · Row 23.6)
- * - Design System: Forest & Emerald (#00C471 brand primary, #111D17 dark surface, #1A3125 dark border).
- * - Interactive Row Click: Clicking any row opens comprehensive AssetDetailModal.
- * - Dedicated Buttons / Pills Tab Switcher: Filter between All, Active, Hardware, Licenses, and In-Repair.
+ * @description An employee's own equipment: what they hold and what it is worth, warranty cover,
+ * problems they reported and where those stand, and the equipment they have asked for.
  */
 
-import React, { useState, useMemo } from 'react';
-import {
-  Laptop,
-  AlertTriangle,
-  Calendar,
-  Cpu,
-  HardDrive,
-  ShieldCheck,
-  CheckCircle2,
-  Clock,
-  Search,
-  Filter,
-  Eye,
-  Wrench,
-  PackageCheck,
-  Tag,
-  Key
-} from 'lucide-react';
-import { useGetMyAssetsQuery } from '../assetApi.js';
+import React, { useMemo, useState } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
+import { toast } from 'sonner';
+import { AlertTriangle, ChevronRight, PackageOpen, Plus, Search } from 'lucide-react';
+import { PageHeader } from '../../../components/common/PageHeader.jsx';
 import { ScreenSkeleton } from '../../../components/common/ScreenSkeleton.jsx';
 import { RefreshButton } from '../../../components/common/RefreshButton.jsx';
-import { AssetIssueModal } from '../components/AssetIssueModal.jsx';
-import { AssetDetailModal } from '../components/AssetDetailModal.jsx';
-import { formatDate } from '../../../lib/formatters.js';
+import { Can } from '../../../components/common/Can.jsx';
+import { CountUp, StaggerList, StaggerItem, btn, cardCls, inputCls } from '../../../components/common/kit.jsx';
+import { usePermission } from '../../../hooks/usePermission.js';
+import { springs } from '../../../lib/motion.js';
+import { cn } from '../../../lib/utils.js';
+import { useGetMyAssetsQuery, useGetAssetRequestsQuery, useCancelAssetRequestMutation } from '../assetApi.js';
+import AssetDetailModal from '../components/AssetDetailModal.jsx';
+import AssetRequestModal from '../components/AssetRequestModal.jsx';
+import { useAssetFlows } from '../components/assetFlows.jsx';
+import { useAuth } from '../../../hooks/useAuth.js';
+import { AssetStatus, AssetTag, TypeIcon, Pill, CoverPill, RequestStatus, ISSUE_STATUS, ISSUE_TYPES, CONDITION, specLine, typeLabel, day, pkr, coverState } from '../components/assetParts.jsx';
 
-export const MyAssetsPage = () => {
-  const [selectedAssetForIssue, setSelectedAssetForIssue] = useState(null);
-  const [selectedAssetForDetail, setSelectedAssetForDetail] = useState(null);
-  const [activeTab, setActiveTab] = useState('all');
-  const [searchQuery, setSearchQuery] = useState('');
+const FILTERS = [
+  { key: 'all', label: 'All', test: () => true },
+  { key: 'hardware', label: 'Devices', test: (a) => a.type !== 'software_license' },
+  { key: 'licences', label: 'Licences', test: (a) => a.type === 'software_license' },
+  { key: 'attention', label: 'Needs attention', test: (a) => a.status === 'under_repair' || a.hasOpenIssue || ['red', 'amber'].includes(coverState(a.warrantyExpiresAt || a.licenseExpiresAt)?.tone) }
+];
 
-  const { data: assetsRes, isLoading, isFetching, refetch } = useGetMyAssetsQuery();
-  const assets = assetsRes?.data || (Array.isArray(assetsRes) ? assetsRes : []);
+export default function MyAssetsPage() {
+  const reduce = useReducedMotion();
+  const { can } = usePermission();
+  const { user } = useAuth();
+  const flows = useAssetFlows();
+  const [filter, setFilter] = useState('all');
+  const [q, setQ] = useState('');
+  const [openId, setOpenId] = useState(null);
+  const [requesting, setRequesting] = useState(false);
 
-  // Filtered Assets based on tabs & search
-  const filteredAssets = useMemo(() => {
-    return assets.filter((asset) => {
-      // Tab filter
-      if (activeTab === 'assigned' && asset.status !== 'assigned') return false;
-      if (activeTab === 'repair' && asset.status !== 'under_repair' && !asset.hasOpenIssue) return false;
-      if (activeTab === 'hardware' && asset.type === 'software_license') return false;
-      if (activeTab === 'software' && asset.type !== 'software_license') return false;
+  const { data, isLoading, isFetching, error, refetch } = useGetMyAssetsQuery();
+  const canRequest = can('asset.request', 'AssetRequest');
+  const reqQ = useGetAssetRequestsQuery(undefined, { skip: !canRequest });
+  const [cancelRequest, { isLoading: cancelling }] = useCancelAssetRequestMutation();
+  const assets = useMemo(() => data?.data || [], [data]);
 
-      // Search filter
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
-        const tag = (asset.assetTag || '').toLowerCase();
-        const name = (asset.name || '').toLowerCase();
-        const sn = (asset.serialNumber || '').toLowerCase();
-        const model = (asset.modelNumber || '').toLowerCase();
-        return tag.includes(q) || name.includes(q) || sn.includes(q) || model.includes(q);
-      }
+  const rows = useMemo(() => {
+    const f = FILTERS.find((x) => x.key === filter) || FILTERS[0];
+    const term = q.trim().toLowerCase();
+    return assets.filter((a) => f.test(a) && (!term || [a.assetTag, a.name, a.serialNumber, a.modelNumber].some((v) => (v || '').toLowerCase().includes(term))));
+  }, [assets, filter, q]);
 
-      return true;
-    });
-  }, [assets, activeTab, searchQuery]);
+  if (isLoading && !data) return <ScreenSkeleton variant="table" />;
 
-  // KPI Calculations
-  const stats = useMemo(() => {
-    const total = assets.length;
-    const hardware = assets.filter((a) => a.type !== 'software_license').length;
-    const software = assets.filter((a) => a.type === 'software_license').length;
-    const issues = assets.filter((a) => a.hasOpenIssue || a.status === 'under_repair').length;
-    return { total, hardware, software, issues };
-  }, [assets]);
+  const value = assets.reduce((s, a) => s + (a.bookValuePaisa || 0), 0);
+  const issues = assets.flatMap((a) => (a.myIssues || []).map((i) => ({ ...i, asset: a }))).sort((x, y) => new Date(y.reportedAt) - new Date(x.reportedAt));
+  const openIssues = issues.filter((i) => i.status !== 'resolved').length;
+  const nextCover = assets
+    .map((a) => ({ a, d: a.warrantyExpiresAt || a.licenseExpiresAt }))
+    .filter((x) => x.d && new Date(x.d) >= new Date())
+    .sort((x, y) => new Date(x.d) - new Date(y.d))[0];
+  const myRequests = (reqQ.data?.data || []).filter((r) => r.status === 'pending' || Date.now() - new Date(r.updatedAt) < 30 * 86400000);
+  const holder = openId ? assets.find((a) => a._id === openId) : null;
 
-  if (isLoading && !assetsRes) {
-    return (
-      <div className="p-6 max-w-7xl mx-auto space-y-6">
-        <ScreenSkeleton variant="table" />
-      </div>
-    );
-  }
-
-  const tabPills = [
-    { id: 'all', label: 'All Equipment', count: assets.length },
-    { id: 'assigned', label: 'Active Custody', count: assets.filter((a) => a.status === 'assigned').length },
-    { id: 'hardware', label: 'Hardware Devices', count: stats.hardware },
-    { id: 'software', label: 'Software Licenses', count: stats.software },
-    { id: 'repair', label: 'In Repair / Issues', count: stats.issues }
+  const stats = [
+    { label: 'In your care', value: assets.length, sub: `${assets.filter((a) => a.type !== 'software_license').length} devices, ${assets.filter((a) => a.type === 'software_license').length} licences` },
+    { label: 'Worth today', value: value / 100, money: true, sub: 'what the company values them at' },
+    { label: 'Open problems', value: openIssues, sub: openIssues ? 'HR is on it' : 'nothing reported', warn: openIssues > 0 },
+    { label: 'Next cover ending', text: nextCover ? day(nextCover.d) : 'None soon', sub: nextCover ? nextCover.a.name : 'warranties and licences are fine' }
   ];
 
+  const withdraw = async (r) => {
+    try {
+      await cancelRequest({ id: r._id }).unwrap();
+      toast.success('Request withdrawn');
+    } catch (err) {
+      toast.error(err?.data?.message || 'The request could not be withdrawn.');
+    }
+  };
+
   return (
-    <div className="p-6 max-w-7xl mx-auto space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900 dark:text-white tracking-tight flex items-center gap-2.5">
-            <Laptop className="w-7 h-7 text-[#00C471]" />
-            My Assigned Assets
-          </h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-            Company equipment, physical hardware, and software licenses registered under your custody.
-          </p>
-        </div>
-        <RefreshButton onRefresh={refetch} isFetching={isFetching} />
-      </div>
-
-      {/* KPI Metric Summary Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-        <div className="p-4 rounded-2xl bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] shadow-2xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Total Custody</span>
-            <PackageCheck className="w-4 h-4 text-[#00C471]" />
+    <div className="space-y-6">
+      <PageHeader
+        title="My equipment"
+        description="Company equipment and licences you hold. Report a problem here and HR will pick it up."
+        actions={
+          <div className="flex items-center gap-2">
+            <RefreshButton
+              onRefresh={() => {
+                refetch();
+                if (canRequest) reqQ.refetch();
+              }}
+              isFetching={isFetching || reqQ.isFetching}
+            />
+            <Can I="asset.request" a="AssetRequest">
+              <button type="button" className={btn.primary} onClick={() => setRequesting(true)}>
+                <Plus className="h-4 w-4" /> Request equipment
+              </button>
+            </Can>
           </div>
-          <p className="text-2xl font-bold text-slate-900 dark:text-white mt-1 tabular-nums">
-            {stats.total}
-          </p>
-          <span className="text-[11px] text-slate-400">Registered assets</span>
-        </div>
+        }
+      />
 
-        <div className="p-4 rounded-2xl bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] shadow-2xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Hardware</span>
-            <Laptop className="w-4 h-4 text-emerald-500" />
-          </div>
-          <p className="text-2xl font-bold text-slate-900 dark:text-white mt-1 tabular-nums">
-            {stats.hardware}
-          </p>
-          <span className="text-[11px] text-slate-400">Physical devices</span>
-        </div>
+      <StaggerList as="dl" className={cn(cardCls, 'grid grid-cols-2 overflow-hidden lg:grid-cols-4')}>
+        {stats.map((s, i) => (
+          <StaggerItem as="div" key={s.label} className={cn('border-slate-100 px-5 py-4 dark:border-[#1A3125]', i > 0 && 'border-l', i >= 2 && 'max-lg:border-t', i === 2 && 'max-lg:border-l-0')}>
+            <dt className="text-xs text-slate-500 dark:text-slate-400">{s.label}</dt>
+            <dd className={cn('mt-1 text-xl font-bold tracking-tight', s.warn ? 'text-amber-700 dark:text-amber-300' : 'text-slate-900 dark:text-white')}>
+              {s.text ?? (
+                <>
+                  {s.money && 'PKR '}
+                  <CountUp value={s.value} format={(v) => v.toLocaleString('en-PK')} />
+                </>
+              )}
+            </dd>
+            <dd className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">{s.sub}</dd>
+          </StaggerItem>
+        ))}
+      </StaggerList>
 
-        <div className="p-4 rounded-2xl bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] shadow-2xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Licenses</span>
-            <Key className="w-4 h-4 text-cyan-500" />
-          </div>
-          <p className="text-2xl font-bold text-slate-900 dark:text-white mt-1 tabular-nums">
-            {stats.software}
-          </p>
-          <span className="text-[11px] text-slate-400">Software subscriptions</span>
-        </div>
-
-        <div className="p-4 rounded-2xl bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] shadow-2xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Open Tickets</span>
-            <AlertTriangle className={`w-4 h-4 ${stats.issues > 0 ? 'text-amber-500' : 'text-slate-400'}`} />
-          </div>
-          <p className={`text-2xl font-bold mt-1 tabular-nums ${stats.issues > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-slate-900 dark:text-white'}`}>
-            {stats.issues}
-          </p>
-          <span className="text-[11px] text-slate-400">In maintenance / repair</span>
-        </div>
-      </div>
-
-      {/* Main Container */}
-      <div className="bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] rounded-2xl overflow-hidden shadow-2xs">
-        {/* Buttons / Pills Tab Switcher & Search Bar */}
-        <div className="p-4 border-b border-slate-100 dark:border-[#1A3125] flex flex-col md:flex-row md:items-center justify-between gap-3 bg-slate-50/50 dark:bg-[#0B1511]/50">
-          {/* Pills Tabs */}
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 md:pb-0 custom-scrollbar">
-            {tabPills.map((tab) => {
-              const isActive = activeTab === tab.id;
+      <section className={cardCls}>
+        <div className="flex flex-col gap-3 border-b border-slate-100 px-4 pt-3 dark:border-[#1A3125] lg:flex-row lg:items-end lg:justify-between">
+          <div role="tablist" aria-label="Filter equipment" className="-mb-px flex gap-5 overflow-x-auto">
+            {FILTERS.map((f) => {
+              const on = f.key === filter;
               return (
                 <button
-                  key={tab.id}
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all duration-150 flex items-center gap-1.5 shrink-0 cursor-pointer ${
-                    isActive
-                      ? 'bg-[#00C471] text-white shadow-2xs shadow-emerald-500/20'
-                      : 'bg-white dark:bg-[#162820] text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#1E362B] border border-slate-200 dark:border-[#1A3125]'
-                  }`}
+                  key={f.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={on}
+                  onClick={() => setFilter(f.key)}
+                  className={cn('relative flex shrink-0 items-center gap-2 pb-3 text-[13px] font-semibold transition-colors cursor-pointer', on ? 'text-slate-900 dark:text-white' : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200')}
                 >
-                  <span>{tab.label}</span>
-                  <span
-                    className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
-                      isActive
-                        ? 'bg-white/20 text-white'
-                        : 'bg-slate-100 dark:bg-[#0B1511] text-slate-500 dark:text-slate-400'
-                    }`}
-                  >
-                    {tab.count}
-                  </span>
+                  {f.label}
+                  <span className="min-w-[1.25rem] rounded-full bg-slate-100 px-1.5 text-center text-[11px] tabular-nums text-slate-500 dark:bg-white/5 dark:text-slate-400">{assets.filter(f.test).length}</span>
+                  {on && <motion.span layoutId="my-assets-tab" transition={reduce ? { duration: 0 } : springs.snappy} className="absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-[#00C471]" />}
                 </button>
               );
             })}
           </div>
-
-          {/* Search Toolbar */}
-          <div className="relative w-full md:w-72 shrink-0">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search tag, name, serial..."
-              className="w-full pl-8 pr-3 py-1.5 text-xs bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] rounded-xl text-slate-900 dark:text-white placeholder-slate-400 focus:outline-hidden focus:border-[#00C471] focus:ring-1 focus:ring-[#00C471]"
-            />
+          <div className="relative pb-3 lg:w-72">
+            <Search className="pointer-events-none absolute left-3 top-[calc(50%-6px)] h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input type="search" aria-label="Search my equipment" placeholder="Tag, name or serial" value={q} onChange={(e) => setQ(e.target.value)} className={cn(inputCls, 'h-9 pl-9 text-[13px]')} />
           </div>
         </div>
 
-        {/* Data Table */}
-        {filteredAssets.length === 0 ? (
-          <div className="p-16 text-center space-y-3">
-            <div className="w-12 h-12 rounded-2xl bg-slate-100 dark:bg-[#162820] text-slate-400 flex items-center justify-center mx-auto border border-slate-200 dark:border-[#1A3125]">
-              <CheckCircle2 className="w-6 h-6 text-[#00C471]" />
-            </div>
-            <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-200">
-              {searchQuery ? 'No matching assets found' : 'No Assets In This Category'}
-            </h3>
-            <p className="text-xs text-slate-500 max-w-sm mx-auto">
-              {searchQuery
-                ? 'Try adjusting your search criteria or switching to a different tab.'
-                : 'You do not have any equipment matching this filter currently assigned to you.'}
-            </p>
+        {error ? (
+          <div className="px-6 py-14 text-center">
+            <p className="text-sm font-semibold text-slate-900 dark:text-white">Your equipment could not be loaded</p>
+            <button type="button" onClick={refetch} className={cn(btn.quiet, 'mt-3')}>
+              Try again
+            </button>
+          </div>
+        ) : rows.length === 0 ? (
+          <div className="px-6 py-14 text-center">
+            <span className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-emerald-50 text-emerald-700 dark:bg-[#00C471]/15 dark:text-emerald-300">
+              <PackageOpen className="h-6 w-6" />
+            </span>
+            <p className="mt-4 text-sm font-semibold text-slate-900 dark:text-white">{assets.length ? 'Nothing here' : 'You do not hold any company equipment'}</p>
+            <p className="mx-auto mt-1 max-w-sm text-xs text-slate-500 dark:text-slate-400">{assets.length ? 'Try another tab or search.' : 'When HR hands you a laptop, phone or licence it shows up here.'}</p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="border-b border-slate-100 dark:border-[#1A3125] text-slate-400 dark:text-slate-500 bg-slate-50/70 dark:bg-[#0B1511]/70 font-bold uppercase tracking-wider text-[10px]">
-                  <th className="py-3 px-4">Asset Tag & Category</th>
-                  <th className="py-3 px-4">Device / Software Name</th>
-                  <th className="py-3 px-4">Serial / License Number</th>
-                  <th className="py-3 px-4">Assigned On</th>
-                  <th className="py-3 px-4">Status & Health</th>
-                  <th className="py-3 px-4 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-[#1A3125]">
-                {filteredAssets.map((asset) => {
-                  const isUnderRepair = asset.status === 'under_repair' || asset.hasOpenIssue;
+          <StaggerList key={filter} className="grid gap-3 p-4 md:grid-cols-2 xl:grid-cols-3">
+            {rows.map((a) => {
+              const problem = a.myIssues?.find((i) => i.status !== 'resolved');
+              const canReport = a.status === 'assigned' && !a.hasReportedIssueInCycle;
+              return (
+                <StaggerItem key={a._id} className="flex flex-col rounded-xl border border-slate-200 p-4 transition-colors hover:border-[#00C471]/50 dark:border-[#1A3125]">
+                  <button type="button" onClick={() => setOpenId(a._id)} className="flex-1 text-left cursor-pointer" aria-label={`Open ${a.name}`}>
+                    <div className="flex items-start gap-3">
+                      <TypeIcon type={a.type} />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">{a.name}</p>
+                        <p className="truncate text-xs text-slate-500 dark:text-slate-400">{specLine(a.specifications) || typeLabel(a.type)}</p>
+                      </div>
+                      <AssetStatus status={a.status} />
+                    </div>
+                    <div className="mt-3 flex flex-wrap items-center gap-2">
+                      <AssetTag tag={a.assetTag} />
+                      <CoverPill date={a.warrantyExpiresAt || a.licenseExpiresAt} />
+                    </div>
+                    <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">
+                      {a.assignedAt ? `Yours since ${day(a.assignedAt)}` : 'Assigned to you'}
+                      {a.assignedCondition ? `, handed over ${CONDITION[a.assignedCondition]?.toLowerCase() || a.assignedCondition}` : ''}
+                    </p>
+                    {problem && (
+                      <p className="mt-2 flex items-center gap-1.5 text-xs text-amber-800 dark:text-amber-300">
+                        <AlertTriangle className="h-3.5 w-3.5" /> {ISSUE_TYPES[problem.issueType]}: {ISSUE_STATUS[problem.status]?.label.toLowerCase()}
+                      </p>
+                    )}
+                  </button>
+                  <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-100 pt-3 dark:border-[#1A3125]">
+                    {canReport ? (
+                      <button type="button" className={btn.ghost} onClick={() => flows.open('report', a)}>
+                        <AlertTriangle className="h-3.5 w-3.5" /> Report a problem
+                      </button>
+                    ) : (
+                      <span className="text-xs text-slate-400">{a.status === 'under_repair' ? 'Being repaired' : a.hasReportedIssueInCycle ? 'Problem already reported' : ''}</span>
+                    )}
+                    <button type="button" className={btn.ghost} onClick={() => setOpenId(a._id)}>
+                      Details <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </StaggerItem>
+              );
+            })}
+          </StaggerList>
+        )}
+      </section>
 
-                  return (
-                    <tr
-                      key={asset._id}
-                      onClick={() => setSelectedAssetForDetail(asset)}
-                      className="hover:bg-slate-50/80 dark:hover:bg-[#162820]/50 transition-colors cursor-pointer group"
-                    >
-                      {/* Asset Tag & Category */}
-                      <td className="py-3 px-4 whitespace-nowrap">
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-xs font-bold px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-                            {asset.assetTag}
-                          </span>
-                          <span className="text-[11px] font-semibold text-slate-400 capitalize">
-                            {asset.type?.replace('_', ' ') || 'Hardware'}
-                          </span>
-                        </div>
-                      </td>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <section className={cn(cardCls, 'p-5')}>
+          <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Problems you reported</h2>
+          {issues.length === 0 ? (
+            <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">None. If something stops working, report it from the device card.</p>
+          ) : (
+            <ul className="mt-3 divide-y divide-slate-100 dark:divide-[#1A3125]">
+              {issues.slice(0, 6).map((i) => (
+                <li key={i._id} className="flex items-start justify-between gap-3 py-2.5">
+                  <div className="min-w-0">
+                    <p className="text-[13px] font-semibold text-slate-900 dark:text-white">
+                      {ISSUE_TYPES[i.issueType]} <span className="font-normal text-slate-500">on {i.asset.name}</span>
+                    </p>
+                    <p className="truncate text-xs text-slate-500 dark:text-slate-400">{i.resolutionNotes || i.description}</p>
+                  </div>
+                  <div className="shrink-0 text-right">
+                    <Pill meta={ISSUE_STATUS[i.status]} />
+                    <p className="mt-1 text-[11px] text-slate-400">{day(i.reportedAt)}</p>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
 
-                      {/* Name & Model */}
-                      <td className="py-3 px-4">
-                        <div className="font-semibold text-slate-900 dark:text-white group-hover:text-[#00C471] transition-colors">
-                          {asset.name}
-                        </div>
-                        {asset.modelNumber && (
-                          <div className="text-[11px] text-slate-400">
-                            Model: {asset.modelNumber}
-                          </div>
-                        )}
-                      </td>
-
-                      {/* Serial Number */}
-                      <td className="py-3 px-4 font-mono text-slate-600 dark:text-slate-300 tabular-nums">
-                        {asset.serialNumber || '—'}
-                      </td>
-
-                      {/* Assigned Date */}
-                      <td className="py-3 px-4 text-slate-500 whitespace-nowrap">
-                        {asset.updatedAt ? formatDate(asset.updatedAt) : '—'}
-                      </td>
-
-                      {/* Status & Health */}
-                      <td className="py-3 px-4 whitespace-nowrap">
-                        <div className="flex items-center gap-2">
-                          {isUnderRepair ? (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400 border border-amber-200 dark:border-amber-800/60">
-                              <AlertTriangle className="w-3 h-3" />
-                              Issue Open
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800/60">
-                              <ShieldCheck className="w-3 h-3 text-[#00C471]" />
-                              Active Custody
-                            </span>
-                          )}
-                        </div>
-                      </td>
-
-                      {/* Actions */}
-                      <td className="py-3 px-4 text-right whitespace-nowrap">
-                        <div className="flex items-center justify-end gap-2" onClick={(e) => e.stopPropagation()}>
-                          {asset.hasReportedIssueInCycle ? (
-                            <span
-                              title="Issue already logged for this assignment cycle"
-                              className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400 border border-amber-200 dark:border-amber-900/50 flex items-center gap-1 select-none"
-                            >
-                              <CheckCircle2 className="w-3.5 h-3.5 text-amber-500" />
-                              <span>Issue Logged</span>
-                            </span>
-                          ) : (
-                            <button
-                              onClick={() => setSelectedAssetForIssue(asset)}
-                              title="Report defect or malfunction"
-                              className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-400 border border-rose-200 dark:border-rose-900/50 hover:bg-rose-100 transition-colors flex items-center gap-1 cursor-pointer"
-                            >
-                              <AlertTriangle className="w-3.5 h-3.5" />
-                              <span>Report Issue</span>
-                            </button>
-                          )}
-                          <button
-                            onClick={() => setSelectedAssetForDetail(asset)}
-                            title="View full specifications"
-                            className="p-1 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#162820] transition-colors cursor-pointer"
-                          >
-                            <Eye className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+        {canRequest && (
+          <section className={cn(cardCls, 'p-5')}>
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Your requests</h2>
+              <button type="button" className={btn.ghost} onClick={() => setRequesting(true)}>
+                <Plus className="h-3.5 w-3.5" /> New
+              </button>
+            </div>
+            {myRequests.length === 0 ? (
+              <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">Need a second screen or a phone for work? Ask for it and HR will allocate one.</p>
+            ) : (
+              <ul className="mt-3 divide-y divide-slate-100 dark:divide-[#1A3125]">
+                {myRequests.slice(0, 6).map((r) => (
+                  <li key={r._id} className="flex items-center justify-between gap-3 py-2.5">
+                    <div className="min-w-0">
+                      <p className="text-[13px] font-semibold text-slate-900 dark:text-white">{typeLabel(r.assetType)}</p>
+                      <p className="truncate text-xs text-slate-500 dark:text-slate-400">
+                        {r.status === 'rejected' && r.rejectionReason ? `Declined: ${r.rejectionReason}` : r.allocatedAssetId ? `${r.allocatedAssetId.name} (${r.allocatedAssetId.assetTag})` : `Asked ${day(r.createdAt)}`}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <RequestStatus status={r.status} />
+                      {r.status === 'pending' && String(r.requestedBy?._id || r.requestedBy) === String(user?._id || user?.id) && (
+                        <button type="button" className={btn.ghost} onClick={() => withdraw(r)} disabled={cancelling}>
+                          Withdraw
+                        </button>
+                      )}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
         )}
       </div>
 
-      {/* Asset Detail Modal */}
       <AssetDetailModal
-        isOpen={Boolean(selectedAssetForDetail)}
-        onClose={() => setSelectedAssetForDetail(null)}
-        asset={selectedAssetForDetail}
-        isOwnAsset={true}
-        onReportIssue={(asset) => {
-          setSelectedAssetForDetail(null);
-          setSelectedAssetForIssue(asset);
-        }}
+        assetId={openId}
+        onClose={() => setOpenId(null)}
+        open={flows.open}
+        perms={{ canAssign: false, canManage: false }}
+        isHolder
+        holderFacts={holder ? { hasReportedIssueInCycle: holder.hasReportedIssueInCycle } : undefined}
       />
-
-      {/* Report Issue Modal */}
-      <AssetIssueModal
-        isOpen={Boolean(selectedAssetForIssue)}
-        onClose={() => setSelectedAssetForIssue(null)}
-        asset={selectedAssetForIssue}
-      />
+      <AssetRequestModal isOpen={requesting} onClose={() => setRequesting(false)} />
+      {flows.element}
     </div>
   );
-};
-
-export default MyAssetsPage;
+}

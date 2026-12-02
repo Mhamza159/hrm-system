@@ -1,151 +1,89 @@
 /**
  * @file AssetIssueModal.jsx
- * @description Modal for employees to report defect, malfunction, or damage on assigned equipment.
- * 
- * SPECIFICATION:
- * - Module: M23 Asset Management (BUILD-GUIDE Section 20 · Row 23.6)
+ * @description The holder reports a problem with their equipment: what kind, how bad, and what
+ * happens. HR is notified. One report per handover.
  */
 
-import React, { useState } from 'react';
-import { X, AlertTriangle } from 'lucide-react';
-import { useReportAssetIssueMutation } from '../assetApi.js';
+import React, { useEffect, useState } from 'react';
 import { toast } from 'sonner';
+import { AlertTriangle } from 'lucide-react';
+import { useReportAssetIssueMutation } from '../assetApi.js';
+import { Dialog, Field, Choice, btn, inputCls, textareaCls } from '../../../components/common/kit.jsx';
+import { cn } from '../../../lib/utils.js';
+import { AssetTag, ISSUE_TYPES, SEVERITY } from './assetParts.jsx';
 
-const ISSUE_TYPES = [
-  { value: 'hardware_failure', label: 'Hardware Failure / Will Not Power On' },
-  { value: 'screen_damage', label: 'Screen Display / Crack' },
-  { value: 'battery_problem', label: 'Battery / Charging Issue' },
-  { value: 'keyboard_trackpad', label: 'Keyboard / Trackpad Defect' },
-  { value: 'software_license', label: 'License Expired / Software Problem' },
-  { value: 'network_wifi', label: 'Wi-Fi / Network Adapter Fault' },
-  { value: 'other', label: 'Other Defect' }
-];
-
-export const AssetIssueModal = ({ isOpen, onClose, asset }) => {
+export default function AssetIssueModal({ isOpen, onClose, asset }) {
   const [issueType, setIssueType] = useState('hardware_failure');
   const [severity, setSeverity] = useState('medium');
   const [description, setDescription] = useState('');
-  const [errorMsg, setErrorMsg] = useState('');
-
+  const [touched, setTouched] = useState(false);
   const [reportIssue, { isLoading }] = useReportAssetIssueMutation();
 
-  if (!isOpen || !asset) return null;
+  useEffect(() => {
+    if (!isOpen) return;
+    setIssueType(asset?.type === 'software_license' ? 'software_license' : 'hardware_failure');
+    setSeverity('medium');
+    setDescription('');
+    setTouched(false);
+  }, [isOpen, asset?._id, asset?.type]);
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    setErrorMsg('');
+  if (!asset) return <Dialog open={false} onClose={onClose} />;
+  const error = description.trim().length < 5 ? 'Describe what happens (at least 5 characters).' : null;
 
-    if (!description.trim()) {
-      setErrorMsg('Please describe the problem or fault.');
-      return;
-    }
-
+  const submit = async () => {
+    setTouched(true);
+    if (error) return;
     try {
-      await reportIssue({
-        id: asset._id,
-        issueType,
-        severity,
-        description: description.trim()
-      }).unwrap();
-
-      toast.success('Defect report submitted to HR support.');
+      await reportIssue({ id: asset._id, issueType, severity, description: description.trim() }).unwrap();
+      toast.success('Problem reported', { description: 'HR has been told and will get back to you.' });
       onClose();
     } catch (err) {
-      setErrorMsg(err?.data?.message || err?.message || 'Failed to submit issue report.');
+      toast.error(err?.data?.message || 'The problem could not be reported.');
     }
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/15 backdrop-blur-xs">
-      <div className="bg-white dark:bg-[#0F111A] border border-slate-200 dark:border-[#1E2235] w-full max-w-md rounded-2xl shadow-2xl p-6">
-        <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-[#1E2235]">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 flex items-center justify-center border border-rose-100 dark:border-rose-800">
-              <AlertTriangle className="w-5 h-5" />
-            </div>
-            <div>
-              <h3 className="font-semibold text-slate-900 dark:text-white text-sm">Report Equipment Defect</h3>
-              <p className="text-xs text-slate-500 font-mono">{asset.assetTag} · {asset.name}</p>
-            </div>
-          </div>
-          <button onClick={onClose} className="text-slate-400 hover:text-slate-600 p-1 rounded-lg">
-            <X className="w-4 h-4" />
+    <Dialog
+      open={isOpen}
+      onClose={onClose}
+      busy={isLoading}
+      icon={AlertTriangle}
+      title="Report a problem"
+      subtitle={
+        <span className="flex items-center gap-2 pt-1">
+          <AssetTag tag={asset.assetTag} /> {asset.name}
+        </span>
+      }
+      footer={
+        <>
+          <button type="button" className={btn.quiet} onClick={onClose} disabled={isLoading}>
+            Cancel
           </button>
-        </div>
-
-        <form onSubmit={handleSubmit} className="mt-4 space-y-4">
-          {errorMsg && (
-            <div className="p-3 text-xs bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-400 rounded-xl">
-              {errorMsg}
-            </div>
-          )}
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Issue Category <span className="text-rose-500">*</span>
-            </label>
-            <select
-              value={issueType}
-              onChange={(e) => setIssueType(e.target.value)}
-              className="w-full px-3.5 py-2 rounded-xl text-xs bg-slate-50 dark:bg-[#151926] border border-slate-200 dark:border-[#1E2235] text-slate-900 dark:text-white focus:outline-hidden"
-            >
-              {ISSUE_TYPES.map((t) => (
-                <option key={t.value} value={t.value}>{t.label}</option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Urgency / Severity
-            </label>
-            <select
-              value={severity}
-              onChange={(e) => setSeverity(e.target.value)}
-              className="w-full px-3.5 py-2 rounded-xl text-xs bg-slate-50 dark:bg-[#151926] border border-slate-200 dark:border-[#1E2235] text-slate-900 dark:text-white"
-            >
-              <option value="low">Low (Cosmetic / Minor Inconvenience)</option>
-              <option value="medium">Medium (Workable with Workaround)</option>
-              <option value="high">High (Severely Impairs Work)</option>
-              <option value="critical">Critical (Completely Dead / Inoperable)</option>
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Problem Description <span className="text-rose-500">*</span>
-            </label>
-            <textarea
-              rows={3}
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Describe symptoms, when it started, and steps to reproduce..."
-              className="w-full px-3.5 py-2 rounded-xl text-xs bg-slate-50 dark:bg-[#151926] border border-slate-200 dark:border-[#1E2235] text-slate-900 dark:text-white focus:outline-hidden"
-            />
-          </div>
-
-          <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100 dark:border-[#1E2235]">
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={isLoading}
-              className="px-4 py-2 text-xs font-semibold text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={isLoading}
-              className="px-4 py-2 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 disabled:opacity-50 rounded-xl transition-all shadow-xs"
-            >
-              {isLoading ? 'Submitting...' : 'Submit Issue Report'}
-            </button>
-          </div>
-        </form>
+          <button type="button" className={btn.primary} onClick={submit} disabled={isLoading}>
+            {isLoading ? 'Sending…' : 'Report problem'}
+          </button>
+        </>
+      }
+    >
+      <div className="space-y-5">
+        <Field label="What kind of problem" htmlFor="issue-type">
+          <select id="issue-type" className={cn(inputCls, 'cursor-pointer')} value={issueType} onChange={(e) => setIssueType(e.target.value)}>
+            {Object.entries(ISSUE_TYPES).map(([k, v]) => (
+              <option key={k} value={k}>
+                {v}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="How bad is it">
+          <Choice name="issue-severity" value={severity} onChange={setSeverity} options={Object.entries(SEVERITY).map(([value, s]) => ({ value, label: s.label, description: s.hint }))} />
+        </Field>
+        <Field label="What happens" htmlFor="issue-desc" error={touched && error} hint="When it started, and what you see.">
+          <textarea id="issue-desc" rows={3} maxLength={1000} className={textareaCls} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="e.g. Battery drops from 100% to 0 in about an hour since last week" />
+        </Field>
+        <p className="text-xs text-slate-500 dark:text-slate-400">You can report one problem per handover, so put everything that is wrong in this report.</p>
       </div>
-    </div>
+    </Dialog>
   );
-};
-
-export default AssetIssueModal;
-
+}
+export { AssetIssueModal };

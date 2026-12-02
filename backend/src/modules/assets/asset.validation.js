@@ -153,6 +153,8 @@ export const queryAssetsSchema = z.object({
       search: z.string().trim().max(100).optional(),
       assignedTo: objectIdSchema.optional(),
       expiringSoon: z.enum(["true", "false", "1", "0"]).optional(),
+      hasOpenIssue: z.enum(["true", "false"]).optional(),
+      archived: z.enum(["true", "false"]).optional(),
     })
     .optional()
     .default({}),
@@ -281,6 +283,32 @@ export const approveAssetRequestSchema = z.object({
   }),
   body: z.object({
     allocatedAssetId: objectIdSchema,
+  }),
+});
+
+export const cancelAssetRequestSchema = z.object({
+  params: z.object({ id: objectIdSchema }),
+  body: z.object({ reason: z.string().trim().max(300).optional() }).optional().default({}),
+});
+
+export const disposeAssetSchema = z.object({
+  params: z.object({ id: objectIdSchema }),
+  body: z.object({
+    status: z.enum(["retired", "lost"]),
+    reason: z.string().trim().min(3, "Say why the asset is leaving service").max(500),
+  }),
+});
+
+export const reinstateAssetSchema = z.object({
+  params: z.object({ id: objectIdSchema }),
+  body: z.object({ notes: z.string().trim().max(500).optional() }).optional().default({}),
+});
+
+export const resolveIssueSchema = z.object({
+  params: z.object({ id: objectIdSchema, issueId: objectIdSchema }),
+  body: z.object({
+    status: z.enum(["in_review", "resolved"]),
+    resolutionNotes: z.string().trim().max(500).optional().default(""),
   }),
 });
 

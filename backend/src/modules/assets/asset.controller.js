@@ -331,6 +331,27 @@ export const rejectAssetRequest = asyncHandler(async (req, res) => {
   });
 });
 
+const ctx = (req) => ({ user: req.user, ipAddress: req.ip, userAgent: req.get('user-agent') });
+const ok = (res, data, message) => res.status(200).json({ success: true, statusCode: 200, data, message });
+
+export const cancelAssetRequest = asyncHandler(async (req, res) =>
+  ok(res, await assetService.cancelAssetRequest({ id: req.params.id, reason: req.body?.reason, ...ctx(req) }), 'Request withdrawn.')
+);
+
+export const resolveAssetIssue = asyncHandler(async (req, res) =>
+  ok(res, await assetService.resolveAssetIssue({ id: req.params.id, issueId: req.params.issueId, status: req.body.status, resolutionNotes: req.body.resolutionNotes, ...ctx(req) }), 'Issue updated.')
+);
+
+export const disposeAsset = asyncHandler(async (req, res) =>
+  ok(res, await assetService.disposeAsset({ id: req.params.id, status: req.body.status, reason: req.body.reason, ...ctx(req) }), `Asset marked ${req.body.status}.`)
+);
+
+export const reinstateAsset = asyncHandler(async (req, res) =>
+  ok(res, await assetService.reinstateAsset({ id: req.params.id, notes: req.body?.notes, ...ctx(req) }), 'Asset back in service.')
+);
+
+export const getAssetSummary = asyncHandler(async (req, res) => ok(res, await assetService.getAssetSummary({ user: req.user }), 'Asset summary retrieved.'));
+
 /**
  * 23.3: Manual trigger for asset expiry check
  */

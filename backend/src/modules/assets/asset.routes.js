@@ -26,7 +26,11 @@ import {
   reportIssueSchema,
   createAssetRequestSchema,
   approveAssetRequestSchema,
-  rejectAssetRequestSchema
+  rejectAssetRequestSchema,
+  cancelAssetRequestSchema,
+  disposeAssetSchema,
+  reinstateAssetSchema,
+  resolveIssueSchema
 } from './asset.validation.js';
 
 const router = Router();
@@ -62,6 +66,21 @@ router.post(
   checkPermission('asset.manage'),
   validate(rejectAssetRequestSchema),
   assetController.rejectAssetRequest
+);
+
+// The person who raised a request withdraws it while it is pending
+router.post(
+  '/requests/:id/cancel',
+  checkPermission('asset.request'),
+  validate(cancelAssetRequestSchema),
+  assetController.cancelAssetRequest
+);
+
+// Register analytics for people who manage assets
+router.get(
+  '/summary',
+  checkPermission('asset.manage'),
+  assetController.getAssetSummary
 );
 
 // ----------------------------------------------------
@@ -166,6 +185,29 @@ router.patch(
   checkPermission('asset.manage'),
   validate(updateRepairSchema),
   assetController.completeAssetRepair
+);
+
+// Retire or mark lost, and bring back into service
+router.post(
+  '/:id/dispose',
+  checkPermission('asset.manage'),
+  validate(disposeAssetSchema),
+  assetController.disposeAsset
+);
+
+router.post(
+  '/:id/reinstate',
+  checkPermission('asset.manage'),
+  validate(reinstateAssetSchema),
+  assetController.reinstateAsset
+);
+
+// HR acknowledges or resolves a reported issue
+router.patch(
+  '/:id/issues/:issueId',
+  checkPermission('asset.manage'),
+  validate(resolveIssueSchema),
+  assetController.resolveAssetIssue
 );
 
 // ----------------------------------------------------

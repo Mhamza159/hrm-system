@@ -284,6 +284,8 @@ export const CORE_ROLES_DEFINITIONS = [
             { action: 'dashboard.view', subject: 'Dashboard', scope: 'own' },
       { action: 'asset.view', subject: 'Asset', scope: 'own' },
       { action: 'asset.issue', subject: 'Asset', scope: 'own' },
+      // Ask for equipment for yourself
+      { action: 'asset.request', subject: 'AssetRequest', scope: 'own' },
       { action: 'onboard.view', subject: 'Checklist', scope: 'own' },
       { action: 'resignation.submit', subject: 'Resignation', scope: 'own' },
       { action: 'offboard.view', subject: 'Resignation', scope: 'own' },

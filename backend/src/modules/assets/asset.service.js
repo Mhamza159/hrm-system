@@ -21,25 +21,88 @@ import { recordAuditLog } from '../../services/audit.service.js';
 import { notify } from '../../services/notify.service.js';
 import { assertSuperAdminIfApplicantIsHR } from '../../utils/hrApprovalGuard.js';
 import { getPeopleByUserIds } from '../dashboard/dashboard.people.js';
+import { getEffectiveScopeForAction } from '../../middlewares/checkPermission.js';
+
+/* ------------------------------------------------------------- helpers */
+
+const roleNames = (user) => (user?.roles || []).map((r) => (typeof r === 'string' ? r : r?.name));
+const isCompanyWide = (user) => roleNames(user).some((n) => n === 'Super Admin' || n === 'HR Manager');
+const empIdOf = async (user) => user?.employeeId?._id || user?.employeeId || (await Employee.findOne({ userId: user?._id }).select('_id').lean())?._id || null;
+// People who have left cannot be handed company equipment
+const EXITED = ['Resigned', 'Terminated'];
+
+/** Straight-line useful life per type, in years (licences run to their expiry when known). */
+export const USEFUL_LIFE_YEARS = { laptop: 3, desktop: 4, monitor: 5, smartphone: 2, tablet: 3, printer: 5, network_device: 5, software_license: 1, other: 3 };
+
+/** What the asset is worth on the books today: cost written down evenly over its useful life. */
+export function bookValuePaisa(asset, at = new Date()) {
+  const cost = asset.purchaseCostPaisa || 0;
+  if (!cost || ['retired', 'lost'].includes(asset.status)) return 0;
+  const start = asset.purchaseDate ? new Date(asset.purchaseDate) : new Date(asset.createdAt || at);
+  const end =
+    asset.type === 'software_license' && asset.licenseExpiresAt
+      ? new Date(asset.licenseExpiresAt)
+      : new Date(start.getTime() + (USEFUL_LIFE_YEARS[asset.type] || 3) * 365.25 * 86400000);
+  const total = end - start;
+  if (total <= 0) return 0;
+  const left = Math.min(1, Math.max(0, (end - at) / total));
+  return Math.round(cost * left);
+}
+
+/** Users carry no name: show who acted on each history entry by their employee name. */
+async function withPeopleNames(asset) {
+  if (!asset) return asset;
+  const ids = [...(asset.history || []).map((h) => h.performedBy?._id || h.performedBy), ...(asset.issues || []).map((i) => i.resolvedBy)].filter(Boolean);
+  const people = await getPeopleByUserIds(ids);
+  const nameOf = (id) => (id ? people.get(String(id?._id || id))?.employeeName || null : null);
+  return {
+    ...asset,
+    bookValuePaisa: bookValuePaisa(asset),
+    history: (asset.history || []).map((h) => ({ ...h, performedByName: nameOf(h.performedBy) })),
+    issues: (asset.issues || []).map((i) => ({ ...i, resolvedByName: nameOf(i.resolvedBy) }))
+  };
+}
+
+/**
+ * What a user may see in the register:
+ * - Super Admin / HR: everything; Department Manager: their department's assets plus free stock;
+ * - anyone else: what is assigned to them.
+ */
+async function registerScope(user) {
+  if (!user || isCompanyWide(user)) return {};
+  if (roleNames(user).includes('Department Manager')) {
+    let deptId = user.departmentId;
+    if (!deptId) deptId = (await Employee.findOne({ userId: user._id }).select('departmentId').lean())?.departmentId;
+    if (!deptId) return { assignedTo: { $in: [] } };
+    const deptEmps = await Employee.find({ departmentId: deptId, isDeleted: false }).select('_id').lean();
+    return { $or: [{ assignedTo: { $in: deptEmps.map((e) => e._id) } }, { status: 'available' }] };
+  }
+  return { assignedTo: (await empIdOf(user)) || null };
+}
 
 /**
  * 23.1: Register a new physical hardware or software asset into inventory
  */
 export const createAsset = async ({ assetData, user, ipAddress, userAgent }) => {
-  const existingTag = await Asset.findOne({
-    assetTag: assetData.assetTag.toUpperCase().trim(),
-    isDeleted: false
-  });
+  // Tags and serials are unique across the archive too (the database index says so)
+  const existingTag = await Asset.findOne({ assetTag: assetData.assetTag.toUpperCase().trim() }).select('isDeleted name').lean();
   if (existingTag) {
-    throw new ApiError(409, `Asset tag '${assetData.assetTag}' is already registered in inventory.`);
+    throw new ApiError(
+      409,
+      existingTag.isDeleted
+        ? `Asset tag '${assetData.assetTag}' belongs to the archived asset '${existingTag.name}'. Restore it, or delete it permanently first.`
+        : `Asset tag '${assetData.assetTag}' is already registered in inventory.`
+    );
   }
 
-  const existingSerial = await Asset.findOne({
-    serialNumber: assetData.serialNumber.trim(),
-    isDeleted: false
-  });
+  const existingSerial = await Asset.findOne({ serialNumber: assetData.serialNumber.trim() }).select('isDeleted name').lean();
   if (existingSerial) {
-    throw new ApiError(409, `Asset with serial number / license key '${assetData.serialNumber}' already exists.`);
+    throw new ApiError(
+      409,
+      existingSerial.isDeleted
+        ? `Serial number / license key '${assetData.serialNumber}' belongs to the archived asset '${existingSerial.name}'.`
+        : `Asset with serial number / license key '${assetData.serialNumber}' already exists.`
+    );
   }
 
   const initialHistory = {
@@ -113,66 +176,45 @@ export const getAssets = async ({ query = {}, user }) => {
   const skip = (page - 1) * limit;
 
   const isArchivedQuery = query.archived === 'true' || query.archived === true || query.isDeleted === 'true' || query.isDeleted === true;
-  const filter = { isDeleted: isArchivedQuery };
+  // Every condition is ANDed, so search, the expiry filter and the caller's scope never overwrite each other
+  const and = [];
+  const scope = await registerScope(user);
+  if (Object.keys(scope).length) and.push(scope);
 
-  if (query.status && query.status !== 'all') {
-    filter.status = query.status;
-  }
-
-  if (query.type && query.type !== 'all') {
-    filter.type = query.type;
-  }
+  if (query.status && query.status !== 'all') and.push({ status: query.status });
+  if (query.type && query.type !== 'all') and.push({ type: query.type });
+  if (query.assignedTo) and.push({ assignedTo: query.assignedTo });
+  if (query.hasOpenIssue === 'true') and.push({ hasOpenIssue: true });
 
   if (query.search) {
     const term = escapeRegex(query.search.trim());
-    filter.$or = [
-      { assetTag: { $regex: term, $options: 'i' } },
-      { name: { $regex: term, $options: 'i' } },
-      { serialNumber: { $regex: term, $options: 'i' } },
-      { modelNumber: { $regex: term, $options: 'i' } }
-    ];
-  }
-
-  if (query.assignedTo) {
-    filter.assignedTo = query.assignedTo;
+    const people = await Employee.find({ $or: [{ name: { $regex: term, $options: 'i' } }, { employeeCode: { $regex: term, $options: 'i' } }] }).select('_id').lean();
+    and.push({
+      $or: [
+        { assetTag: { $regex: term, $options: 'i' } },
+        { name: { $regex: term, $options: 'i' } },
+        { serialNumber: { $regex: term, $options: 'i' } },
+        { modelNumber: { $regex: term, $options: 'i' } },
+        { assignedTo: { $in: people.map((p) => p._id) } }
+      ]
+    });
   }
 
   if (query.expiringSoon === 'true' || query.expiringSoon === '1') {
     const today = new Date();
     const thirtyDaysAhead = new Date();
     thirtyDaysAhead.setDate(today.getDate() + 30);
-
-    filter.$or = [
-      { warrantyExpiresAt: { $gte: today, $lte: thirtyDaysAhead } },
-      { licenseExpiresAt: { $gte: today, $lte: thirtyDaysAhead } }
-    ];
+    and.push({
+      $or: [
+        { warrantyExpiresAt: { $gte: today, $lte: thirtyDaysAhead } },
+        { licenseExpiresAt: { $gte: today, $lte: thirtyDaysAhead } }
+      ]
+    });
   }
 
-  if (user) {
-    const isSuperAdmin = user.roles?.some((r) => (typeof r === 'string' ? r : r?.name) === 'Super Admin');
-    const isHR = user.roles?.some((r) => (typeof r === 'string' ? r : r?.name) === 'HR Manager');
-    if (!isSuperAdmin && !isHR) {
-      const isDeptManager = user.roles?.some((r) => (typeof r === 'string' ? r : r?.name) === 'Department Manager');
-      if (isDeptManager) {
-        let deptId = user.departmentId;
-        if (!deptId) {
-          const emp = await Employee.findOne({ userId: user._id }).select('departmentId').lean();
-          deptId = emp?.departmentId;
-        }
-        if (deptId) {
-          const deptEmps = await Employee.find({ departmentId: deptId, isDeleted: false }).select('_id').lean();
-          const deptEmpIds = deptEmps.map((e) => e._id);
-          filter.$or = [
-            { assignedTo: { $in: deptEmpIds } },
-            { status: 'available' }
-          ];
-        }
-      } else {
-        const empId = user.employeeId || (await Employee.findOne({ userId: user._id }).select('_id').lean())?._id;
-        filter.assignedTo = empId || null;
-      }
-    }
-  }
+  const filter = { isDeleted: isArchivedQuery, ...(and.length ? { $and: and } : {}) };
+  // Counts follow the same scope, so nobody sees company-wide totals they cannot see rows for
+  const scoped = (extra) => ({ ...extra, ...(Object.keys(scope).length ? { $and: [scope] } : {}) });
 
   const [assets, total, totalAll, availableCount, assignedCount, repairCount, archivedCount] = await Promise.all([
     Asset.find(filter)
@@ -191,18 +233,15 @@ export const getAssets = async ({ query = {}, user }) => {
       .limit(limit)
       .lean(),
     Asset.countDocuments(filter),
-    Asset.countDocuments({ isDeleted: false }),
-    Asset.countDocuments({ isDeleted: false, status: 'available' }),
-    Asset.countDocuments({ isDeleted: false, status: 'assigned' }),
-    Asset.countDocuments({
-      isDeleted: false,
-      $or: [{ status: 'under_repair' }, { hasOpenIssue: true }]
-    }),
-    Asset.countDocuments({ isDeleted: true })
+    Asset.countDocuments(scoped({ isDeleted: false })),
+    Asset.countDocuments(scoped({ isDeleted: false, status: 'available' })),
+    Asset.countDocuments(scoped({ isDeleted: false, status: 'assigned' })),
+    Asset.countDocuments({ isDeleted: false, $and: [...(Object.keys(scope).length ? [scope] : []), { $or: [{ status: 'under_repair' }, { hasOpenIssue: true }] }] }),
+    Asset.countDocuments(scoped({ isDeleted: true }))
   ]);
 
   return {
-    assets,
+    assets: assets.map((a) => ({ ...a, bookValuePaisa: bookValuePaisa(a) })),
     pagination: {
       page,
       limit,
@@ -276,7 +315,11 @@ export const getAssetById = async (id, user) => {
     }
   }
 
-  return asset;
+  // Licence keys are for HR / IT only
+  if (user && !isCompanyWide(user) && asset.specifications?.licenseKey) {
+    asset.specifications = { ...asset.specifications, licenseKey: 'on file' };
+  }
+  return withPeopleNames(asset);
 };
 
 /**
@@ -290,7 +333,14 @@ export const updateAsset = async ({ id, updateData, user, ipAddress, userAgent }
 
   const previousState = asset.toObject();
 
-  Object.assign(asset, updateData);
+  // Status follows what happens to the asset (assign, return, repair, retire); editing cannot set it,
+  // or an asset could read "assigned" with no custodian or "available" while someone holds it
+  const { status, ...fields } = updateData;
+  if (status && status !== asset.status) {
+    throw new ApiError(422, 'Change the status through assign, return, repair or retire, not by editing the asset.');
+  }
+
+  Object.assign(asset, fields);
   await asset.save();
 
   await recordAuditLog({
@@ -433,6 +483,9 @@ export const assignAsset = async ({ id, employeeId, assignedDate, notes = '', co
   const employee = await Employee.findOne({ _id: employeeId, isDeleted: false });
   if (!employee) {
     throw new ApiError(404, 'Designated employee custodian not found');
+  }
+  if (EXITED.includes(employee.status)) {
+    throw new ApiError(400, `${employee.name || 'This employee'} has ${employee.status.toLowerCase()} and cannot be given company equipment.`);
   }
 
   const existingAsset = await Asset.findOne({ _id: id, isDeleted: false });
@@ -729,7 +782,12 @@ export const completeAssetRepair = async ({ id, repairId, updateData, user, ipAd
     asset.status = asset.assignedTo ? 'assigned' : 'available';
     asset.hasOpenIssue = false;
   } else if (updateData.status === 'unrepairable') {
+    // A retired asset cannot stay with anyone: record who had it and release it
+    asset.disposal = { reason: updateData.resolutionNotes?.trim() || 'Beyond repair', at: new Date(), by: user._id, lastCustodian: asset.assignedTo || null };
     asset.status = 'retired';
+    asset.assignedTo = null;
+    asset.currentAssignmentId = null;
+    asset.hasOpenIssue = false;
   }
 
   asset.history.push({
@@ -802,8 +860,17 @@ export const getMyAssets = async ({ user }) => {
       })
     );
 
+    // When and in what state this person received it, and their own reports on it
+    const handover = (asset.history || []).find((h) => String(h._id) === String(activeAssignmentId)) ||
+      asset.history?.filter((h) => h.action === 'assigned' && String(h.employeeId) === String(employeeId)).pop();
     return {
       ...asset,
+      // Licence keys stay with IT; the holder sees that a key exists, not the key
+      specifications: { ...asset.specifications, licenseKey: asset.specifications?.licenseKey ? 'on file' : '' },
+      bookValuePaisa: bookValuePaisa(asset),
+      assignedAt: handover?.date || null,
+      assignedCondition: handover?.condition || null,
+      myIssues: (asset.issues || []).filter((i) => String(i.reportedBy) === String(employeeId)),
       hasReportedIssueInCycle
     };
   });
@@ -844,7 +911,7 @@ export const reportAssetIssue = async ({ id, issueData, user, ipAddress, userAge
     }
   }
 
-  // Prevent duplicate issue reporting for the same assignment cycle
+  // One report per assignment cycle, even after it is resolved (Spec 35 decision)
   const hasAlreadyReportedForCycle = asset.issues && asset.issues.some((issue) => {
     if (issue.assignmentId && activeAssignmentId) {
       return issue.assignmentId.toString() === activeAssignmentId.toString();
@@ -916,23 +983,35 @@ export const createAssetRequest = async ({ requestData, user, ipAddress, userAge
     throw new ApiError(400, `Target employee '${targetEmployee.name || targetEmployee.employeeCode}' is not assigned to any department.`);
   }
 
-  const isSuperAdmin = user.roles?.some((r) => (typeof r === 'string' ? r : r?.name) === 'Super Admin');
-  const isHR = user.roles?.some((r) => (typeof r === 'string' ? r : r?.name) === 'HR Manager');
+  if (EXITED.includes(targetEmployee.status)) {
+    throw new ApiError(400, `${targetEmployee.name || 'This employee'} has ${targetEmployee.status.toLowerCase()}; equipment cannot be requested for them.`);
+  }
 
-  // If not Super Admin or HR, check department manager scoping
-  if (!isSuperAdmin && !isHR) {
-    const managerEmp = await Employee.findOne({ userId: user._id, isDeleted: false });
-    if (!managerEmp) {
+  // Who may ask for whom follows the asset.request grant: own = yourself, department = your
+  // department, all = anyone (HR / Super Admin)
+  if (!isCompanyWide(user)) {
+    const scope = getEffectiveScopeForAction(user, 'asset.request');
+    const requesterEmp = await Employee.findOne({ userId: user._id, isDeleted: false });
+    if (!requesterEmp) {
       throw new ApiError(403, 'Manager profile not found');
     }
-
+    const isSelf = String(requesterEmp._id) === String(targetEmployee._id);
+    if (scope === 'own' && !isSelf) {
+      throw new ApiError(403, 'You can only request equipment for yourself');
+    }
     if (
-      !targetEmployee.departmentId ||
-      !managerEmp.departmentId ||
-      targetEmployee.departmentId.toString() !== managerEmp.departmentId.toString()
+      scope !== 'all' &&
+      !isSelf &&
+      (!targetEmployee.departmentId || !requesterEmp.departmentId || targetEmployee.departmentId.toString() !== requesterEmp.departmentId.toString())
     ) {
       throw new ApiError(403, 'You can only request assets for members in your own department');
     }
+  }
+
+  // One open request per person per equipment type
+  const open = await AssetRequest.findOne({ employeeId: targetEmployee._id, assetType: requestData.assetType, status: 'pending' }).select('_id').lean();
+  if (open) {
+    throw new ApiError(409, `There is already a pending ${requestData.assetType.replace('_', ' ')} request for ${targetEmployee.name || 'this employee'}.`);
   }
 
   const assetRequest = await AssetRequest.create({
@@ -978,16 +1057,18 @@ export const createAssetRequest = async ({ requestData, user, ipAddress, userAge
  * 23.5: List asset requisitions (Department Manager scoped to department, HR/Super Admin global)
  */
 export const getAssetRequests = async ({ user }) => {
-  const isSuperAdmin = user.roles?.some((r) => (typeof r === 'string' ? r : r?.name) === 'Super Admin');
-  const isHR = user.roles?.some((r) => (typeof r === 'string' ? r : r?.name) === 'HR Manager');
-
   let filter = {};
-  if (!isSuperAdmin && !isHR) {
-    const managerEmp = await Employee.findOne({ userId: user._id });
-    if (!managerEmp || !managerEmp.departmentId) {
+  if (!isCompanyWide(user)) {
+    const me = await Employee.findOne({ userId: user._id });
+    if (!me) {
       return [];
     }
-    filter.departmentId = managerEmp.departmentId;
+    // Requests about me or by me always; the department's when the grant covers it
+    const mine = [{ employeeId: me._id }, { requestedBy: user._id }];
+    filter =
+      getEffectiveScopeForAction(user, 'asset.request') === 'own' || !me.departmentId
+        ? { $or: mine }
+        : { $or: [...mine, { departmentId: me.departmentId }] };
   }
 
   const requests = await AssetRequest.find(filter)
@@ -1022,8 +1103,27 @@ export const approveAssetRequest = async ({ id, allocatedAssetId, user, ipAddres
   }
 
   const prevReq = request.toObject();
+  const target = await Employee.findById(request.employeeId).select('status name').lean();
+  if (!target || EXITED.includes(target.status)) {
+    throw new ApiError(400, `${target?.name || 'This employee'} has left the company; reject the request instead.`);
+  }
+  const candidate = await Asset.findOne({ _id: allocatedAssetId, isDeleted: false }).select('type name').lean();
+  if (candidate && candidate.type !== request.assetType) {
+    throw new ApiError(422, `This request is for a ${request.assetType.replace('_', ' ')}; '${candidate.name}' is a ${candidate.type.replace('_', ' ')}.`);
+  }
 
-  // 1. Atomically assign asset to employee guarded by status === 'available'
+  // 1. Claim the request first, so two approvers cannot each hand over a different asset
+  const claimed = await AssetRequest.findOneAndUpdate(
+    { _id: id, status: 'pending' },
+    { $set: { status: 'approved', approvedBy: user._id, approvedAt: new Date() } },
+    { new: true }
+  );
+  if (!claimed) {
+    throw new ApiError(400, 'Requisition has already been processed.');
+  }
+
+  // 2. Atomically assign the asset, guarded by status === 'available'
+  const assignmentId = new mongoose.Types.ObjectId();
   const asset = await Asset.findOneAndUpdate(
     {
       _id: allocatedAssetId,
@@ -1033,14 +1133,17 @@ export const approveAssetRequest = async ({ id, allocatedAssetId, user, ipAddres
     {
       $set: {
         assignedTo: request.employeeId,
+        currentAssignmentId: assignmentId,
         status: 'assigned'
       },
       $push: {
         history: {
+          _id: assignmentId,
           action: 'assigned',
           employeeId: request.employeeId,
           performedBy: user._id,
           date: new Date(),
+          condition: 'good',
           notes: `Allocated via requisition #${request._id}`
         }
       }
@@ -1049,15 +1152,14 @@ export const approveAssetRequest = async ({ id, allocatedAssetId, user, ipAddres
   );
 
   if (!asset) {
+    // Give the request back so it can be allocated something else
+    await AssetRequest.updateOne({ _id: id, status: 'approved', allocatedAssetId: null }, { $set: { status: 'pending', approvedBy: null, approvedAt: null } });
     throw new ApiError(400, 'Selected asset is not available for allocation in inventory.');
   }
 
-  // 2. Mark request approved & allocated
-  request.status = 'approved';
-  request.allocatedAssetId = asset._id;
-  request.approvedBy = user._id;
-  request.approvedAt = new Date();
-  await request.save();
+  // 3. Record what was allocated
+  claimed.allocatedAssetId = asset._id;
+  await claimed.save();
 
   await recordAuditLog({
     actorId: user._id,
@@ -1066,7 +1168,7 @@ export const approveAssetRequest = async ({ id, allocatedAssetId, user, ipAddres
     resource: 'AssetRequest',
     resourceId: request._id,
     before: prevReq,
-    after: request.toObject(),
+    after: claimed.toObject(),
     ipAddress,
     userAgent
   }).catch((err) => console.error('[Audit Error]', err.message));
@@ -1082,7 +1184,8 @@ export const approveAssetRequest = async ({ id, allocatedAssetId, user, ipAddres
     }).catch((err) => console.error('[Notify Error]', err.message));
   }
 
-  if (request.requestedBy) {
+  // The requester hears about it too, unless they asked for themselves (already notified above)
+  if (request.requestedBy && String(request.requestedBy) !== String(targetEmployee?.userId)) {
     await notify(request.requestedBy, {
       title: 'Team Asset Request Approved',
       body: `Asset ${asset.name} (${asset.assetTag}) allocated for your team member.`,
@@ -1091,7 +1194,24 @@ export const approveAssetRequest = async ({ id, allocatedAssetId, user, ipAddres
     }).catch((err) => console.error('[Notify Error]', err.message));
   }
 
-  return request;
+  return claimed;
+};
+
+/** The person who asked withdraws a request nobody has decided yet. */
+export const cancelAssetRequest = async ({ id, reason, user, ipAddress, userAgent }) => {
+  const request = await AssetRequest.findById(id);
+  if (!request) throw new ApiError(404, 'Asset requisition not found');
+  if (String(request.requestedBy) !== String(user._id)) {
+    throw new ApiError(403, 'Only the person who raised this request can withdraw it.');
+  }
+  const updated = await AssetRequest.findOneAndUpdate(
+    { _id: id, status: 'pending' },
+    { $set: { status: 'cancelled', cancelledAt: new Date(), cancelReason: (reason || '').trim() } },
+    { new: true }
+  );
+  if (!updated) throw new ApiError(409, `This request has already been ${request.status === 'approved' ? 'allocated' : request.status}.`);
+  await recordAuditLog({ actorId: user._id, action: 'asset_request.cancel', module: 'assets', resource: 'AssetRequest', resourceId: id, before: request.toObject(), after: updated.toObject(), ipAddress, userAgent }).catch(() => {});
+  return updated;
 };
 
 /**
@@ -1228,4 +1348,192 @@ export const assertEmployeeAssetClearance = async (employeeId) => {
     throw new ApiError(400, `Cannot clear or delete employee: Active company assets (${tags}) must be returned first.`);
   }
   return true;
+};
+
+/* ------------------------------------------------------------ issues */
+
+/** HR acknowledges or resolves an issue an employee reported. The reporter is told. */
+export const resolveAssetIssue = async ({ id, issueId, status, resolutionNotes = '', user, ipAddress, userAgent }) => {
+  const asset = await Asset.findOne({ _id: id, isDeleted: false });
+  if (!asset) throw new ApiError(404, 'Asset not found');
+  const issue = asset.issues.id(issueId);
+  if (!issue) throw new ApiError(404, 'Issue not found on this asset');
+  if (issue.status === 'resolved') throw new ApiError(409, 'This issue is already resolved.');
+  if (status === 'resolved' && resolutionNotes.trim().length < 3) {
+    throw new ApiError(422, 'Say how the issue was resolved.');
+  }
+
+  const prev = asset.toObject();
+  issue.status = status;
+  if (resolutionNotes.trim()) issue.resolutionNotes = resolutionNotes.trim();
+  if (status === 'resolved') {
+    issue.resolvedBy = user._id;
+    issue.resolvedAt = new Date();
+    asset.history.push({ action: 'issue_resolved', performedBy: user._id, employeeId: issue.reportedBy, date: new Date(), notes: resolutionNotes.trim() });
+  }
+  asset.hasOpenIssue = asset.issues.some((i) => i.status !== 'resolved');
+  await asset.save();
+
+  await recordAuditLog({ actorId: user._id, action: `asset.issue_${status}`, module: 'assets', resource: 'Asset', resourceId: asset._id, before: prev, after: asset.toObject(), ipAddress, userAgent }).catch(() => {});
+
+  const reporter = await Employee.findById(issue.reportedBy).select('userId').lean();
+  if (reporter?.userId) {
+    await notify(reporter.userId, {
+      title: status === 'resolved' ? 'Your equipment issue is resolved' : 'Your equipment issue is being looked at',
+      body: `${asset.name} (${asset.assetTag})${resolutionNotes.trim() ? `: ${resolutionNotes.trim()}` : ''}`,
+      type: 'asset',
+      link: '/assets/my'
+    }).catch(() => {});
+  }
+  return populateAsset(asset._id).then(withPeopleNames);
+};
+
+/* --------------------------------------------------- retire, lost, back */
+
+/**
+ * Take an asset out of service: retired (end of life) or lost. A lost asset may still be with
+ * someone, so the custodian is recorded and the asset is released from them.
+ */
+export const disposeAsset = async ({ id, status, reason, user, ipAddress, userAgent }) => {
+  const asset = await Asset.findOne({ _id: id, isDeleted: false });
+  if (!asset) throw new ApiError(404, 'Asset not found');
+  if (['retired', 'lost'].includes(asset.status)) throw new ApiError(409, `This asset is already ${asset.status}.`);
+  if (status === 'retired' && asset.status === 'assigned') {
+    throw new ApiError(400, 'Return the asset from its custodian before retiring it.');
+  }
+  if (asset.status === 'under_repair' && asset.repairs.some((r) => r.status === 'in_progress')) {
+    throw new ApiError(400, 'Close the open repair first (mark it completed or unrepairable).');
+  }
+
+  const prev = asset.toObject();
+  const holder = asset.assignedTo;
+  asset.disposal = { reason: reason.trim(), at: new Date(), by: user._id, lastCustodian: holder || null };
+  asset.history.push({ action: status, employeeId: holder || null, performedBy: user._id, date: new Date(), notes: reason.trim(), condition: 'unusable' });
+  asset.status = status;
+  asset.assignedTo = null;
+  asset.currentAssignmentId = null;
+  await asset.save();
+
+  await recordAuditLog({ actorId: user._id, action: `asset.${status}`, module: 'assets', resource: 'Asset', resourceId: asset._id, before: prev, after: asset.toObject(), ipAddress, userAgent }).catch(() => {});
+  return populateAsset(asset._id).then(withPeopleNames);
+};
+
+/** A retired or lost asset is back in service (found, or refurbished). */
+export const reinstateAsset = async ({ id, notes = '', user, ipAddress, userAgent }) => {
+  const asset = await Asset.findOne({ _id: id, isDeleted: false });
+  if (!asset) throw new ApiError(404, 'Asset not found');
+  if (!['retired', 'lost'].includes(asset.status)) throw new ApiError(409, 'Only retired or lost assets can be brought back into service.');
+  const prev = asset.toObject();
+  asset.status = 'available';
+  asset.history.push({ action: 'reinstated', performedBy: user._id, date: new Date(), notes: notes.trim() || `Back in service after being ${prev.status}`, condition: 'good' });
+  await asset.save();
+  await recordAuditLog({ actorId: user._id, action: 'asset.reinstate', module: 'assets', resource: 'Asset', resourceId: asset._id, before: prev, after: asset.toObject(), ipAddress, userAgent }).catch(() => {});
+  return populateAsset(asset._id).then(withPeopleNames);
+};
+
+/* ---------------------------------------------------------- analytics */
+
+/**
+ * The register at a glance for people who manage it: counts and value by status and type,
+ * book value, warranties and licences running out, age, repair spend by month, open issues,
+ * utilisation, and who holds the most.
+ */
+export const getAssetSummary = async ({ user }) => {
+  const scope = await registerScope(user);
+  const assets = await Asset.find({ isDeleted: false, ...(Object.keys(scope).length ? { $and: [scope] } : {}) })
+    .select('assetTag name type status purchaseCostPaisa purchaseDate createdAt warrantyExpiresAt licenseExpiresAt assignedTo hasOpenIssue repairs issues')
+    .populate({ path: 'assignedTo', select: 'name employeeCode departmentId avatar', populate: { path: 'departmentId', select: 'name' } })
+    .lean();
+
+  const now = new Date();
+  const in30 = new Date(now.getTime() + 30 * 86400000);
+  const byStatus = { available: 0, assigned: 0, under_repair: 0, retired: 0, lost: 0 };
+  const byType = {};
+  const byDepartment = new Map();
+  const ages = [
+    { key: 'lt1', label: 'Under a year', count: 0 },
+    { key: '1to3', label: '1 to 3 years', count: 0 },
+    { key: 'gt3', label: 'Over 3 years', count: 0 }
+  ];
+  const months = Array.from({ length: 12 }, (_, i) => {
+    const d = new Date(now.getFullYear(), now.getMonth() - 11 + i, 1);
+    return { month: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`, repairs: 0, cost: 0 };
+  });
+  const monthIdx = new Map(months.map((m, i) => [m.month, i]));
+  const expiring = [];
+  const expired = { warranty: 0, license: 0 };
+  let cost = 0;
+  let book = 0;
+  let openIssues = 0;
+  let repairSpend = 0;
+
+  for (const a of assets) {
+    byStatus[a.status] = (byStatus[a.status] || 0) + 1;
+    const t = byType[a.type] || { type: a.type, count: 0, assigned: 0, cost: 0, bookValue: 0 };
+    const bv = bookValuePaisa(a, now);
+    t.count += 1;
+    if (a.status === 'assigned') t.assigned += 1;
+    t.cost += a.purchaseCostPaisa || 0;
+    t.bookValue += bv;
+    byType[a.type] = t;
+    if (!['retired', 'lost'].includes(a.status)) {
+      cost += a.purchaseCostPaisa || 0;
+      book += bv;
+    }
+    openIssues += (a.issues || []).filter((i) => i.status !== 'resolved').length;
+
+    const age = (now - new Date(a.purchaseDate || a.createdAt)) / (365.25 * 86400000);
+    if (!['retired', 'lost'].includes(a.status)) ages[age < 1 ? 0 : age <= 3 ? 1 : 2].count += 1;
+
+    for (const r of a.repairs || []) {
+      repairSpend += r.repairCostPaisa || 0;
+      const d = new Date(r.sentDate || r.createdAt);
+      const i = monthIdx.get(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`);
+      if (i !== undefined) {
+        months[i].repairs += 1;
+        months[i].cost += r.repairCostPaisa || 0;
+      }
+    }
+
+    if (!['retired', 'lost'].includes(a.status)) {
+      for (const [kind, date] of [
+        ['warranty', a.warrantyExpiresAt],
+        ['license', a.licenseExpiresAt]
+      ]) {
+        if (!date) continue;
+        const d = new Date(date);
+        if (d < now) expired[kind] += 1;
+        else if (d <= in30) expiring.push({ _id: a._id, assetTag: a.assetTag, name: a.name, type: a.type, kind, date: d, days: Math.ceil((d - now) / 86400000) });
+      }
+    }
+
+    if (a.status === 'assigned' && a.assignedTo) {
+      const dept = a.assignedTo.departmentId?.name || 'No department';
+      const g = byDepartment.get(dept) || { department: dept, count: 0, bookValue: 0 };
+      g.count += 1;
+      g.bookValue += bv;
+      byDepartment.set(dept, g);
+    }
+  }
+
+  const inService = assets.filter((a) => !['retired', 'lost'].includes(a.status)).length;
+  return {
+    totals: {
+      assets: assets.length,
+      inService,
+      purchaseCostPaisa: cost,
+      bookValuePaisa: book,
+      depreciatedPaisa: Math.max(0, cost - book),
+      repairSpendPaisa: repairSpend,
+      openIssues,
+      utilisationPct: inService ? Math.round((byStatus.assigned / inService) * 100) : 0
+    },
+    byStatus,
+    byType: Object.values(byType).sort((a, b) => b.count - a.count),
+    byDepartment: [...byDepartment.values()].sort((a, b) => b.count - a.count),
+    ages,
+    repairsByMonth: months,
+    expiring: expiring.sort((a, b) => a.days - b.days),
+    expired
+  };
 };

@@ -138,7 +138,8 @@ export const assetApi = baseApi.injectEndpoints({
     // 23.6: Employee Self-Service "My Assets"
     getMyAssets: builder.query({
       query: () => '/assets/my',
-      providesTags: ['Assets']
+      // Also the list tag: any change to the register (hand over, return, repair, allocate) refreshes it
+      providesTags: ['Assets', { type: 'Assets', id: 'LIST' }]
     }),
 
     // 23.6: Report issue on assigned asset
@@ -148,9 +149,11 @@ export const assetApi = baseApi.injectEndpoints({
         method: 'POST',
         body
       }),
+      // 'Assets' refreshes My Assets, which shows the report straight away
       invalidatesTags: (result, error, { id }) => [
         { type: 'Asset', id },
-        { type: 'Assets', id: 'LIST' }
+        { type: 'Assets', id: 'LIST' },
+        'Assets'
       ]
     }),
 
@@ -197,6 +200,37 @@ export const assetApi = baseApi.injectEndpoints({
         method: 'POST'
       }),
       invalidatesTags: [{ type: 'Assets', id: 'LIST' }]
+    }),
+
+    // Register analytics: value, utilisation, types, expiries, repair spend
+    getAssetSummary: builder.query({
+      query: () => '/assets/summary',
+      // Shares the list tag, so every change to the register refreshes the figures too
+      providesTags: [{ type: 'Assets', id: 'LIST' }, { type: 'Assets', id: 'SUMMARY' }]
+    }),
+
+    // Retire or mark lost
+    disposeAsset: builder.mutation({
+      query: ({ id, ...body }) => ({ url: `/assets/${id}/dispose`, method: 'POST', body }),
+      invalidatesTags: (result, error, { id }) => [{ type: 'Asset', id }, { type: 'Assets', id: 'LIST' }, { type: 'Assets', id: 'SUMMARY' }, 'Assets']
+    }),
+
+    // Bring a retired or lost asset back into service
+    reinstateAsset: builder.mutation({
+      query: ({ id, ...body }) => ({ url: `/assets/${id}/reinstate`, method: 'POST', body }),
+      invalidatesTags: (result, error, { id }) => [{ type: 'Asset', id }, { type: 'Assets', id: 'LIST' }, { type: 'Assets', id: 'SUMMARY' }]
+    }),
+
+    // HR acknowledges or resolves a reported issue
+    resolveAssetIssue: builder.mutation({
+      query: ({ id, issueId, ...body }) => ({ url: `/assets/${id}/issues/${issueId}`, method: 'PATCH', body }),
+      invalidatesTags: (result, error, { id }) => [{ type: 'Asset', id }, { type: 'Assets', id: 'LIST' }, { type: 'Assets', id: 'SUMMARY' }, 'Assets']
+    }),
+
+    // The requester withdraws a pending request
+    cancelAssetRequest: builder.mutation({
+      query: ({ id, ...body }) => ({ url: `/assets/requests/${id}/cancel`, method: 'POST', body }),
+      invalidatesTags: ['AssetRequests']
     })
   })
 });
@@ -219,6 +253,11 @@ export const {
   useCreateAssetRequestMutation,
   useApproveAssetRequestMutation,
   useRejectAssetRequestMutation,
-  useTriggerExpiryCheckMutation
+  useTriggerExpiryCheckMutation,
+  useGetAssetSummaryQuery,
+  useDisposeAssetMutation,
+  useReinstateAssetMutation,
+  useResolveAssetIssueMutation,
+  useCancelAssetRequestMutation
 } = assetApi;
 

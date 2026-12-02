@@ -118,6 +118,9 @@ const PoliciesIndexRoute = () => {
   return isHR || isSuperAdmin ? <PoliciesDashboardPage /> : <EmployeePoliciesPage />;
 };
 
+// Shared start-up refresh (see the hydration effect below)
+let bootRefresh = null;
+
 export default function App() {
   const dispatch = useDispatch();
   const { isInitialized, isAuthenticated } = useAuth();
@@ -129,8 +132,19 @@ export default function App() {
   // Automatic session hydration on app mount (Slice 1.6)
   useEffect(() => {
     if (!isInitialized) {
-      triggerRefresh()
-        .unwrap()
+      // One refresh per page load: StrictMode runs this effect twice in development, and two
+      // refreshes with the same cookie trip the server's reuse detection, which ends the session
+      bootRefresh =
+        bootRefresh ||
+        triggerRefresh()
+          .unwrap()
+          .finally(() => {
+            // Settled: a later refresh (fresh cookie) must not reuse this result
+            setTimeout(() => {
+              bootRefresh = null;
+            }, 0);
+          });
+      bootRefresh
         .then((res) => {
           if (res?.data?.accessToken && res?.data?.user) {
             dispatch(
