@@ -269,8 +269,9 @@ describe('Recruitment & ATS Enhancements (US1 - US6)', () => {
     });
     createdCandidateId = candidate._id;
 
-    // Schedule interview at 2026-11-20 10:00 AM
-    const scheduleDate = new Date('2026-11-20T10:00:00.000Z');
+    // A week from now at 10:00 UTC (interviews cannot be scheduled in the past)
+    const scheduleDate = new Date(Date.now() + 7 * 86400000);
+    scheduleDate.setUTCHours(10, 0, 0, 0);
     const schedRes1 = await request(app)
       .post(`/api/v1/recruitment/candidates/${candidate._id}/interviews`)
       .set('Authorization', `Bearer ${hrManagerToken}`)
@@ -286,7 +287,7 @@ describe('Recruitment & ATS Enhancements (US1 - US6)', () => {
     createdInterviewId = schedRes1.body.data._id;
 
     // Attempt to schedule conflicting interview 15 minutes later for same candidate -> Must reject (US5)
-    const conflictingDate = new Date('2026-11-20T10:15:00.000Z');
+    const conflictingDate = new Date(scheduleDate.getTime() + 15 * 60000);
     const conflictRes = await request(app)
       .post(`/api/v1/recruitment/candidates/${candidate._id}/interviews`)
       .set('Authorization', `Bearer ${hrManagerToken}`)

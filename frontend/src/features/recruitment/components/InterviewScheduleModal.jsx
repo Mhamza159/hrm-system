@@ -1,276 +1,205 @@
 /**
  * @file InterviewScheduleModal.jsx
- * @description Interview Round Scheduling Modal with Panel Assignment (Module M15 / Row 15.8).
- * 
- * SPECIFICATION:
- * - Module: M15 Recruitment & AI Screening (BUILD-GUIDE Section 24 · Row 15.8)
- * - Design System: Forest & Emerald (#111D17 dark surface, #1A3125 dark border, #00C471 emerald accent).
+ * @description Book an interview round: type, time (never in the past), length, link and the panel.
  */
 
-import React, { useState } from 'react';
-import { X, Calendar, Clock, Video, Users, CheckCircle2, AlertCircle } from 'lucide-react';
-import { useScheduleInterviewMutation, useGetCandidateByIdQuery } from '../recruitmentApi.js';
+import React, { useEffect, useMemo, useState } from 'react';
+import { CalendarPlus, Search, Check, Video } from 'lucide-react';
+import { useScheduleInterviewMutation } from '../recruitmentApi.js';
 import { useGetEmployeesQuery } from '../../employees/employeesApi.js';
-import { toast } from 'sonner';
+import { Dialog, Field, Avatar, btn, inputCls } from '../../../components/common/kit.jsx';
+import { cn } from '../../../lib/utils.js';
+import { fmtDateTime, emailToast } from './recruitmentParts.jsx';
 
-export const InterviewScheduleModal = ({ isOpen, onClose, candidate }) => {
-  const [roundNumber, setRoundNumber] = useState(1);
-  const [roundType, setRoundType] = useState('Technical');
-  const [scheduledDate, setScheduledDate] = useState('');
-  const [durationMinutes, setDurationMinutes] = useState(45);
-  const [meetingLink, setMeetingLink] = useState('');
-  const [selectedInterviewers, setSelectedInterviewers] = useState([]);
-  const [errorMsg, setErrorMsg] = useState('');
+const ROUND_TYPES = [
+  { value: 'Screening', label: 'Screening' },
+  { value: 'Technical', label: 'Technical' },
+  { value: 'HR', label: 'HR' },
+  { value: 'Cultural', label: 'Culture fit' },
+  { value: 'Executive', label: 'Final / executive' }
+];
+const LENGTHS = [30, 45, 60, 90];
+const EXITED = ['Resigned', 'Terminated', 'Suspended'];
 
-  const { data: empsRes } = useGetEmployeesQuery({ limit: 100, status: 'Active' });
-  const { data: detailRes } = useGetCandidateByIdQuery(candidate?._id, {
-    skip: !isOpen || !candidate?._id
-  });
+/** "YYYY-MM-DDTHH:mm" in local time, for datetime-local min/value */
+const localInput = (d) => {
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+};
+
+export const InterviewScheduleModal = ({ isOpen, onClose, candidate, interviews = [] }) => {
+  const nextRound = interviews.length ? Math.max(...interviews.map((iv) => iv.roundNumber || 1)) + 1 : 1;
+  const [form, setForm] = useState({ roundType: 'Technical', when: '', minutes: 45, link: '' });
+  const [panel, setPanel] = useState([]);
+  const [q, setQ] = useState('');
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (isOpen) {
+      setForm({ roundType: nextRound === 1 ? 'Screening' : 'Technical', when: '', minutes: 45, link: '' });
+      setPanel([]);
+      setQ('');
+      setError('');
+    }
+  }, [isOpen, nextRound]);
+
+  const { data: empsRes, isFetching } = useGetEmployeesQuery({ limit: 100, search: q || undefined }, { skip: !isOpen });
   const [scheduleInterview, { isLoading }] = useScheduleInterviewMutation();
 
-  const employees = empsRes?.data?.items || (Array.isArray(empsRes?.data) ? empsRes.data : []);
-  const existingInterviews = detailRes?.data?.interviews || [];
+  const people = useMemo(() => {
+    const list = empsRes?.data?.items || (Array.isArray(empsRes?.data) ? empsRes.data : []);
+    return list.filter((e) => !EXITED.includes(e.status));
+  }, [empsRes]);
+  const toggle = (id) => setPanel((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
+  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e?.target ? e.target.value : e }));
 
-  // Auto-advance round number based on existing rounds
-  React.useEffect(() => {
-    if (existingInterviews.length > 0) {
-      const maxRound = Math.max(...existingInterviews.map((iv) => iv.roundNumber || 1));
-      setRoundNumber(maxRound + 1);
-    } else {
-      setRoundNumber(1);
-    }
-  }, [existingInterviews.length]);
-
-  if (!isOpen || !candidate) return null;
-
-  const handleInterviewerToggle = (empId) => {
-    setSelectedInterviewers((prev) =>
-      prev.includes(empId) ? prev.filter((id) => id !== empId) : [...prev, empId]
-    );
-  };
-
-  const handleSubmit = async (e) => {
+  const submit = async (e) => {
     e.preventDefault();
-    setErrorMsg('');
-
-    if (!scheduledDate) {
-      setErrorMsg('Please select interview date and time.');
-      return;
-    }
-
-    if (selectedInterviewers.length === 0) {
-      setErrorMsg('Please select at least one panel interviewer.');
-      return;
-    }
-
+    setError('');
+    if (!form.when) return setError('Choose the date and time.');
+    if (new Date(form.when) < new Date()) return setError('That time has passed. Choose a time from now on.');
+    if (!panel.length) return setError('Add at least one interviewer.');
     try {
-      await scheduleInterview({
+      const res = await scheduleInterview({
         candidateId: candidate._id,
-        roundNumber: Number(roundNumber),
-        roundType,
-        scheduledDate: new Date(scheduledDate).toISOString(),
-        durationMinutes: Number(durationMinutes),
-        meetingLink: meetingLink.trim(),
-        interviewers: selectedInterviewers
+        roundNumber: nextRound,
+        roundType: form.roundType,
+        scheduledDate: new Date(form.when).toISOString(),
+        durationMinutes: Number(form.minutes),
+        meetingLink: form.link.trim(),
+        interviewers: panel
       }).unwrap();
-
-      toast.success(`Round ${roundNumber} interview scheduled successfully.`);
+      emailToast(`Round ${nextRound} booked and the panel notified.`, res?.data?.emailStatus, candidate.name);
       onClose();
     } catch (err) {
-      setErrorMsg(err?.data?.message || err?.message || 'Failed to schedule interview.');
+      setError(err?.data?.message || 'Could not book the interview.');
     }
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/15 backdrop-blur-xs animate-in fade-in duration-150">
-      <div className="bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] w-full max-w-lg rounded-2xl shadow-2xl p-6 overflow-hidden max-h-[90vh] flex flex-col">
-        {/* Header */}
-        <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-[#1A3125]">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-[#162820] text-emerald-600 dark:text-[#00C471] flex items-center justify-center border border-emerald-100 dark:border-[#1A3125]">
-              <Calendar className="w-5 h-5 text-[#00C471]" />
-            </div>
-            <div>
-              <h3 className="font-semibold text-slate-900 dark:text-white text-sm">Schedule Interview Round</h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Candidate: <span className="font-semibold text-slate-700 dark:text-slate-200">{candidate.name}</span>
-              </p>
-            </div>
-          </div>
-          <button
-            onClick={onClose}
-            className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1.5 rounded-lg"
-          >
-            <X className="w-4 h-4" />
+    <Dialog
+      open={isOpen && Boolean(candidate)}
+      onClose={onClose}
+      busy={isLoading}
+      icon={CalendarPlus}
+      title={`Book round ${nextRound}`}
+      subtitle={candidate?.name}
+      width="max-w-xl"
+      footer={
+        <>
+          <button type="button" className={btn.quiet} onClick={onClose} disabled={isLoading}>Cancel</button>
+          <button type="submit" form="schedule-form" className={btn.primary} disabled={isLoading}>
+            {isLoading ? 'Booking…' : 'Book interview'}
           </button>
+        </>
+      }
+    >
+      <form id="schedule-form" onSubmit={submit} className="space-y-5">
+        {error && <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">{error}</p>}
+
+        {interviews.length > 0 && (
+          <div className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600 dark:bg-[#0A110D] dark:text-slate-300">
+            <p className="mb-1 font-semibold text-slate-700 dark:text-slate-200">Earlier rounds</p>
+            <ul className="space-y-0.5">
+              {interviews.map((iv) => (
+                <li key={iv._id} className="flex justify-between gap-3">
+                  <span>Round {iv.roundNumber} · {iv.roundType}</span>
+                  <span className="tabular-nums text-slate-400">{fmtDateTime(iv.scheduledDate)} · {iv.status}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        <Field label="Round">
+          <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Round type">
+            {ROUND_TYPES.map((t) => (
+              <button
+                key={t.value}
+                type="button"
+                role="radio"
+                aria-checked={form.roundType === t.value}
+                onClick={() => setForm((f) => ({ ...f, roundType: t.value }))}
+                className={cn('h-8 rounded-full border px-3 text-xs font-semibold transition-colors cursor-pointer', form.roundType === t.value ? 'border-[#00C471] bg-emerald-50 text-emerald-800 dark:bg-[#00C471]/15 dark:text-emerald-200' : 'border-slate-200 text-slate-600 hover:border-slate-300 dark:border-[#1A3125] dark:text-slate-300')}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+        </Field>
+
+        <div className="grid gap-4 sm:grid-cols-[1fr_auto]">
+          <Field label="Date and time (Pakistan time)" htmlFor="iv-when">
+            <input id="iv-when" type="datetime-local" className={inputCls} min={localInput(new Date())} value={form.when} onChange={set('when')} required />
+          </Field>
+          <Field label="Length">
+            <div className="flex gap-1" role="radiogroup" aria-label="Length in minutes">
+              {LENGTHS.map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  role="radio"
+                  aria-checked={Number(form.minutes) === m}
+                  onClick={() => setForm((f) => ({ ...f, minutes: m }))}
+                  className={cn('h-10 w-12 rounded-lg border text-xs font-semibold tabular-nums cursor-pointer', Number(form.minutes) === m ? 'border-[#00C471] bg-emerald-50 text-emerald-800 dark:bg-[#00C471]/15 dark:text-emerald-200' : 'border-slate-200 text-slate-600 dark:border-[#1A3125] dark:text-slate-300')}
+                >
+                  {m}m
+                </button>
+              ))}
+            </div>
+          </Field>
         </div>
 
-        <form onSubmit={handleSubmit} className="mt-4 space-y-4 overflow-y-auto pr-1 flex-1">
-          {errorMsg && (
-            <div className="p-3 text-xs bg-rose-50 dark:bg-rose-950/40 border border-rose-200 text-rose-600 rounded-xl flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>{errorMsg}</span>
-            </div>
-          )}
+        <Field label="Meeting link" htmlFor="iv-link" optional hint="Google Meet, Zoom or Teams. Leave empty for an in-person round.">
+          <div className="relative">
+            <Video className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input id="iv-link" type="url" className={cn(inputCls, 'pl-9')} placeholder="https://meet.google.com/…" value={form.link} onChange={set('link')} />
+          </div>
+        </Field>
 
-          {/* Schedule Transparency: Display previously scheduled rounds */}
-          {existingInterviews.length > 0 && (
-            <div className="p-3 bg-slate-50 dark:bg-[#162820]/40 rounded-xl border border-slate-200 dark:border-[#1A3125] space-y-2">
-              <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">
-                Existing Scheduled Rounds ({existingInterviews.length})
-              </span>
-              <div className="space-y-1.5 text-xs">
-                {existingInterviews.map((round) => (
-                  <div
-                    key={round._id}
-                    className="flex items-center justify-between text-slate-700 dark:text-slate-300 py-1 px-2 rounded-lg bg-white dark:bg-[#111D17] border border-slate-200/60 dark:border-[#1A3125]"
-                  >
-                    <span className="font-semibold text-slate-900 dark:text-white">
-                      Round {round.roundNumber}: {round.roundType}
-                    </span>
-                    <span className="font-mono text-[11px] text-slate-500">
-                      {new Intl.DateTimeFormat('en-PK', {
-                        timeZone: 'Asia/Karachi',
-                        dateStyle: 'short',
-                        timeStyle: 'short'
-                      }).format(new Date(round.scheduledDate))} ({round.status})
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                Round Number
-              </label>
+        <Field label={`Interview panel${panel.length ? ` · ${panel.length} chosen` : ''}`}>
+          <div className="rounded-lg border border-slate-200 dark:border-[#1A3125]">
+            <div className="relative border-b border-slate-100 dark:border-[#1A3125]">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
               <input
-                type="number"
-                min="1"
-                max="10"
-                value={roundNumber}
-                onChange={(e) => setRoundNumber(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-[#162820] border border-slate-200 dark:border-[#1A3125] text-slate-900 dark:text-white focus:outline-hidden focus:border-[#00C471]"
+                type="search"
+                aria-label="Find a colleague"
+                placeholder="Find a colleague by name or code"
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                className="h-10 w-full rounded-t-lg bg-transparent pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none dark:text-slate-100"
               />
             </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                Round Type
-              </label>
-              <select
-                value={roundType}
-                onChange={(e) => setRoundType(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-[#162820] border border-slate-200 dark:border-[#1A3125] text-slate-900 dark:text-white focus:outline-hidden focus:border-[#00C471]"
-              >
-                <option value="Screening">Screening / HR</option>
-                <option value="Technical">Technical</option>
-                <option value="Cultural">Cultural Fit</option>
-                <option value="Executive">Executive / Final</option>
-              </select>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                Date & Time <span className="text-rose-500">*</span>
-              </label>
-              <input
-                type="datetime-local"
-                value={scheduledDate}
-                onChange={(e) => setScheduledDate(e.target.value)}
-                required
-                className="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-[#162820] border border-slate-200 dark:border-[#1A3125] text-slate-900 dark:text-white focus:outline-hidden focus:border-[#00C471]"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                Duration (Minutes)
-              </label>
-              <input
-                type="number"
-                min="15"
-                max="180"
-                step="15"
-                value={durationMinutes}
-                onChange={(e) => setDurationMinutes(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-[#162820] border border-slate-200 dark:border-[#1A3125] text-slate-900 dark:text-white focus:outline-hidden focus:border-[#00C471]"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-              Meeting Video Link (Google Meet / Zoom)
-            </label>
-            <input
-              type="url"
-              placeholder="https://meet.google.com/xyz-abc"
-              value={meetingLink}
-              onChange={(e) => setMeetingLink(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-[#162820] border border-slate-200 dark:border-[#1A3125] text-slate-900 dark:text-white focus:outline-hidden focus:border-[#00C471]"
-            />
-          </div>
-
-          {/* Panel Interviewers Selector */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-              Assign Panel Interviewers ({selectedInterviewers.length} selected) <span className="text-rose-500">*</span>
-            </label>
-            <div className="max-h-36 overflow-y-auto border border-slate-200 dark:border-[#1A3125] rounded-xl p-2 space-y-1 bg-slate-50/50 dark:bg-[#162820]/40">
-              {employees.map((emp) => {
-                const isChecked = selectedInterviewers.includes(emp._id);
+            <ul className="max-h-48 overflow-y-auto p-1" aria-busy={isFetching}>
+              {people.length === 0 && <li className="px-3 py-4 text-center text-xs text-slate-400">{isFetching ? 'Loading…' : 'Nobody matches.'}</li>}
+              {people.map((p) => {
+                const on = panel.includes(p._id);
                 return (
-                  <label
-                    key={emp._id}
-                    className={`flex items-center justify-between p-2 rounded-lg text-xs cursor-pointer transition ${
-                      isChecked
-                        ? 'bg-emerald-50 dark:bg-[#111D17] border border-emerald-200 dark:border-[#1A3125] text-emerald-900 dark:text-[#00C471]'
-                        : 'hover:bg-slate-100 dark:hover:bg-[#162820] text-slate-700 dark:text-slate-300'
-                    }`}
-                  >
-                    <div>
-                      <p className="font-semibold">{emp.name}</p>
-                      <p className="text-[10px] text-slate-500">
-                        {emp.designationId?.title || emp.designation || 'Staff'} • {emp.departmentId?.name || ''}
-                      </p>
-                    </div>
-                    <input
-                      type="checkbox"
-                      checked={isChecked}
-                      onChange={() => handleInterviewerToggle(emp._id)}
-                      className="accent-[#00C471] w-4 h-4"
-                    />
-                  </label>
+                  <li key={p._id}>
+                    <button
+                      type="button"
+                      aria-pressed={on}
+                      onClick={() => toggle(p._id)}
+                      className={cn('flex w-full items-center gap-3 rounded-md px-2 py-1.5 text-left transition-colors cursor-pointer', on ? 'bg-emerald-50 dark:bg-[#00C471]/10' : 'hover:bg-slate-50 dark:hover:bg-[#13221B]')}
+                    >
+                      <Avatar name={p.name} size="sm" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[13px] font-medium text-slate-900 dark:text-white">{p.name}</span>
+                        <span className="block truncate text-[11px] text-slate-500">{[p.designationId?.title, p.departmentId?.name].filter(Boolean).join(' · ') || p.employeeCode}</span>
+                      </span>
+                      <span className={cn('grid h-5 w-5 place-items-center rounded-md border', on ? 'border-[#00C471] bg-[#00C471] text-white' : 'border-slate-300 dark:border-slate-600')}>
+                        {on && <Check className="h-3.5 w-3.5" />}
+                      </span>
+                    </button>
+                  </li>
                 );
               })}
-            </div>
+            </ul>
           </div>
-
-          <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-100 dark:border-[#1A3125]">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#162820] cursor-pointer"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={isLoading}
-              className="px-4 py-2 rounded-xl text-xs font-semibold bg-[#00C471] hover:bg-[#00B065] text-slate-950 font-medium transition cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
-            >
-              <CheckCircle2 className="w-4 h-4" />
-              {isLoading ? 'Booking...' : 'Confirm Schedule'}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+        </Field>
+      </form>
+    </Dialog>
   );
 };
 
+export default InterviewScheduleModal;

@@ -5,6 +5,11 @@ import { pathToFileURL } from 'url';
 import path from 'path';
 
 process.env.NODE_ENV = 'test'; // env.js maps any production db name to hrm_development under test
+// No real email, WhatsApp or AI calls from e2e runs (backend/.env carries live keys). Set before
+// env.js loads: dotenv never overrides a variable that already exists, even an empty one.
+for (const key of ['SMTP_HOST', 'SMTP_USER', 'SMTP_PASS', 'BREVO_API_KEY', 'RESEND_API_KEY', 'WHATSAPP_TOKEN', 'WHATSAPP_PHONE_ID', 'GEMINI_API_KEY', 'OPENAI_API_KEY']) {
+  process.env[key] = '';
+}
 const B = (p) => pathToFileURL(path.resolve(process.cwd(), p)).href;
 
 const { env } = await import(B('src/config/env.js'));
@@ -155,6 +160,35 @@ const aMgr = await person('amgr', 'Asma Manager', 'Department Manager', null);
 const aEmp = await person('aemp', 'Adeel Field', 'Employee', null);
 await Employee.updateMany({ _id: { $in: [aMgr.emp._id, aEmp.emp._id] } }, { departmentId: fieldOps._id });
 await Employee.updateOne({ _id: aEmp.emp._id }, { managerId: aMgr.emp._id });
+
+// Recruitment e2e: an Engineering opening (HR's) and a Field Ops opening (Asma's department),
+// applicants created through the real apply flow so the keyword engine scores them
+const { Designation } = await import(B('src/models/designation.model.js'));
+const { Job } = await import(B('src/models/job.model.js'));
+const recruitment = await import(B('src/modules/recruitment/recruitment.service.js'));
+const engineering = await Department.create({ name: 'Engineering', code: 'ENGR', status: 'active' });
+const backendDes = await Designation.create({ title: 'Backend Engineer', code: 'BE-E2E', grade: 'Mid', departmentId: engineering._id, status: 'active' });
+const supervisorDes = await Designation.create({ title: 'Field Supervisor', code: 'FS-E2E', grade: 'Senior', departmentId: fieldOps._id, status: 'active' });
+const jobBase = { employmentType: 'Full-time', status: 'Published', location: 'Lahore', createdBy: hr.user._id };
+const backendJob = await Job.create({
+  ...jobBase, title: 'Backend Engineer', slug: 'backend-engineer-e2e', departmentId: engineering._id, designationId: backendDes._id,
+  description: 'Build and run the APIs behind our HR product.', requirements: ['Node.js', 'MongoDB', 'React'], minExperienceYears: 2,
+  minSalaryPaisa: 20000000, maxSalaryPaisa: 30000000, isSalaryDisclosed: true
+});
+const fieldJob = await Job.create({
+  ...jobBase, title: 'Field Supervisor', slug: 'field-supervisor-e2e', departmentId: fieldOps._id, designationId: supervisorDes._id,
+  description: 'Lead the delivery crews across the city.', requirements: ['Team Leadership', 'Logistics'], minExperienceYears: 3
+});
+const cv = (text) => ({ buffer: Buffer.from(text), mimetype: 'text/plain', originalname: 'cv.txt' });
+await recruitment.applyForJob(backendJob._id, { name: 'Zara Coder', email: 'zara@applicant.test', phone: '+923001110001' },
+  cv('Zara Coder\nBackend developer\n4 years of experience with Node.js, MongoDB and React.\nSkills: Node.js, MongoDB, React, Docker\nBS Computer Science, FAST'));
+await recruitment.applyForJob(fieldJob._id, { name: 'Bilal Field', email: 'bilal@applicant.test', phone: '+923001110002' },
+  cv('Bilal Field\nShift supervisor\n5 years of experience in logistics and team leadership at a courier company.\nSkills: Team Leadership, Logistics, Excel\nIntermediate (FSc)'));
+await recruitment.submitReferral(
+  { jobId: String(backendJob._id), name: 'Rafay Referral', email: 'rafay@applicant.test', phone: '+923001110003', referralNotes: 'Worked with him for two years' },
+  cv('Rafay Referral\nJunior developer\n1 year of experience with React and JavaScript.\nSkills: React, JavaScript'),
+  { _id: empP.user._id, employeeId: empP.emp._id }
+);
 
 await mongoose.disconnect();
 await import(B('src/server.js'));

@@ -153,10 +153,7 @@ export const CareersPublicPage = () => {
             </span>
           </h2>
 
-          <span className="text-xs text-slate-400 flex items-center gap-1.5">
-            <ShieldCheck className="w-3.5 h-3.5 text-[#00C471]" />
-            AI Resume Fit Evaluation Enabled
-          </span>
+          <span className="text-xs text-slate-400">{jobs.length} open role{jobs.length === 1 ? '' : 's'}</span>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

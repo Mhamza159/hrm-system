@@ -25,11 +25,12 @@ import { ApiError } from '../../utils/ApiError.js';
 import { paginate } from '../../utils/paginate.js';
 import { recordAuditLog } from '../../services/audit.service.js';
 import { notify } from '../../services/notify.service.js';
-import { emailService } from '../../services/email.service.js';
-import { parseResumeText, screenCandidateFit } from '../../services/ai.service.js';
+import { sendCandidateEmail } from './recruitment.emails.js';
+import { parseResumeText, screenCandidateFit, getAvailableProviders } from '../../services/ai.service.js';
 import { extractTextFromBuffer } from '../../services/documentParser.service.js';
 import { isCloudinaryConfigured, uploadBufferToCloudinary } from '../../config/cloudinary.js';
 import * as employeeService from '../employees/employee.service.js';
+import { PayrollService } from '../payroll/payroll.service.js';
 
 /**
  * Generates an SEO & URL friendly unique slug for Job postings
@@ -68,11 +69,82 @@ export const resolveActorDepartmentId = async (actor) => {
   return null;
 };
 
+const escapeHtml = (s) =>
+  String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// Fields HR may set on a job; anything else in the request body is ignored
+const JOB_FIELDS = ['requisitionId', 'title', 'departmentId', 'designationId', 'employmentType', 'location', 'description',
+  'requirements', 'responsibilities', 'minExperienceYears', 'minSalaryPaisa', 'maxSalaryPaisa', 'isSalaryDisclosed', 'status', 'closingDate'];
+const pickJobFields = (payload = {}) =>
+  Object.fromEntries(Object.entries(payload).filter(([k, v]) => JOB_FIELDS.includes(k) && v !== undefined));
+
+/** Stages in which a candidate can no longer be changed by hand */
+const LOCKED_STAGES = ['Hiring_In_Progress'];
+const CLOSED_STAGES = ['Hired', 'Rejected', 'Hiring_In_Progress'];
+
+const startOfToday = () => {
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  return d;
+};
+
+/** Published, not archived, and the closing date (if any) has not passed */
+const openJobFilter = () => ({
+  status: 'Published',
+  isDeleted: false,
+  $or: [{ closingDate: null }, { closingDate: { $exists: false } }, { closingDate: { $gte: startOfToday() } }]
+});
+
+/** What applicants and employees may see of a job: no internal links, salary only when disclosed */
+const publicJobView = (job) => {
+  const j = job?.toObject ? job.toObject() : { ...job };
+  delete j.createdBy;
+  delete j.requisitionId;
+  if (!j.isSalaryDisclosed) {
+    delete j.minSalaryPaisa;
+    delete j.maxSalaryPaisa;
+  }
+  return j;
+};
+
+/**
+ * Throws 403 unless the candidate falls inside the actor's grant:
+ * department = the job's department is the actor's; own = the actor referred them.
+ */
+export const assertCandidateInScope = async (candidate, actor, permissionScope = 'all') => {
+  if (!actor || !permissionScope || permissionScope === 'all') return;
+  if (permissionScope === 'own') {
+    const empId = actor.employeeId || (await Employee.findOne({ userId: actor._id }).select('_id').lean())?._id;
+    if (!empId || String(candidate.referredBy?._id || candidate.referredBy) !== String(empId)) {
+      throw new ApiError(403, 'Access denied. You can only act on candidates you referred.');
+    }
+    return;
+  }
+  const actorDept = await resolveActorDepartmentId(actor);
+  let candDept = candidate.jobId?.departmentId?._id || candidate.jobId?.departmentId;
+  if (!candDept) {
+    const job = await Job.findById(candidate.jobId?._id || candidate.jobId).select('departmentId').lean();
+    candDept = job?.departmentId;
+  }
+  if (!actorDept || !candDept || String(actorDept) !== String(candDept)) {
+    throw new ApiError(403, 'Access denied. You can only act on candidates within your assigned department.');
+  }
+};
+
+const loadCandidate = async (id, actor, permissionScope, { populateJob = false } = {}) => {
+  let q = Candidate.findOne({ _id: id, isDeleted: false });
+  if (populateJob) q = q.populate('jobId');
+  const candidate = await q;
+  if (!candidate) throw new ApiError(404, 'Candidate not found.');
+  await assertCandidateInScope(candidate, actor, permissionScope);
+  return candidate;
+};
+
 // =========================================================================
 // 15.1: JOB REQUISITIONS
 // =========================================================================
 
-export const createRequisition = async (payload, actor) => {
+export const createRequisition = async (payload, actor, permissionScope = 'all') => {
   let requestedBy = actor.employeeId;
   if (!requestedBy) {
     const actorEmp = await Employee.findOne({ userId: actor._id, isDeleted: false });
@@ -81,6 +153,19 @@ export const createRequisition = async (payload, actor) => {
 
   if (!requestedBy) {
     throw new ApiError(400, 'Requisition requester must be an active employee profile.');
+  }
+
+  // A department grant asks for headcount in the requester's own department only
+  if (permissionScope !== 'all') {
+    const actorDept = await resolveActorDepartmentId(actor);
+    if (!actorDept || String(actorDept) !== String(payload.departmentId)) {
+      throw new ApiError(403, 'You can request headcount for your own department only.');
+    }
+  }
+  const designation = await Designation.findById(payload.designationId).select('departmentId').lean();
+  if (!designation) throw new ApiError(400, 'Choose a designation that exists.');
+  if (designation.departmentId && String(designation.departmentId) !== String(payload.departmentId)) {
+    throw new ApiError(400, 'That designation belongs to a different department.');
   }
 
   const requisition = await Requisition.create({
@@ -146,7 +231,8 @@ export const getRequisitions = async (query = {}, actor, permissionScope = 'all'
     }
   }
 
-  if (typeof query.departmentId === 'string' && mongoose.Types.ObjectId.isValid(query.departmentId)) {
+  // A department filter narrows a company-wide view; it never widens a department or own grant
+  if (permissionScope === 'all' && typeof query.departmentId === 'string' && mongoose.Types.ObjectId.isValid(query.departmentId)) {
     filter.departmentId = query.departmentId;
   }
 
@@ -221,7 +307,7 @@ export const decideRequisition = async (id, { decision, remarks }, actor) => {
       maxSalaryPaisa: requisition.maxSalaryPaisa,
       description: `We are looking for a skilled ${title} to join our ${requisition.departmentId?.name || ''} team.\n\nJustification:\n${requisition.justification}`,
       requirements: requisition.requiredSkills || [],
-      responsibilities: ['Collaborate with engineering and product teams', 'Execute assigned deliverables within deadlines'],
+      responsibilities: [], // HR writes these before publishing; no generic placeholder text
       status: 'Draft',
       createdBy: actor._id
     });
@@ -265,7 +351,7 @@ export const createJob = async (payload, actor) => {
   const slug = await generateUniqueJobSlug(payload.title);
 
   const job = await Job.create({
-    ...payload,
+    ...pickJobFields(payload),
     slug,
     createdBy: actor._id
   });
@@ -298,7 +384,7 @@ export const getJobs = async (query = {}, actor, permissionScope = 'all') => {
     }
   }
 
-  if (typeof query.departmentId === 'string' && mongoose.Types.ObjectId.isValid(query.departmentId)) {
+  if (permissionScope === 'all' && typeof query.departmentId === 'string' && mongoose.Types.ObjectId.isValid(query.departmentId)) {
     filter.departmentId = query.departmentId;
   }
 
@@ -338,6 +424,39 @@ export const getJobs = async (query = {}, actor, permissionScope = 'all') => {
     Job.countDocuments({ ...baseScopeFilter, isDeleted: false, status: 'Closed' })
   ]);
 
+  // Applicant counts per listed job, for the cards
+  const jobIds = paginated.docs.map((j) => j._id);
+  const counts = jobIds.length
+    ? await Candidate.aggregate([
+        { $match: { jobId: { $in: jobIds }, isDeleted: false } },
+        {
+          $group: {
+            _id: '$jobId',
+            total: { $sum: 1 },
+            fresh: { $sum: { $cond: [{ $eq: ['$stage', 'Applied'] }, 1, 0] } },
+            active: { $sum: { $cond: [{ $in: ['$stage', ['Shortlisted', 'Interview', 'Technical_Test', 'Offer']] }, 1, 0] } },
+            hired: { $sum: { $cond: [{ $eq: ['$stage', 'Hired'] }, 1, 0] } },
+            avgScore: { $avg: '$aiScore' }
+          }
+        }
+      ])
+    : [];
+  const byJob = new Map(counts.map((c) => [String(c._id), c]));
+  paginated.docs = paginated.docs.map((j) => {
+    const c = byJob.get(String(j._id));
+    const obj = j.toObject ? j.toObject() : j;
+    return {
+      ...obj,
+      pipeline: {
+        total: c?.total || 0,
+        fresh: c?.fresh || 0,
+        active: c?.active || 0,
+        hired: c?.hired || 0,
+        avgScore: c?.avgScore == null ? null : Math.round(c.avgScore)
+      }
+    };
+  });
+
   return {
     ...paginated,
     stats: {
@@ -375,7 +494,13 @@ export const updateJob = async (id, payload, actor) => {
     throw new ApiError(400, 'Closed jobs cannot be republished. A new requisition or job opening must be initiated.');
   }
 
-  Object.assign(job, payload);
+  const updates = pickJobFields(payload);
+  const nextMin = updates.minSalaryPaisa ?? job.minSalaryPaisa;
+  const nextMax = updates.maxSalaryPaisa ?? job.maxSalaryPaisa;
+  if (nextMax && nextMin && nextMax < nextMin) {
+    throw new ApiError(400, 'Maximum salary cannot be less than minimum salary.');
+  }
+  Object.assign(job, updates);
   await job.save();
 
   await recordAuditLog({
@@ -478,27 +603,30 @@ export const permanentDeleteJob = async (id, actor) => {
   return { message: 'Job opening permanently deleted.' };
 };
 
-export const getPublicJobs = async (query = {}) => {
-  const filter = { status: 'Published', isDeleted: false };
+/** Open jobs for the careers page and the internal board. Query values are used only when they are plain strings. */
+const listOpenJobs = async (query = {}) => {
+  const filter = openJobFilter();
+  if (typeof query.departmentId === 'string' && mongoose.Types.ObjectId.isValid(query.departmentId)) filter.departmentId = query.departmentId;
+  if (typeof query.employmentType === 'string' && query.employmentType) filter.employmentType = query.employmentType;
 
-  if (query.departmentId) filter.departmentId = query.departmentId;
-  if (query.employmentType) filter.employmentType = query.employmentType;
-
-  return await paginate(Job, filter, {
-    page: query.page || 1,
-    limit: query.limit || 20,
+  const result = await paginate(Job, filter, {
+    page: Math.max(1, parseInt(query.page, 10) || 1),
+    limit: Math.min(50, Math.max(1, parseInt(query.limit, 10) || 20)),
     sort: { createdAt: -1 },
-    search: query.search,
+    search: typeof query.search === 'string' ? query.search : '',
     searchFields: ['title', 'description', 'location'],
     populate: [
       { path: 'departmentId', select: 'name code' },
       { path: 'designationId', select: 'title code' }
     ]
   });
+  return { ...result, docs: result.docs.map(publicJobView) };
 };
 
+export const getPublicJobs = (query = {}) => listOpenJobs(query);
+
 export const getPublicJobBySlug = async (slug) => {
-  const job = await Job.findOne({ slug: slug.toLowerCase(), status: 'Published', isDeleted: false })
+  const job = await Job.findOne({ ...openJobFilter(), slug: String(slug).toLowerCase() })
     .populate('departmentId', 'name code')
     .populate('designationId', 'title code');
 
@@ -506,15 +634,61 @@ export const getPublicJobBySlug = async (slug) => {
     throw new ApiError(404, 'Published job opening not found.');
   }
 
-  return job;
+  return publicJobView(job);
 };
 
 // =========================================================================
 // 15.4: CANDIDATE APPLICATION & CV INGESTION
 // =========================================================================
 
+const UNREADABLE_CV_REASON =
+  'No text could be read from this CV (it may be a scanned image or an empty file), so it was not scored. Open the CV and review it yourself.';
+
+/**
+ * Parses the CV and scores it against the job. Returns the candidate fields to save.
+ * An unreadable CV is never scored: a score made up from a name and an email would mislead.
+ */
+const runAiScreening = async ({ cvText, cvTextReadable, job, force = false }) => {
+  if (!cvTextReadable) {
+    return {
+      aiScore: null,
+      aiScreeningReason: UNREADABLE_CV_REASON,
+      parsedProfile: {},
+      parsingStatus: 'failed',
+      cvTextReadable: false,
+      screenedAt: new Date()
+    };
+  }
+  const parsed = await parseResumeText(cvText, { force });
+  const screening = await screenCandidateFit({
+    parsedProfile: parsed,
+    cvText,
+    jobTitle: job.title,
+    jobDescription: job.description,
+    jobRequirements: job.requirements,
+    minExperienceYears: job.minExperienceYears,
+    force
+  });
+  const { fromCache, aiFailure, aiProvider, ...profile } = parsed;
+  return {
+    aiScore: screening.aiScore,
+    aiScreeningReason: screening.screeningSummary,
+    parsedProfile: {
+      ...profile,
+      matchingStrengths: screening.matchingStrengths,
+      missingSkills: screening.missingSkills,
+      // The screening decides the label: a keyword score stays "Heuristic" even if parsing used the LLM
+      aiProvider: screening.aiProvider || aiProvider || 'Heuristic',
+      aiFailure: screening.aiProvider === 'Heuristic' ? (screening.aiFailure || aiFailure || '') : ''
+    },
+    parsingStatus: 'completed',
+    cvTextReadable: true,
+    screenedAt: new Date()
+  };
+};
+
 export const applyForJob = async (jobId, candidateData, file) => {
-  const job = await Job.findOne({ _id: jobId, status: 'Published', isDeleted: false });
+  const job = await Job.findOne({ ...openJobFilter(), _id: jobId });
   if (!job) {
     throw new ApiError(404, 'Job opening is not currently open for applications.');
   }
@@ -535,6 +709,7 @@ export const applyForJob = async (jobId, candidateData, file) => {
   // Save file to uploads/resumes if present
   let cvUrl = candidateData.cvUrl || '';
   let rawCvText = candidateData.cvText || '';
+  let cvTextReadable = rawCvText.trim().length >= 40;
 
   // Declared out here: the MongoDB CV backup further down also names the file with it
   let safeExt = '.pdf';
@@ -601,8 +776,10 @@ export const applyForJob = async (jobId, candidateData, file) => {
         }
       );
       rawCvText = parsedDoc.text;
+      cvTextReadable = parsedDoc.isExtracted;
     } catch {
-      rawCvText = `${candidateData.name} CV Document`;
+      rawCvText = '';
+      cvTextReadable = false;
     }
   }
 
@@ -611,33 +788,18 @@ export const applyForJob = async (jobId, candidateData, file) => {
     rawCvText = rawCvText.slice(0, 15000);
   }
 
-  // Fallback cvText if none extracted
-  if (!rawCvText || rawCvText.length < 20) {
+  // Kept so the profile view has something to show; never scored (cvTextReadable stays false)
+  if (!cvTextReadable && (!rawCvText || rawCvText.length < 20)) {
     rawCvText = `Applicant: ${candidateData.name}\nEmail: ${candidateData.email}\nPhone: ${candidateData.phone}\n${candidateData.linkedinUrl ? `LinkedIn: ${candidateData.linkedinUrl}` : ''}`;
   }
 
   // 15.5 & 15.6: Run AI parsing & fit screening
-  let parsedProfile = null;
-  let aiScore = null;
-  let aiScreeningReason = '';
-
+  let ai = { aiScore: null, aiScreeningReason: '', parsedProfile: {}, parsingStatus: 'failed', cvTextReadable };
   try {
-    parsedProfile = await parseResumeText(rawCvText);
-    const screening = await screenCandidateFit({
-      parsedProfile,
-      cvText: rawCvText,
-      jobTitle: job.title,
-      jobDescription: job.description,
-      jobRequirements: job.requirements,
-      minExperienceYears: job.minExperienceYears
-    });
-    aiScore = screening.aiScore;
-    aiScreeningReason = screening.screeningSummary;
-    parsedProfile.matchingStrengths = screening.matchingStrengths;
-    parsedProfile.missingSkills = screening.missingSkills;
-    parsedProfile.aiProvider = screening.aiProvider || parsedProfile.aiProvider || 'Heuristic';
+    ai = await runAiScreening({ cvText: rawCvText, cvTextReadable, job });
   } catch (err) {
     console.error('AI CV parsing/screening error:', err.message);
+    ai.aiScreeningReason = 'Screening failed. Use "Run AI screening" to try again.';
   }
 
   const candidate = await Candidate.create({
@@ -650,10 +812,7 @@ export const applyForJob = async (jobId, candidateData, file) => {
     linkedinUrl: candidateData.linkedinUrl || '',
     portfolioUrl: candidateData.portfolioUrl || '',
     stage: 'Applied',
-    aiScore,
-    aiScreeningReason,
-    parsedProfile: parsedProfile || {},
-    parsingStatus: parsedProfile ? 'completed' : 'failed',
+    ...ai,
     stageHistory: [
       {
         stage: 'Applied',
@@ -682,16 +841,8 @@ export const applyForJob = async (jobId, candidateData, file) => {
     }
   }
 
-  // Automated candidate acknowledgment email
-  try {
-    await emailService.sendMail({
-      to: candidate.email,
-      subject: `Application Received: ${job.title}`,
-      text: `Dear ${candidate.name},\n\nThank you for applying for the ${job.title} position at HRM Enterprise. Our talent acquisition team will review your credentials and get back to you.\n\nBest regards,\nTalent Acquisition Team`
-    });
-  } catch (mailErr) {
-    console.error('Candidate acknowledgment email failed:', mailErr.message);
-  }
+  // Acknowledgement to the applicant (recorded on the candidate; never fails the application)
+  await sendCandidateEmail(candidate, 'application_received', { job });
 
   return candidate;
 };
@@ -710,14 +861,23 @@ export const getCandidates = async (query = {}, actor, permissionScope = 'all') 
     filter.stage = query.stage;
   }
 
+  const minScore = Number(query.minScore);
+  if (query.minScore !== undefined && Number.isFinite(minScore)) filter.aiScore = { $gte: minScore };
+  if (query.source === 'referral') filter.referredBy = { $ne: null };
+  if (query.source === 'portal') filter.referredBy = null;
+
   if (permissionScope === 'department') {
     const actorDept = await resolveActorDepartmentId(actor);
-    if (actorDept) {
-      const deptJobs = await Job.find({ departmentId: actorDept, isDeleted: false }).select('_id');
-      filter.jobId = { $in: deptJobs.map((j) => j._id) };
-    } else {
-      filter.jobId = new mongoose.Types.ObjectId();
-    }
+    const deptJobIds = actorDept
+      ? (await Job.find({ departmentId: actorDept }).select('_id').lean()).map((j) => j._id)
+      : [];
+    // Keep a chosen job only if it is one of the department's
+    filter.jobId = filter.jobId
+      ? (deptJobIds.some((id) => String(id) === String(filter.jobId)) ? filter.jobId : new mongoose.Types.ObjectId())
+      : { $in: deptJobIds };
+  } else if (permissionScope === 'own') {
+    const empId = actor?.employeeId || (await Employee.findOne({ userId: actor?._id }).select('_id').lean())?._id;
+    filter.referredBy = empId || new mongoose.Types.ObjectId();
   }
 
   const sort = query.sortByScore ? { aiScore: -1, createdAt: -1 } : { createdAt: -1 };
@@ -756,19 +916,7 @@ export const getCandidateById = async (id, actor = null, permissionScope = 'all'
     throw new ApiError(404, 'Candidate not found.');
   }
 
-  // Department scope verification
-  if (permissionScope === 'department' && actor) {
-    const actorDept = await resolveActorDepartmentId(actor);
-    const candDeptId = candidate.jobId?.departmentId?._id || candidate.jobId?.departmentId;
-    if (actorDept && candDeptId && String(actorDept) !== String(candDeptId)) {
-      throw new ApiError(403, 'Access denied. You can only view candidates within your assigned department.');
-    }
-  } else if (permissionScope === 'own' && actor) {
-    const actorEmpId = actor.employeeId;
-    if (!actorEmpId || String(candidate.referredBy?._id || candidate.referredBy) !== String(actorEmpId)) {
-      throw new ApiError(403, 'Access denied. You can only view candidates you referred.');
-    }
-  }
+  await assertCandidateInScope(candidate, actor, permissionScope);
 
   // Fetch candidate's interviews
   const interviews = await Interview.find({ candidateId: candidate._id, isDeleted: false })
@@ -779,15 +927,19 @@ export const getCandidateById = async (id, actor = null, permissionScope = 'all'
   return { candidate, interviews };
 };
 
-export const updateCandidateStage = async (id, { stage, notes }, actor) => {
-  const candidate = await Candidate.findOne({ _id: id, isDeleted: false });
-  if (!candidate) {
-    throw new ApiError(404, 'Candidate not found.');
-  }
+export const updateCandidateStage = async (id, { stage, notes, notifyCandidate }, actor, permissionScope = 'all') => {
+  const candidate = await loadCandidate(id, actor, permissionScope);
 
   const validStages = ['Applied', 'Shortlisted', 'Interview', 'Technical_Test', 'Offer', 'Hired', 'Rejected'];
   if (!validStages.includes(stage)) {
     throw new ApiError(400, `Invalid stage '${stage}'.`);
+  }
+  if (LOCKED_STAGES.includes(candidate.stage)) {
+    throw new ApiError(409, 'This candidate is being converted to an employee. Try again in a moment.');
+  }
+  // Once an employee record exists the hire stands; it is undone from the employee side, not here
+  if (candidate.hiredEmployeeId && stage !== 'Hired') {
+    throw new ApiError(400, 'This candidate is already an employee, so their stage can no longer change.');
   }
 
   const prevStage = candidate.stage;
@@ -801,9 +953,14 @@ export const updateCandidateStage = async (id, { stage, notes }, actor) => {
 
   await candidate.save();
 
+  let emailStatus = null;
   if (stage === 'Hired' && prevStage !== 'Hired') {
     const job = await Job.findById(candidate.jobId).select('title departmentId location employmentType');
-    await dispatchHiringEmail(candidate, job);
+    emailStatus = await dispatchHiringEmail(candidate, job);
+  } else if (stage === 'Rejected' && prevStage !== 'Rejected' && notifyCandidate) {
+    // Only when HR asks for it: some rejections are better given by phone
+    const job = await Job.findById(candidate.jobId).select('title').lean();
+    emailStatus = await sendCandidateEmail(candidate, 'rejection', { job: job || {} });
   }
 
   await recordAuditLog({
@@ -811,16 +968,17 @@ export const updateCandidateStage = async (id, { stage, notes }, actor) => {
     action: 'recruitment.candidate.stage',
     entity: 'Candidate',
     entityId: candidate._id,
-    after: { stage, notes }
+    after: { stage, notes, candidateEmailed: emailStatus?.status === 'sent' }
   });
 
+  candidate.$locals.emailStatus = emailStatus;
   return candidate;
 };
 
-export const deleteCandidate = async (candidateId, actor) => {
-  const candidate = await Candidate.findOne({ _id: candidateId, isDeleted: false });
-  if (!candidate) {
-    throw new ApiError(404, 'Candidate not found.');
+export const deleteCandidate = async (candidateId, actor, permissionScope = 'all') => {
+  const candidate = await loadCandidate(candidateId, actor, permissionScope);
+  if (LOCKED_STAGES.includes(candidate.stage)) {
+    throw new ApiError(409, 'This candidate is being converted to an employee. Try again in a moment.');
   }
 
   candidate.isDeleted = true;
@@ -844,32 +1002,24 @@ export const deleteCandidate = async (candidateId, actor) => {
 };
 
 // 15.6: Re-run AI Screening
-export const screenCandidate = async (candidateId, actor) => {
-  const candidate = await Candidate.findOne({ _id: candidateId, isDeleted: false }).populate('jobId');
-  if (!candidate) {
-    throw new ApiError(404, 'Candidate not found.');
+/** A CV counts as readable when the flag says so, or (older records without the flag) it has real text */
+const isCvReadable = (candidate) =>
+  candidate.cvTextReadable === true ||
+  (candidate.cvTextReadable == null && String(candidate.cvText || '').trim().length >= 80 && !/^Applicant:/.test(candidate.cvText));
+
+export const screenCandidate = async (candidateId, actor, permissionScope = 'all') => {
+  const candidate = await loadCandidate(candidateId, actor, permissionScope, { populateJob: true });
+  const job = candidate.jobId;
+  if (!job) throw new ApiError(400, 'This candidate is not linked to a job opening, so there is nothing to score against.');
+
+  const cvTextReadable = isCvReadable(candidate);
+  if (!cvTextReadable) {
+    throw new ApiError(422, UNREADABLE_CV_REASON);
   }
 
-  const job = candidate.jobId;
-  const parsed = await parseResumeText(candidate.cvText || candidate.name);
-  const screening = await screenCandidateFit({
-    parsedProfile: parsed,
-    cvText: candidate.cvText,
-    jobTitle: job.title,
-    jobDescription: job.description,
-    jobRequirements: job.requirements,
-    minExperienceYears: job.minExperienceYears
-  });
-
-  candidate.aiScore = screening.aiScore;
-  candidate.aiScreeningReason = screening.screeningSummary;
-  candidate.parsedProfile = {
-    ...parsed,
-    matchingStrengths: screening.matchingStrengths,
-    missingSkills: screening.missingSkills,
-    aiProvider: screening.aiProvider || parsed.aiProvider || 'Heuristic'
-  };
-  candidate.parsingStatus = 'completed';
+  // A deliberate re-run: skip the cache so a changed job or a recovered AI provider is used
+  const ai = await runAiScreening({ cvText: candidate.cvText, cvTextReadable, job, force: true });
+  Object.assign(candidate, ai);
 
   await candidate.save();
 
@@ -878,7 +1028,7 @@ export const screenCandidate = async (candidateId, actor) => {
     action: 'recruitment.candidate.screen',
     entity: 'Candidate',
     entityId: candidate._id,
-    after: { aiScore: candidate.aiScore, aiScreeningReason: candidate.aiScreeningReason }
+    after: { aiScore: candidate.aiScore, aiScreeningReason: candidate.aiScreeningReason, aiProvider: candidate.parsedProfile?.aiProvider }
   });
 
   return candidate;
@@ -888,14 +1038,32 @@ export const screenCandidate = async (candidateId, actor) => {
 // 15.8: INTERVIEWS & SCORECARDS
 // =========================================================================
 
-export const scheduleInterview = async (candidateId, payload, actor) => {
-  const candidate = await Candidate.findOne({ _id: candidateId, isDeleted: false });
-  if (!candidate) {
-    throw new ApiError(404, 'Candidate not found.');
+export const scheduleInterview = async (candidateId, payload, actor, permissionScope = 'all') => {
+  const candidate = await loadCandidate(candidateId, actor, permissionScope);
+  if (CLOSED_STAGES.includes(candidate.stage)) {
+    throw new ApiError(400, `Interviews cannot be scheduled for a candidate who is ${candidate.stage === 'Rejected' ? 'rejected' : 'already hired'}.`);
   }
 
-  // Anti-Collision Check: Prevent double-booking for the same candidate within +/- 45 minutes
   const targetDate = new Date(payload.scheduledDate);
+  if (Number.isNaN(targetDate.getTime())) {
+    throw new ApiError(400, 'Choose a valid interview date and time.');
+  }
+  if (targetDate.getTime() < Date.now() - 5 * 60 * 1000) {
+    throw new ApiError(400, 'Interview time is in the past. Choose a time from now on.');
+  }
+
+  const interviewerIds = [...new Set((payload.interviewers || []).map(String))];
+  const activeInterviewers = await Employee.countDocuments({
+    _id: { $in: interviewerIds },
+    isDeleted: { $ne: true },
+    status: { $nin: ['Resigned', 'Terminated', 'Suspended'] }
+  });
+  if (!interviewerIds.length || activeInterviewers !== interviewerIds.length) {
+    throw new ApiError(400, 'Every interviewer must be a current employee.');
+  }
+  payload = { ...payload, interviewers: interviewerIds };
+
+  // Anti-Collision Check: Prevent double-booking for the same candidate within +/- 45 minutes
   const targetStart = targetDate.getTime();
   const bufferMs = 45 * 60 * 1000;
   const conflictWindowStart = new Date(targetStart - bufferMs);
@@ -962,32 +1130,20 @@ export const scheduleInterview = async (candidateId, payload, actor) => {
     console.error('Interview schedule notifications failed:', err.message);
   }
 
-  // Dispatch candidate invitation email
-  try {
-    if (candidate.email) {
-      const job = await Job.findById(candidate.jobId).select('title').lean();
-      await emailService.sendInterviewScheduledEmail({
-        to: candidate.email,
-        candidateName: candidate.name,
-        jobTitle: job?.title || 'Applied Position',
-        roundNumber: interview.roundNumber,
-        roundType: interview.roundType,
-        scheduledDate: interview.scheduledDate,
-        durationMinutes: interview.durationMinutes,
-        meetingLink: interview.meetingLink
-      });
-    }
-  } catch (emailErr) {
-    console.error('Candidate interview email notification failed:', emailErr.message);
-  }
+  // Invitation to the candidate
+  const inviteJob = await Job.findById(candidate.jobId).select('title').lean();
+  const emailStatus = await sendCandidateEmail(candidate, 'interview_invite', { job: inviteJob || {}, interview });
 
-  return interview;
+  return { ...interview.toObject(), emailStatus };
 };
 
-export const submitScorecard = async (interviewId, scorecardData, actor) => {
+export const submitScorecard = async (interviewId, scorecardData, actor, permissionScope = 'all') => {
   const interview = await Interview.findOne({ _id: interviewId, isDeleted: false });
   if (!interview) {
     throw new ApiError(404, 'Interview session not found.');
+  }
+  if (interview.status === 'Cancelled') {
+    throw new ApiError(400, 'This interview was cancelled, so it cannot be scored.');
   }
 
   let interviewerEmpId = actor.employeeId;
@@ -998,6 +1154,12 @@ export const submitScorecard = async (interviewId, scorecardData, actor) => {
 
   if (!interviewerEmpId) {
     throw new ApiError(400, 'Scorecard evaluator must be an active employee.');
+  }
+
+  // With an own grant only the people on the panel may score
+  const onPanel = interview.interviewers.some((id) => String(id) === String(interviewerEmpId));
+  if (permissionScope !== 'all' && !onPanel) {
+    throw new ApiError(403, 'Only the interviewers on this panel can submit a scorecard.');
   }
 
   // Immutability Check: Submitted ratings cannot be changed
@@ -1027,14 +1189,68 @@ export const submitScorecard = async (interviewId, scorecardData, actor) => {
   return interview;
 };
 
+export const cancelInterview = async (interviewId, { reason }, actor, permissionScope = 'all') => {
+  const interview = await Interview.findOne({ _id: interviewId, isDeleted: false });
+  if (!interview) throw new ApiError(404, 'Interview session not found.');
+  const candidate = await loadCandidate(interview.candidateId, actor, permissionScope);
+  if (interview.status !== 'Scheduled') {
+    throw new ApiError(400, `Only a scheduled interview can be cancelled; this one is ${interview.status.toLowerCase()}.`);
+  }
+  if (interview.scorecards.length > 0) {
+    throw new ApiError(400, 'Scorecards were already submitted for this interview, so it cannot be cancelled.');
+  }
+
+  interview.status = 'Cancelled';
+  interview.cancelReason = reason || '';
+  await interview.save();
+
+  candidate.stageHistory.push({
+    stage: candidate.stage,
+    changedBy: actor._id,
+    notes: `Round ${interview.roundNumber} (${interview.roundType}) interview cancelled${reason ? `: ${reason}` : ''}`,
+    timestamp: new Date()
+  });
+  await candidate.save();
+
+  try {
+    const panel = await Employee.find({ _id: { $in: interview.interviewers } }).select('userId').lean();
+    const userIds = panel.map((e) => e.userId).filter(Boolean);
+    if (userIds.length) {
+      await notify(userIds, {
+        type: 'system',
+        module: 'recruitment',
+        title: `Interview cancelled: ${candidate.name}`,
+        body: `Round ${interview.roundNumber} (${interview.roundType}) is cancelled.${reason ? ` Reason: ${reason}` : ''}`,
+        link: '/recruitment/pipeline'
+      });
+    }
+  } catch (err) {
+    console.error('Interview cancellation notification failed:', err.message);
+  }
+
+  await recordAuditLog({
+    actor,
+    action: 'recruitment.interview.cancel',
+    entity: 'Interview',
+    entityId: interview._id,
+    after: { status: 'Cancelled', reason }
+  });
+
+  // The candidate must hear about it too, or they turn up for nothing
+  const job = await Job.findById(candidate.jobId).select('title').lean();
+  const emailStatus = await sendCandidateEmail(candidate, 'interview_cancelled', { job: job || {}, interview });
+
+  return { ...interview.toObject(), emailStatus };
+};
+
 // =========================================================================
 // 15.9: TECHNICAL TEST ASSIGNMENT
 // =========================================================================
 
-export const assignTechnicalTest = async (candidateId, { testUrl, instructions }, actor) => {
-  const candidate = await Candidate.findOne({ _id: candidateId, isDeleted: false }).populate('jobId');
-  if (!candidate) {
-    throw new ApiError(404, 'Candidate not found.');
+export const assignTechnicalTest = async (candidateId, { testUrl, instructions }, actor, permissionScope = 'all') => {
+  const candidate = await loadCandidate(candidateId, actor, permissionScope, { populateJob: true });
+  if (CLOSED_STAGES.includes(candidate.stage)) {
+    throw new ApiError(400, 'A technical test cannot be sent to a candidate who is rejected or already hired.');
   }
 
   candidate.technicalTest = {
@@ -1054,17 +1270,36 @@ export const assignTechnicalTest = async (candidateId, { testUrl, instructions }
 
   await candidate.save();
 
-  // Send email to candidate
-  try {
-    await emailService.sendMail({
-      to: candidate.email,
-      subject: `Technical Assessment: ${candidate.jobId?.title || 'Job Opening'}`,
-      text: `Dear ${candidate.name},\n\nPlease complete your technical assessment at the following link:\n${testUrl}\n\nInstructions: ${instructions || 'Please submit your code within 48 hours.'}\n\nBest regards,\nTalent Acquisition Team`
-    });
-  } catch (err) {
-    console.error('Technical test email failed:', err.message);
-  }
+  const emailStatus = await sendCandidateEmail(candidate, 'technical_test', { job: candidate.jobId || {}, test: { testUrl, instructions } });
 
+  return { ...candidate.toObject(), emailStatus };
+};
+
+/** Records the outcome of a sent test: Completed with a score, or Waived */
+export const recordTechnicalTestResult = async (candidateId, { status, score, notes }, actor, permissionScope = 'all') => {
+  const candidate = await loadCandidate(candidateId, actor, permissionScope);
+  if (!candidate.technicalTest?.testUrl || candidate.technicalTest.status === 'Not_Sent') {
+    throw new ApiError(400, 'No technical test has been sent to this candidate yet.');
+  }
+  candidate.technicalTest.status = status;
+  candidate.technicalTest.score = status === 'Completed' ? score : null;
+  candidate.technicalTest.completedAt = new Date();
+  if (notes) candidate.technicalTest.notes = notes;
+  candidate.stageHistory.push({
+    stage: candidate.stage,
+    changedBy: actor._id,
+    notes: status === 'Completed' ? `Technical test scored ${score}/100` : 'Technical test waived',
+    timestamp: new Date()
+  });
+  await candidate.save();
+
+  await recordAuditLog({
+    actor,
+    action: 'recruitment.candidate.test_result',
+    entity: 'Candidate',
+    entityId: candidate._id,
+    after: { status, score: candidate.technicalTest.score }
+  });
   return candidate;
 };
 
@@ -1072,16 +1307,17 @@ export const assignTechnicalTest = async (candidateId, { testUrl, instructions }
 // 15.10: OFFER MANAGEMENT
 // =========================================================================
 
-export const issueOfferLetter = async (candidateId, offerPayload, actor) => {
-  const candidate = await Candidate.findOne({ _id: candidateId, isDeleted: false }).populate('jobId');
-  if (!candidate) {
-    throw new ApiError(404, 'Candidate not found.');
+export const issueOfferLetter = async (candidateId, offerPayload, actor, permissionScope = 'all') => {
+  const candidate = await loadCandidate(candidateId, actor, permissionScope, { populateJob: true });
+  if (CLOSED_STAGES.includes(candidate.stage)) {
+    throw new ApiError(400, 'An offer cannot be issued to a candidate who is rejected or already hired.');
   }
 
   candidate.offerDetails = {
     baseSalaryPaisa: offerPayload.baseSalaryPaisa,
     joiningDate: new Date(offerPayload.joiningDate),
     allowances: offerPayload.allowances || [],
+    probationMonths: offerPayload.probationMonths ?? 3,
     letterUrl: `/api/v1/recruitment/candidates/${candidate._id}/offer/pdf`,
     issuedAt: new Date(),
     status: 'Issued'
@@ -1105,27 +1341,49 @@ export const issueOfferLetter = async (candidateId, offerPayload, actor) => {
     after: candidate.offerDetails?.toObject ? candidate.offerDetails.toObject() : candidate.offerDetails
   });
 
-  // Dispatch formal offer letter email to candidate
-  try {
-    if (candidate.email) {
-      const baseSalaryFormatted = ((offerPayload.baseSalaryPaisa || 0) / 100).toLocaleString('en-PK');
-      const joiningDateFormatted = new Intl.DateTimeFormat('en-PK', {
-        timeZone: 'Asia/Karachi',
-        dateStyle: 'full'
-      }).format(new Date(candidate.offerDetails.joiningDate));
+  // Offer email with the letter attached
+  const emailStatus = await sendCandidateEmail(candidate, 'offer', {
+    job: candidate.jobId || {},
+    offer: candidate.offerDetails?.toObject ? candidate.offerDetails.toObject() : candidate.offerDetails
+  });
 
-      await emailService.sendOfferLetterEmail({
-        to: candidate.email,
-        candidateName: candidate.name,
-        jobTitle: candidate.jobId?.title || 'Offered Position',
-        baseSalaryFormatted,
-        joiningDateFormatted
-      });
-    }
-  } catch (emailErr) {
-    console.error('Candidate offer letter email notification failed:', emailErr.message);
+  return { ...candidate.toObject(), emailStatus };
+};
+
+/** The candidate's answer to an issued offer. A declined offer closes the application. */
+export const recordOfferResponse = async (candidateId, { decision, notes }, actor, permissionScope = 'all') => {
+  const candidate = await loadCandidate(candidateId, actor, permissionScope);
+  if (candidate.offerDetails?.status !== 'Issued') {
+    throw new ApiError(400, candidate.offerDetails?.status === 'Draft' || !candidate.offerDetails?.status
+      ? 'No offer has been issued to this candidate yet.'
+      : `The offer was already ${candidate.offerDetails.status.toLowerCase()}.`);
+  }
+  if (candidate.stage !== 'Offer') {
+    throw new ApiError(400, 'The candidate is no longer at the offer stage.');
   }
 
+  candidate.offerDetails.status = decision;
+  candidate.offerDetails.respondedAt = new Date();
+  candidate.offerDetails.responseNotes = notes || '';
+  if (decision === 'Declined') {
+    candidate.stage = 'Rejected';
+    candidate.stageHistory.push({
+      stage: 'Rejected', changedBy: actor._id, notes: `Declined the offer${notes ? `: ${notes}` : ''}`, timestamp: new Date()
+    });
+  } else {
+    candidate.stageHistory.push({
+      stage: 'Offer', changedBy: actor._id, notes: `Accepted the offer${notes ? `: ${notes}` : ''}`, timestamp: new Date()
+    });
+  }
+  await candidate.save();
+
+  await recordAuditLog({
+    actor,
+    action: 'recruitment.offer.response',
+    entity: 'Candidate',
+    entityId: candidate._id,
+    after: { offerStatus: decision }
+  });
   return candidate;
 };
 
@@ -1133,58 +1391,36 @@ export const issueOfferLetter = async (candidateId, offerPayload, actor) => {
  * Dispatch automated hiring confirmation email to candidate with idempotency guard
  */
 export const dispatchHiringEmail = async (candidate, job) => {
-  if (!candidate || !candidate.email) return;
+  if (!candidate || !candidate.email) return { status: 'failed', error: 'No email address' };
 
-  // Prevent duplicate emails
-  if (candidate.hiringEmailSentAt) {
-    console.log(`[Hiring Email] Skipping duplicate confirmation email for candidate ${candidate._id} (sent at ${candidate.hiringEmailSentAt})`);
-    return;
-  }
+  // Already delivered once: never send the welcome twice
+  if (candidate.hiringEmailSentAt) return { status: 'sent', skipped: true };
 
-  try {
-    const candidateName = candidate.name || 'Candidate';
-    const jobTitle = job?.title || 'Team Member';
-    const joiningDateStr = candidate.offerDetails?.joiningDate
-      ? new Date(candidate.offerDetails.joiningDate).toLocaleDateString('en-PK', { year: 'numeric', month: 'long', day: 'numeric' })
-      : 'To be confirmed during onboarding';
-    const salaryStr = candidate.offerDetails?.baseSalaryPaisa
-      ? `PKR ${((candidate.offerDetails.baseSalaryPaisa || 0) / 100).toLocaleString('en-PK')} / month`
-      : 'As agreed in formal offer';
-
-    await emailService.sendMail({
-      to: candidate.email,
-      subject: `Welcome to the Team! Employment Confirmation - ${jobTitle}`,
-      html: `
-        <div style="font-family: Arial, sans-serif; color: #1e293b; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px; background-color: #ffffff;">
-          <h2 style="color: #00C471; margin-top: 0;">Welcome to the Team, ${candidateName}!</h2>
-          <p>We are delighted to confirm your appointment as <strong>${jobTitle}</strong> with our organization.</p>
-          <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 16px; margin: 20px 0;">
-            <p style="margin: 6px 0;"><strong>Position:</strong> ${jobTitle}</p>
-            <p style="margin: 6px 0;"><strong>Agreed Compensation:</strong> ${salaryStr}</p>
-            <p style="margin: 6px 0;"><strong>Anticipated Start Date:</strong> ${joiningDateStr}</p>
-          </div>
-          <p>Our People Operations and Talent team will contact you shortly with your workplace credentials and onboarding schedule.</p>
-          <p style="margin-top: 24px; color: #64748b; font-size: 13px;">Talent Acquisition & Global People Operations</p>
-        </div>
-      `
-    });
-
+  const result = await sendCandidateEmail(candidate, 'hired', {
+    job: job || {},
+    offer: candidate.offerDetails?.toObject ? candidate.offerDetails.toObject() : candidate.offerDetails
+  });
+  // Marked only when the provider took it, so a failed send can be retried later
+  if (result.status === 'sent') {
     candidate.hiringEmailSentAt = new Date();
-    await Candidate.updateOne(
-      { _id: candidate._id },
-      { $set: { hiringEmailSentAt: candidate.hiringEmailSentAt } }
-    );
-    console.log(`📧 [Hiring Email] Sent hiring confirmation email to ${candidate.email}`);
-  } catch (emailErr) {
-    console.error('Candidate hiring confirmation email failed:', emailErr.message);
+    await Candidate.updateOne({ _id: candidate._id }, { $set: { hiringEmailSentAt: candidate.hiringEmailSentAt } });
   }
+  return result;
 };
 
 // =========================================================================
 // 15.11: ONE-CLICK HIRE TO M3 EMPLOYEE & M18 ONBOARDING
 // =========================================================================
 
-export const hireCandidate = async (candidateId, payload = {}, actor) => {
+export const hireCandidate = async (candidateId, payload = {}, actor, permissionScope = 'all') => {
+  const before = await loadCandidate(candidateId, actor, permissionScope, { populateJob: true });
+  if (before.stage === 'Offer') {
+    const salary = payload.initialSalaryPaisa || before.offerDetails?.baseSalaryPaisa || before.jobId?.minSalaryPaisa;
+    if (!salary) {
+      throw new ApiError(400, 'Set the starting salary first: issue an offer or enter the salary when hiring.');
+    }
+  }
+
   // 1. Atomically claim candidate in 'Offer' stage to prevent double-click / concurrent race conditions
   const candidate = await Candidate.findOneAndUpdate(
     { _id: candidateId, stage: 'Offer', isDeleted: false },
@@ -1213,7 +1449,7 @@ export const hireCandidate = async (candidateId, payload = {}, actor) => {
   }
 
   // 2. Prepare Employee payload for Module M3 createEmployee
-  const salaryPaisa = payload.initialSalaryPaisa || candidate.offerDetails?.baseSalaryPaisa || job.minSalaryPaisa || 5000000;
+  const salaryPaisa = payload.initialSalaryPaisa || candidate.offerDetails?.baseSalaryPaisa || job.minSalaryPaisa;
   const joiningDate = payload.joiningDate || candidate.offerDetails?.joiningDate || new Date();
 
   // Map job employment type to Employee schema enum ('Permanent', 'Contract', 'Intern', 'Probation')
@@ -1226,16 +1462,14 @@ export const hireCandidate = async (candidateId, payload = {}, actor) => {
     name: candidate.name,
     email: candidate.email,
     phone: candidate.phone,
-    cnic: payload.cnic || '35202-1234567-1',
+    // Never a made-up CNIC: left empty for HR to complete on the employee profile
+    cnic: payload.cnic || undefined,
     departmentId: job.departmentId,
     designationId: job.designationId,
     employmentType: empEmploymentType,
     joiningDate,
     status: 'Active',
     managerId: payload.managerId || null,
-    salaryDetails: {
-      basicSalaryPaisa: salaryPaisa
-    },
     skills: candidate.parsedProfile?.parsedSkills || []
   };
 
@@ -1269,35 +1503,55 @@ export const hireCandidate = async (candidateId, payload = {}, actor) => {
     after: { stage: 'Hired', hiredEmployeeId: newEmployee._id }
   });
 
-  // 5. Dispatch hiring confirmation email to candidate
-  await dispatchHiringEmail(candidate, candidate.jobId || job);
+  // 5. Salary structure from the offer, so the new employee is on payroll from day one.
+  // Employee has no salary field; pay lives in SalaryStructure. A failure here must not undo the hire.
+  let salaryStructure = null;
+  let salaryWarning = '';
+  try {
+    const allowances = { houseRentAllowance: 0, medicalAllowance: 0, conveyanceAllowance: 0, otherAllowances: 0 };
+    for (const a of candidate.offerDetails?.allowances || []) {
+      const amount = Math.max(0, Math.round(Number(a.amountPaisa) || 0));
+      const name = String(a.name || '').toLowerCase();
+      if (/house|rent|hra/.test(name)) allowances.houseRentAllowance += amount;
+      else if (/medical|health/.test(name)) allowances.medicalAllowance += amount;
+      else if (/convey|transport|travel|fuel/.test(name)) allowances.conveyanceAllowance += amount;
+      else allowances.otherAllowances += amount;
+    }
+    salaryStructure = await PayrollService.createSalaryStructure(
+      { employeeId: newEmployee._id, effectiveFrom: joiningDate, basicSalary: salaryPaisa, ...allowances },
+      actor
+    );
+  } catch (err) {
+    salaryWarning = `Employee created, but the salary could not be set up (${err.message}). Add it under Payroll > Salary structures.`;
+    console.error('[Recruitment] Salary structure on hire failed:', err.message);
+  }
 
-  return { candidate, employee: newEmployee };
+  // 6. Welcome email to the new employee
+  const emailStatus = await dispatchHiringEmail(candidate, candidate.jobId || job);
+
+  return { candidate, employee: newEmployee, salaryStructure, salaryWarning, emailStatus };
 };
 
 // =========================================================================
 // 15.12: INTERNAL MOBILITY & EMPLOYEE REFERRALS
 // =========================================================================
 
-export const getInternalJobs = async (query = {}) => {
-  return await paginate(Job, { status: 'Published', isDeleted: false }, {
-    page: query.page || 1,
-    limit: query.limit || 20,
-    sort: { createdAt: -1 },
-    search: query.search,
-    searchFields: ['title', 'description', 'location'],
-    populate: [
-      { path: 'departmentId', select: 'name code' },
-      { path: 'designationId', select: 'title code' }
-    ]
-  });
-};
+export const getInternalJobs = (query = {}) => listOpenJobs(query);
 
 export const submitReferral = async (referralData, file, actor) => {
   let referrerEmployeeId = actor.employeeId;
+  let referrerEmail = null;
+  const actorEmp = await Employee.findOne(referrerEmployeeId ? { _id: referrerEmployeeId } : { userId: actor._id, isDeleted: false })
+    .select('_id email').lean();
+  if (actorEmp) {
+    referrerEmployeeId = actorEmp._id;
+    referrerEmail = actorEmp.email;
+  }
   if (!referrerEmployeeId) {
-    const actorEmp = await Employee.findOne({ userId: actor._id, isDeleted: false });
-    if (actorEmp) referrerEmployeeId = actorEmp._id;
+    throw new ApiError(400, 'Only employees can refer candidates. Your account has no employee profile.');
+  }
+  if (referrerEmail && String(referralData.email).trim().toLowerCase() === String(referrerEmail).toLowerCase()) {
+    throw new ApiError(400, 'You cannot refer yourself. Speak to HR about moving to this opening.');
   }
 
   const candidate = await applyForJob(referralData.jobId, referralData, file);
@@ -1327,10 +1581,12 @@ export const getMyReferrals = async (actor) => {
     return [];
   }
 
-  return await Candidate.find({
+  // The referrer follows progress only: no fit score, CV text, assessment or HR notes
+  const list = await Candidate.find({
     referredBy: referrerEmployeeId,
     isDeleted: false
   })
+    .select('name email phone jobId stage createdAt updatedAt stageHistory.stage stageHistory.timestamp')
     .populate({
       path: 'jobId',
       select: 'title departmentId status',
@@ -1338,4 +1594,145 @@ export const getMyReferrals = async (actor) => {
     })
     .sort({ createdAt: -1 })
     .lean();
+  return list;
+};
+
+// =========================================================================
+// ANALYTICS: funnel, sources, AI coverage, time to hire
+// =========================================================================
+
+const FUNNEL = ['Applied', 'Shortlisted', 'Interview', 'Technical_Test', 'Offer', 'Hired'];
+
+/**
+ * Pipeline figures for the candidates the actor may see.
+ * reached[stage] counts candidates who ever got to a stage (from their history), so the
+ * funnel shows conversion, not just where people sit today.
+ */
+export const getRecruitmentAnalytics = async (query = {}, actor, permissionScope = 'all') => {
+  const match = { isDeleted: false };
+  if (typeof query.jobId === 'string' && mongoose.Types.ObjectId.isValid(query.jobId)) {
+    match.jobId = new mongoose.Types.ObjectId(query.jobId);
+  }
+  const jobMatch = { isDeleted: false };
+  if (permissionScope === 'department') {
+    const actorDept = await resolveActorDepartmentId(actor);
+    const deptJobIds = actorDept ? (await Job.find({ departmentId: actorDept }).select('_id').lean()).map((j) => j._id) : [];
+    match.jobId = match.jobId
+      ? (deptJobIds.some((id) => String(id) === String(match.jobId)) ? match.jobId : new mongoose.Types.ObjectId())
+      : { $in: deptJobIds };
+    jobMatch.departmentId = actorDept || new mongoose.Types.ObjectId();
+  } else if (permissionScope === 'own') {
+    const empId = actor?.employeeId || (await Employee.findOne({ userId: actor?._id }).select('_id').lean())?._id;
+    match.referredBy = empId || new mongoose.Types.ObjectId();
+  }
+
+  const twelveWeeksAgo = new Date(Date.now() - 12 * 7 * 86400000);
+  const [candidates, upcomingInterviews, openJobs] = await Promise.all([
+    Candidate.find(match)
+      .select('stage stageHistory aiScore referredBy createdAt parsedProfile.aiProvider parsedProfile.aiFailure parsingStatus cvTextReadable jobId offerDetails.status')
+      .populate({ path: 'jobId', select: 'title' })
+      .lean(),
+    Interview.countDocuments({
+      isDeleted: false,
+      status: 'Scheduled',
+      scheduledDate: { $gte: new Date(), $lte: new Date(Date.now() + 7 * 86400000) },
+      ...(match.jobId ? { jobId: match.jobId } : {})
+    }),
+    permissionScope === 'own' ? 0 : Job.countDocuments({ ...jobMatch, ...openJobFilter() })
+  ]);
+
+  const byStage = Object.fromEntries([...FUNNEL, 'Rejected'].map((s) => [s, 0]));
+  const reached = Object.fromEntries(FUNNEL.map((s) => [s, 0]));
+  const scoreBands = { strong: 0, partial: 0, weak: 0, unscored: 0 };
+  const engines = {};
+  const sources = { portal: 0, referral: 0 };
+  const weekly = new Map();
+  const perJob = new Map();
+  const hireDays = [];
+
+  for (const c of candidates) {
+    if (byStage[c.stage] !== undefined) byStage[c.stage]++;
+    const seen = new Set([c.stage, ...(c.stageHistory || []).map((h) => h.stage)]);
+    // Reaching a later stage implies passing the earlier ones
+    const furthest = Math.max(...FUNNEL.map((s, i) => (seen.has(s) ? i : -1)));
+    FUNNEL.forEach((s, i) => { if (i <= furthest) reached[s]++; });
+
+    if (c.aiScore == null) scoreBands.unscored++;
+    else if (c.aiScore >= 70) scoreBands.strong++;
+    else if (c.aiScore >= 40) scoreBands.partial++;
+    else scoreBands.weak++;
+
+    const engine = c.cvTextReadable === false || c.parsingStatus === 'failed'
+      ? 'Not scored'
+      : (c.parsedProfile?.aiProvider === 'Cached' ? 'AI' : c.parsedProfile?.aiProvider || 'Heuristic');
+    engines[engine] = (engines[engine] || 0) + 1;
+
+    sources[c.referredBy ? 'referral' : 'portal']++;
+
+    if (c.createdAt >= twelveWeeksAgo) {
+      const d = new Date(c.createdAt);
+      d.setHours(0, 0, 0, 0);
+      d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); // Monday of that week
+      const key = d.toISOString().slice(0, 10);
+      weekly.set(key, (weekly.get(key) || 0) + 1);
+    }
+
+    const jobKey = String(c.jobId?._id || c.jobId);
+    const pj = perJob.get(jobKey) || { jobId: jobKey, title: c.jobId?.title || 'Removed opening', total: 0, hired: 0, scoreSum: 0, scored: 0 };
+    pj.total++;
+    if (c.stage === 'Hired') pj.hired++;
+    if (c.aiScore != null) { pj.scoreSum += c.aiScore; pj.scored++; }
+    perJob.set(jobKey, pj);
+
+    if (c.stage === 'Hired') {
+      const hiredAt = [...(c.stageHistory || [])].reverse().find((h) => h.stage === 'Hired')?.timestamp;
+      if (hiredAt) hireDays.push((new Date(hiredAt) - new Date(c.createdAt)) / 86400000);
+    }
+  }
+
+  // Every week of the last 12, including empty ones, so the chart has no gaps
+  const weeks = [];
+  const monday = new Date();
+  monday.setHours(0, 0, 0, 0);
+  monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+  for (let i = 11; i >= 0; i--) {
+    const d = new Date(monday);
+    d.setDate(d.getDate() - i * 7);
+    const key = d.toISOString().slice(0, 10);
+    weeks.push({ week: key, applications: weekly.get(key) || 0 });
+  }
+
+  const scored = candidates.filter((c) => c.aiScore != null);
+  return {
+    totals: {
+      candidates: candidates.length,
+      inProcess: byStage.Shortlisted + byStage.Interview + byStage.Technical_Test + byStage.Offer,
+      hired: byStage.Hired,
+      rejected: byStage.Rejected,
+      openJobs,
+      upcomingInterviews,
+      avgScore: scored.length ? Math.round(scored.reduce((a, c) => a + c.aiScore, 0) / scored.length) : null,
+      avgDaysToHire: hireDays.length ? Math.round(hireDays.reduce((a, b) => a + b, 0) / hireDays.length) : null,
+      offersPending: candidates.filter((c) => c.stage === 'Offer' && c.offerDetails?.status === 'Issued').length
+    },
+    byStage,
+    funnel: FUNNEL.map((stage) => ({ stage, reached: reached[stage] })),
+    scoreBands,
+    engines,
+    sources,
+    weekly: weeks,
+    jobs: [...perJob.values()]
+      .map(({ scoreSum, scored: n, ...j }) => ({ ...j, avgScore: n ? Math.round(scoreSum / n) : null }))
+      .sort((a, b) => b.total - a.total)
+      .slice(0, 8)
+  };
+};
+
+/** Which engine screens new CVs right now. Names only, never keys. */
+export const getAiStatus = () => {
+  const providers = getAvailableProviders();
+  return {
+    configured: providers.length > 0,
+    providers: providers.map((p) => ({ name: p.name, model: p.model }))
+  };
 };

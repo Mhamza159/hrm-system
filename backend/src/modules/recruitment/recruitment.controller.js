@@ -16,7 +16,7 @@ import { SettingService } from '../settings/setting.service.js';
 
 // 15.1: Create Requisition
 export const createRequisition = asyncHandler(async (req, res) => {
-  const requisition = await recruitmentService.createRequisition(req.body, req.user);
+  const requisition = await recruitmentService.createRequisition(req.body, req.user, req.permissionScope);
   res.status(201).json({
     success: true,
     data: requisition,
@@ -162,16 +162,16 @@ export const getCandidateById = asyncHandler(async (req, res) => {
 });
 
 export const updateCandidateStage = asyncHandler(async (req, res) => {
-  const candidate = await recruitmentService.updateCandidateStage(req.params.id, req.body, req.user);
+  const candidate = await recruitmentService.updateCandidateStage(req.params.id, req.body, req.user, req.permissionScope);
   res.status(200).json({
     success: true,
-    data: candidate,
+    data: { ...candidate.toObject(), emailStatus: candidate.$locals.emailStatus || null },
     message: `Candidate stage updated to ${req.body.stage}.`
   });
 });
 
 export const deleteCandidate = asyncHandler(async (req, res) => {
-  const result = await recruitmentService.deleteCandidate(req.params.id, req.user);
+  const result = await recruitmentService.deleteCandidate(req.params.id, req.user, req.permissionScope);
   res.status(200).json({
     success: true,
     data: result,
@@ -181,17 +181,19 @@ export const deleteCandidate = asyncHandler(async (req, res) => {
 
 // 15.6: Run AI Screening
 export const screenCandidate = asyncHandler(async (req, res) => {
-  const candidate = await recruitmentService.screenCandidate(req.params.id, req.user);
+  const candidate = await recruitmentService.screenCandidate(req.params.id, req.user, req.permissionScope);
   res.status(200).json({
     success: true,
     data: candidate,
-    message: 'AI screening completed successfully.'
+    message: candidate.parsedProfile?.aiProvider === 'Heuristic'
+      ? 'The AI provider did not answer, so this score is a keyword match.'
+      : `Screened by ${candidate.parsedProfile?.aiProvider}.`
   });
 });
 
 // 15.8: Interviews & Scorecards
 export const scheduleInterview = asyncHandler(async (req, res) => {
-  const interview = await recruitmentService.scheduleInterview(req.params.id, req.body, req.user);
+  const interview = await recruitmentService.scheduleInterview(req.params.id, req.body, req.user, req.permissionScope);
   res.status(201).json({
     success: true,
     data: interview,
@@ -200,7 +202,7 @@ export const scheduleInterview = asyncHandler(async (req, res) => {
 });
 
 export const submitScorecard = asyncHandler(async (req, res) => {
-  const interview = await recruitmentService.submitScorecard(req.params.id, req.body, req.user);
+  const interview = await recruitmentService.submitScorecard(req.params.id, req.body, req.user, req.permissionScope);
   res.status(200).json({
     success: true,
     data: interview,
@@ -210,7 +212,7 @@ export const submitScorecard = asyncHandler(async (req, res) => {
 
 // 15.9: Technical Test
 export const assignTechnicalTest = asyncHandler(async (req, res) => {
-  const candidate = await recruitmentService.assignTechnicalTest(req.params.id, req.body, req.user);
+  const candidate = await recruitmentService.assignTechnicalTest(req.params.id, req.body, req.user, req.permissionScope);
   res.status(200).json({
     success: true,
     data: candidate,
@@ -220,7 +222,7 @@ export const assignTechnicalTest = asyncHandler(async (req, res) => {
 
 // 15.10: Offer Letters
 export const issueOfferLetter = asyncHandler(async (req, res) => {
-  const candidate = await recruitmentService.issueOfferLetter(req.params.id, req.body, req.user);
+  const candidate = await recruitmentService.issueOfferLetter(req.params.id, req.body, req.user, req.permissionScope);
   res.status(200).json({
     success: true,
     data: candidate,
@@ -274,11 +276,11 @@ export const downloadOfferLetterPdf = asyncHandler(async (req, res) => {
 
 // 15.11: One-Click Hire
 export const hireCandidate = asyncHandler(async (req, res) => {
-  const result = await recruitmentService.hireCandidate(req.params.id, req.body, req.user);
+  const result = await recruitmentService.hireCandidate(req.params.id, req.body, req.user, req.permissionScope);
   res.status(200).json({
     success: true,
     data: result,
-    message: `Candidate hired successfully as ${result.employee?.employeeCode}.`
+    message: result.salaryWarning || `Candidate hired successfully as ${result.employee?.employeeCode}.`
   });
 });
 
@@ -314,3 +316,32 @@ export const getCandidateCv = asyncHandler(async (req, res) => {
   await streamCandidateCv(res, candidate);
 });
 
+
+// Interview cancellation
+export const cancelInterview = asyncHandler(async (req, res) => {
+  const interview = await recruitmentService.cancelInterview(req.params.id, req.body, req.user, req.permissionScope);
+  res.status(200).json({ success: true, data: interview, message: 'Interview cancelled.' });
+});
+
+// Technical test outcome
+export const recordTechnicalTestResult = asyncHandler(async (req, res) => {
+  const candidate = await recruitmentService.recordTechnicalTestResult(req.params.id, req.body, req.user, req.permissionScope);
+  res.status(200).json({ success: true, data: candidate, message: 'Technical test result recorded.' });
+});
+
+// Candidate's answer to an offer
+export const recordOfferResponse = asyncHandler(async (req, res) => {
+  const candidate = await recruitmentService.recordOfferResponse(req.params.id, req.body, req.user, req.permissionScope);
+  res.status(200).json({ success: true, data: candidate, message: `Offer ${req.body.decision.toLowerCase()}.` });
+});
+
+// Pipeline analytics
+export const getRecruitmentAnalytics = asyncHandler(async (req, res) => {
+  const data = await recruitmentService.getRecruitmentAnalytics(req.query, req.user, req.permissionScope);
+  res.status(200).json({ success: true, data });
+});
+
+// Which AI engine is live
+export const getAiStatus = asyncHandler(async (req, res) => {
+  res.status(200).json({ success: true, data: recruitmentService.getAiStatus() });
+});

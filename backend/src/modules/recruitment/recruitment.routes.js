@@ -40,7 +40,7 @@ const uploadResume = multer({
     if (isMimeAllowed && isExtAllowed) {
       cb(null, true);
     } else {
-      cb(new ApiError(400, 'Invalid file format. Only PDF, DOC, and DOCX resumes up to 5MB are accepted.'), false);
+      cb(new ApiError(400, 'Invalid file format. Only PDF, DOC, DOCX and TXT resumes up to 5MB are accepted.'), false);
     }
   }
 });
@@ -176,6 +176,18 @@ router.delete(
   recruitmentController.permanentDeleteJob
 );
 
+// Pipeline analytics and the live AI engine (names only)
+router.get(
+  '/analytics',
+  checkPermission('recruitment.candidate.view', 'Recruitment'),
+  recruitmentController.getRecruitmentAnalytics
+);
+router.get(
+  '/ai-status',
+  checkPermission('recruitment.candidate.view', 'Recruitment'),
+  recruitmentController.getAiStatus
+);
+
 // 15.7: Candidates & Pipeline Board
 router.get(
   '/candidates',
@@ -232,7 +244,21 @@ router.post(
   recruitmentController.submitScorecard
 );
 
+router.post(
+  '/interviews/:id/cancel',
+  validate(v.cancelInterviewSchema),
+  checkPermission('recruitment.interview.manage', 'Recruitment'),
+  recruitmentController.cancelInterview
+);
+
 // 15.9: Technical Test
+router.patch(
+  '/candidates/:id/technical-test',
+  validate(v.technicalTestResultSchema),
+  checkPermission('recruitment.candidate.stage', 'Recruitment'),
+  recruitmentController.recordTechnicalTestResult
+);
+
 router.post(
   '/candidates/:id/technical-test',
   validate(v.sendTechnicalTestSchema),
@@ -246,6 +272,13 @@ router.post(
   validate(v.issueOfferSchema),
   checkPermission('recruitment.offer.manage', 'Recruitment'),
   recruitmentController.issueOfferLetter
+);
+
+router.post(
+  '/candidates/:id/offer/response',
+  validate(v.offerResponseSchema),
+  checkPermission('recruitment.offer.manage', 'Recruitment'),
+  recruitmentController.recordOfferResponse
 );
 
 router.get(

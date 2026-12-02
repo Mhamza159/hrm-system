@@ -1,264 +1,159 @@
 /**
  * @file OfferLetterModal.jsx
- * @description Formal Employment Offer Configuration & PDF Generation Modal (Module M15 / Row 15.10).
- * 
- * SPECIFICATION:
- * - Module: M15 Recruitment & AI Screening (BUILD-GUIDE Section 24 · Row 15.10)
- * - Design System: Forest & Emerald (#111D17 dark surface, #1A3125 dark border, #00C471 emerald accent).
+ * @description Write and issue an offer: monthly salary, allowances, joining date and probation.
+ * The draft letter can be previewed before it is issued; the candidate is emailed on issue.
  */
 
-import React, { useState, useEffect } from 'react';
-import { X, FileText, Plus, Trash2, CheckCircle2, Download, AlertCircle, DollarSign } from 'lucide-react';
-import { useIssueOfferLetterMutation } from '../recruitmentApi.js';
-import { useSelector } from 'react-redux';
-import { getApiBaseUrl } from '../../../lib/baseApi.js';
-import { toast } from 'sonner';
+import React, { useEffect, useState } from 'react';
+import { FileSignature, Plus, Trash2, Eye } from 'lucide-react';
+import { useIssueOfferLetterMutation, useLazyGetOfferPdfUrlQuery } from '../recruitmentApi.js';
+import { Dialog, Field, btn, inputCls } from '../../../components/common/kit.jsx';
+import { cn } from '../../../lib/utils.js';
+import { rupees, salaryRange, useFileOpener, emailToast } from './recruitmentParts.jsx';
+
+const today = () => new Date().toISOString().slice(0, 10);
+const toPaisa = (v) => Math.round((Number(v) || 0) * 100);
 
 export const OfferLetterModal = ({ isOpen, onClose, candidate }) => {
-  const accessToken = useSelector((state) => state.auth?.accessToken);
-  const [baseSalaryPkr, setBaseSalaryPkr] = useState('');
-  const [joiningDate, setJoiningDate] = useState('');
-  const [probationMonths, setProbationMonths] = useState(3);
+  const [salary, setSalary] = useState('');
+  const [joining, setJoining] = useState('');
+  const [probation, setProbation] = useState(3);
   const [allowances, setAllowances] = useState([]);
-  const [errorMsg, setErrorMsg] = useState('');
-
+  const [error, setError] = useState('');
   const [issueOfferLetter, { isLoading }] = useIssueOfferLetterMutation();
+  const [triggerPdf] = useLazyGetOfferPdfUrlQuery();
+  const [openPdf, previewing] = useFileOpener(triggerPdf);
 
-  // Reset or initialize state cleanly whenever modal opens or candidate changes
   useEffect(() => {
-    if (isOpen) {
-      setBaseSalaryPkr(
-        candidate?.offerDetails?.baseSalaryPaisa
-          ? String(candidate.offerDetails.baseSalaryPaisa / 100)
-          : ''
-      );
-      setJoiningDate(
-        candidate?.offerDetails?.joiningDate
-          ? new Date(candidate.offerDetails.joiningDate).toISOString().split('T')[0]
-          : ''
-      );
-      setProbationMonths(candidate?.offerDetails?.probationMonths || 3);
-      setAllowances(
-        Array.isArray(candidate?.offerDetails?.allowances) && candidate.offerDetails.allowances.length > 0
-          ? candidate.offerDetails.allowances.map((a) => ({
-              name: a.name,
-              amountPkr: String((a.amountPaisa || 0) / 100)
-            }))
-          : []
-      );
-      setErrorMsg('');
-    }
-  }, [isOpen, candidate?._id]);
+    if (!isOpen) return;
+    const o = candidate?.offerDetails || {};
+    setSalary(o.baseSalaryPaisa ? String(o.baseSalaryPaisa / 100) : '');
+    setJoining(o.joiningDate ? new Date(o.joiningDate).toISOString().slice(0, 10) : '');
+    setProbation(o.probationMonths ?? 3);
+    setAllowances((o.allowances || []).map((a) => ({ name: a.name, amount: String((a.amountPaisa || 0) / 100) })));
+    setError('');
+  }, [isOpen, candidate?._id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!isOpen || !candidate) return null;
+  const cleanAllowances = allowances
+    .filter((a) => a.name.trim() && Number(a.amount) > 0)
+    .map((a) => ({ name: a.name.trim(), amountPaisa: toPaisa(a.amount) }));
+  const gross = toPaisa(salary) + cleanAllowances.reduce((s, a) => s + a.amountPaisa, 0);
+  const range = salaryRange(candidate?.jobId);
+  const reissue = candidate?.offerDetails?.status === 'Issued';
 
-  const handleAddAllowance = () => {
-    setAllowances((prev) => [...prev, { name: '', amountPkr: '' }]);
+  const validate = () => {
+    if (!(Number(salary) > 0)) return 'Enter the monthly basic salary.';
+    if (!joining) return 'Choose the joining date.';
+    if (joining < today()) return 'The joining date has passed. Choose today or later.';
+    return '';
   };
 
-  const handleRemoveAllowance = (idx) => {
-    setAllowances((prev) => prev.filter((_, i) => i !== idx));
-  };
-
-  const handleAllowanceChange = (idx, field, value) => {
-    setAllowances((prev) =>
-      prev.map((al, i) => (i === idx ? { ...al, [field]: value } : al))
-    );
-  };
-
-  const handleSubmit = async (e) => {
+  const submit = async (e) => {
     e.preventDefault();
-    setErrorMsg('');
-
-    const baseSal = Number(baseSalaryPkr);
-    if (!baseSalaryPkr || isNaN(baseSal) || baseSal <= 0) {
-      setErrorMsg('Please enter a valid monthly base salary in PKR (must be greater than 0).');
-      return;
-    }
-
-    const todayStr = new Date().toISOString().split('T')[0];
-    if (!joiningDate) {
-      setErrorMsg('Please select a proposed joining date.');
-      return;
-    }
-    if (joiningDate < todayStr) {
-      setErrorMsg('Proposed joining date cannot be in the past.');
-      return;
-    }
-
-    const formattedAllowances = allowances
-      .filter((a) => a.name.trim() && !isNaN(Number(a.amountPkr)) && Number(a.amountPkr) > 0)
-      .map((a) => ({
-        name: a.name.trim(),
-        amountPaisa: Math.round(Number(a.amountPkr) * 100)
-      }));
-
+    const problem = validate();
+    if (problem) return setError(problem);
     try {
-      await issueOfferLetter({
+      const res = await issueOfferLetter({
         candidateId: candidate._id,
-        baseSalaryPaisa: Math.round(baseSal * 100),
-        joiningDate,
-        probationMonths: Number(probationMonths),
-        allowances: formattedAllowances
+        baseSalaryPaisa: toPaisa(salary),
+        joiningDate: joining,
+        probationMonths: Number(probation),
+        allowances: cleanAllowances
       }).unwrap();
-
-      toast.success(`Formal offer letter issued to ${candidate.name}!`);
+      emailToast(`Offer ${reissue ? 'reissued' : 'issued'}.`, res?.data?.emailStatus, candidate.name);
       onClose();
     } catch (err) {
-      setErrorMsg(err?.data?.message || err?.message || 'Failed to issue offer letter.');
+      setError(err?.data?.message || 'Could not issue the offer.');
     }
+  };
+
+  const preview = () => {
+    const problem = validate();
+    if (problem) return setError(problem);
+    openPdf({ candidateId: candidate._id, preview: 'true', salaryPkr: Number(salary), joiningDate: joining, probation: Number(probation) });
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/15 backdrop-blur-xs animate-in fade-in duration-150">
-      <div className="bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] w-full max-w-lg rounded-2xl shadow-2xl p-6 overflow-hidden max-h-[90vh] flex flex-col">
-        {/* Header */}
-        <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-[#1A3125]">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-[#162820] text-emerald-600 dark:text-[#00C471] flex items-center justify-center border border-emerald-100 dark:border-[#1A3125]">
-              <FileText className="w-5 h-5 text-[#00C471]" />
-            </div>
-            <div>
-              <h3 className="font-semibold text-slate-900 dark:text-white text-sm">Issue Formal Offer Letter</h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Candidate: <span className="font-semibold text-slate-700 dark:text-slate-200">{candidate.name}</span>
-              </p>
-            </div>
-          </div>
-          <button
-            onClick={onClose}
-            className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1.5 rounded-lg"
-          >
-            <X className="w-4 h-4" />
+    <Dialog
+      open={isOpen && Boolean(candidate)}
+      onClose={onClose}
+      busy={isLoading}
+      icon={FileSignature}
+      title={reissue ? 'Revise the offer' : 'Make an offer'}
+      subtitle={`${candidate?.name} · ${candidate?.jobId?.title || ''}`}
+      width="max-w-xl"
+      footer={
+        <>
+          <button type="button" className={cn(btn.ghost, 'mr-auto')} onClick={preview} disabled={previewing}>
+            <Eye className="h-4 w-4" /> {previewing ? 'Opening…' : 'Preview letter'}
           </button>
+          <button type="button" className={btn.quiet} onClick={onClose} disabled={isLoading}>Cancel</button>
+          <button type="submit" form="offer-form" className={btn.primary} disabled={isLoading}>
+            {isLoading ? 'Issuing…' : reissue ? 'Reissue offer' : 'Issue offer'}
+          </button>
+        </>
+      }
+    >
+      <form id="offer-form" onSubmit={submit} className="space-y-5">
+        {error && <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">{error}</p>}
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Monthly basic salary (PKR)" htmlFor="offer-salary" hint={range ? `Opening's range: ${range}` : undefined}>
+            <input id="offer-salary" type="number" min="1" step="1" inputMode="numeric" className={inputCls} value={salary} onChange={(e) => setSalary(e.target.value)} placeholder="150000" />
+          </Field>
+          <Field label="Joining date" htmlFor="offer-join">
+            <input id="offer-join" type="date" min={today()} className={inputCls} value={joining} onChange={(e) => setJoining(e.target.value)} />
+          </Field>
         </div>
 
-        <form onSubmit={handleSubmit} className="mt-4 space-y-4 overflow-y-auto pr-1 flex-1">
-          {errorMsg && (
-            <div className="p-3 text-xs bg-rose-50 border border-rose-200 text-rose-600 rounded-xl flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>{errorMsg}</span>
-            </div>
-          )}
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                Monthly Base Salary (PKR) <span className="text-rose-500">*</span>
-              </label>
-              <input
-                type="number"
-                min="1"
-                placeholder="e.g. 250000"
-                value={baseSalaryPkr}
-                onChange={(e) => setBaseSalaryPkr(e.target.value)}
-                required
-                className="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-[#162820] border border-slate-200 dark:border-[#1A3125] text-slate-900 dark:text-white focus:outline-hidden focus:border-[#00C471]"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                Joining Date <span className="text-rose-500">*</span>
-              </label>
-              <input
-                type="date"
-                min={new Date().toISOString().split('T')[0]}
-                value={joiningDate}
-                onChange={(e) => setJoiningDate(e.target.value)}
-                required
-                className="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-[#162820] border border-slate-200 dark:border-[#1A3125] text-slate-900 dark:text-white focus:outline-hidden focus:border-[#00C471]"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-              Probation Duration (Months)
-            </label>
-            <input
-              type="number"
-              min="0"
-              max="12"
-              value={probationMonths}
-              onChange={(e) => setProbationMonths(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-[#162820] border border-slate-200 dark:border-[#1A3125] text-slate-900 dark:text-white focus:outline-hidden focus:border-[#00C471]"
-            />
-          </div>
-
-          {/* Allowances list */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                Additional Monthly Allowances
-              </label>
+        <Field label="Probation">
+          <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Probation in months">
+            {[0, 3, 6, 12].map((m) => (
               <button
+                key={m}
                 type="button"
-                onClick={handleAddAllowance}
-                className="text-xs font-semibold text-[#00C471] hover:underline flex items-center gap-1 cursor-pointer"
+                role="radio"
+                aria-checked={Number(probation) === m}
+                onClick={() => setProbation(m)}
+                className={cn('h-8 rounded-full border px-3 text-xs font-semibold cursor-pointer', Number(probation) === m ? 'border-[#00C471] bg-emerald-50 text-emerald-800 dark:bg-[#00C471]/15 dark:text-emerald-200' : 'border-slate-200 text-slate-600 dark:border-[#1A3125] dark:text-slate-300')}
               >
-                <Plus className="w-3.5 h-3.5" /> Add Allowance
+                {m === 0 ? 'None' : `${m} months`}
               </button>
-            </div>
-
-            {allowances.map((al, idx) => (
-              <div key={idx} className="flex items-center gap-2">
-                <input
-                  type="text"
-                  placeholder="Allowance name (e.g. Fuel, Medical)"
-                  value={al.name}
-                  onChange={(e) => handleAllowanceChange(idx, 'name', e.target.value)}
-                  className="flex-1 px-3 py-1.5 rounded-xl text-xs bg-slate-50 dark:bg-[#162820] border border-slate-200 dark:border-[#1A3125] text-slate-900 dark:text-white focus:outline-hidden focus:border-[#00C471]"
-                />
-                <input
-                  type="number"
-                  placeholder="Amount (PKR)"
-                  value={al.amountPkr}
-                  onChange={(e) => handleAllowanceChange(idx, 'amountPkr', e.target.value)}
-                  className="w-32 px-3 py-1.5 rounded-xl text-xs bg-slate-50 dark:bg-[#162820] border border-slate-200 dark:border-[#1A3125] text-slate-900 dark:text-white focus:outline-hidden focus:border-[#00C471]"
-                />
-                <button
-                  type="button"
-                  onClick={() => handleRemoveAllowance(idx)}
-                  className="p-1.5 text-slate-400 hover:text-rose-500 rounded-lg cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              </div>
             ))}
           </div>
+        </Field>
 
-          <div className="flex items-center justify-between pt-4 border-t border-slate-100 dark:border-[#1A3125]">
-            <a
-              href={`${getApiBaseUrl()}/recruitment/candidates/${candidate._id}/offer/pdf?preview=true&salaryPkr=${encodeURIComponent(baseSalaryPkr || '0')}&joiningDate=${encodeURIComponent(joiningDate || '')}&probation=${encodeURIComponent(String(probationMonths || 3))}${accessToken ? `&token=${accessToken}` : ''}`}
-              target="_blank"
-              rel="noreferrer"
-              className="text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-white flex items-center gap-1.5"
-            >
-              <Download className="w-3.5 h-3.5" /> Preview PDF Letter
-            </a>
-
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={onClose}
-                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#162820] cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={isLoading}
-                className="px-4 py-2 rounded-xl text-xs font-semibold bg-[#00C471] hover:bg-[#00B065] text-slate-950 font-medium transition cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
-              >
-                <CheckCircle2 className="w-4 h-4" />
-                {isLoading ? 'Issuing...' : 'Issue Offer Letter'}
-              </button>
-            </div>
+        <div>
+          <div className="mb-1.5 flex items-center justify-between">
+            <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">Monthly allowances <span className="font-normal text-slate-400">(optional)</span></span>
+            <button type="button" className={btn.ghost} onClick={() => setAllowances((a) => [...a, { name: '', amount: '' }])}>
+              <Plus className="h-3.5 w-3.5" /> Add allowance
+            </button>
           </div>
-        </form>
-      </div>
-    </div>
+          {allowances.length === 0 ? (
+            <p className="text-xs text-slate-400">House rent, medical and conveyance are matched to the payroll fields when the candidate is hired.</p>
+          ) : (
+            <ul className="space-y-2">
+              {allowances.map((a, i) => (
+                <li key={i} className="flex gap-2">
+                  <input aria-label={`Allowance ${i + 1} name`} className={inputCls} placeholder="House rent" value={a.name} onChange={(e) => setAllowances((all) => all.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
+                  <input aria-label={`Allowance ${i + 1} amount in PKR`} type="number" min="0" className={cn(inputCls, 'w-36')} placeholder="PKR" value={a.amount} onChange={(e) => setAllowances((all) => all.map((x, j) => (j === i ? { ...x, amount: e.target.value } : x)))} />
+                  <button type="button" aria-label={`Remove allowance ${i + 1}`} className="grid h-10 w-10 shrink-0 place-items-center rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/10 cursor-pointer" onClick={() => setAllowances((all) => all.filter((_, j) => j !== i))}>
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        <div className="flex items-baseline justify-between rounded-lg bg-emerald-50/70 px-4 py-3 dark:bg-[#00C471]/10">
+          <span className="text-xs font-semibold text-emerald-900 dark:text-emerald-200">Monthly gross</span>
+          <span className="text-lg font-bold tabular-nums text-emerald-900 dark:text-emerald-100">{rupees(gross)}</span>
+        </div>
+      </form>
+    </Dialog>
   );
 };
 
+export default OfferLetterModal;

@@ -103,6 +103,7 @@ const interviewSchema = new mongoose.Schema(
       default: 'Scheduled',
       index: true
     },
+    cancelReason: { type: String, trim: true, default: '' },
     scorecards: {
       type: [scorecardSchema],
       default: []

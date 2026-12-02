@@ -1,824 +1,556 @@
 /**
  * @file CandidateDetailModal.jsx
- * @description Comprehensive Candidate Profile Drawer & Actions (Module M15 / Rows 15.5 to 15.11).
- * 
- * SPECIFICATION:
- * - Module: M15 Recruitment & AI Screening (BUILD-GUIDE Section 24 · Rows 15.5 to 15.11)
- * - Design System: Forest & Emerald (#111D17 dark surface, #1A3125 dark border, #00C471 emerald accent).
+ * @description One candidate: the AI assessment (with who produced it), interview rounds, the
+ * technical test and offer, and the full history. Each action appears only when the viewer holds
+ * the permission and the candidate's stage allows it.
  */
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
-  X,
-  User,
-  Mail,
-  Phone,
-  Calendar,
-  Briefcase,
-  FileText,
-  Sparkles,
-  Award,
-  Send,
-  UserCheck,
-  XCircle,
-  ExternalLink,
-  ChevronRight,
-  Clock,
-  CheckCircle2,
-  AlertCircle,
-  Trash2,
-  Loader2
+  UserRound, Mail, Phone, Linkedin, Globe, FileText, Sparkles, RefreshCw, CheckCircle2, CircleDashed,
+  GraduationCap, BriefcaseBusiness, CalendarPlus, Star, Video, Users, Send, ClipboardList, FileSignature,
+  Handshake, UserCheck, XCircle, Trash2, Download, ArrowRightLeft, History, Gift, Info
 } from 'lucide-react';
+import { toast } from 'sonner';
 import {
   useGetCandidateByIdQuery,
   useScreenCandidateMutation,
   useUpdateCandidateStageMutation,
-  useSendTechnicalTestMutation,
-  useHireCandidateMutation,
-  useDeleteCandidateMutation
+  useLazyGetCandidateCvUrlQuery,
+  useLazyGetOfferPdfUrlQuery
 } from '../recruitmentApi.js';
-import { AIScreeningBadge } from './AIScreeningBadge.jsx';
-import { InterviewScheduleModal } from './InterviewScheduleModal.jsx';
-import { ScorecardModal } from './ScorecardModal.jsx';
-import { OfferLetterModal } from './OfferLetterModal.jsx';
 import { usePermission } from '../../../hooks/usePermission.js';
-import { getApiBaseUrl } from '../../../lib/baseApi.js';
-import { useSelector } from 'react-redux';
-import { toast } from 'sonner';
+import { Dialog, Avatar, btn, StaggerList, StaggerItem } from '../../../components/common/kit.jsx';
+import { cn } from '../../../lib/utils.js';
+import {
+  STAGES, StagePill, ScoreRing, EngineBadge, engineInfo, BANDS, bandOf, rupees, fmtDate, fmtDateTime, daysAgo, useFileOpener, Tabs, EmailLog
+} from './recruitmentParts.jsx';
+import { InterviewScheduleModal } from './InterviewScheduleModal.jsx';
+import { ScorecardModal, RECOMMENDATIONS } from './ScorecardModal.jsx';
+import { OfferLetterModal } from './OfferLetterModal.jsx';
+import {
+  SendTestDialog, TestResultDialog, OfferResponseDialog, HireDialog, RejectDialog, DeleteCandidateDialog, CancelRoundDialog
+} from './candidateActions.jsx';
 
-const resolveCvUrl = (url) => {
-  if (!url) return null;
-  if (url.startsWith('http://') || url.startsWith('https://')) {
-    return url;
-  }
-  const backendBase = import.meta.env.VITE_API_URL?.replace(/\/api\/v1\/?$/, '') || 'http://localhost:5000';
-  const cleanPath = url.startsWith('/') ? url : `/${url}`;
-  return `${backendBase}${cleanPath}`;
-};
+const CLOSED = ['Hired', 'Rejected', 'Hiring_In_Progress'];
+// Hand-moves: Hired goes through "Hire as employee", which creates the employee record
+const MOVABLE = STAGES.filter((s) => !['Hired', 'Rejected'].includes(s.id));
 
-export const CandidateDetailModal = ({ isOpen, onClose, candidateId, onHiredSuccess, onCandidateDeleted }) => {
-  const { can } = usePermission();
-  const accessToken = useSelector((state) => state.auth?.accessToken);
-  const [isScheduleOpen, setIsScheduleOpen] = useState(false);
-  const [selectedInterviewForScorecard, setSelectedInterviewForScorecard] = useState(null);
-  const [isOfferOpen, setIsOfferOpen] = useState(false);
-  const [isDeleteOpen, setIsDeleteOpen] = useState(false);
-  const [isLoadingCv, setIsLoadingCv] = useState(false);
-  const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
-
-  // Technical Test prompt state
-  const [isTestPromptOpen, setIsTestPromptOpen] = useState(false);
-  const [testUrl, setTestUrl] = useState('https://hackerrank.com/assessments/hrm-senior-engineer');
-  const [testInstructions, setTestInstructions] = useState('Please complete the coding assessment within 48 hours.');
-
-  // Reject confirmation state
-  const [isRejectOpen, setIsRejectOpen] = useState(false);
-  const [rejectReason, setRejectReason] = useState('Qualifications did not match required seniority level');
-
-  const { data: detailRes, isLoading } = useGetCandidateByIdQuery(candidateId, {
-    skip: !isOpen || !candidateId
-  });
-
-  const handleViewCv = () => {
-    if (!candidate?._id) return;
-    const apiBase = getApiBaseUrl();
-    const tokenParam = accessToken ? `?token=${encodeURIComponent(accessToken)}` : '';
-    window.open(`${apiBase}/recruitment/candidates/${candidate._id}/cv${tokenParam}`, '_blank', 'noopener,noreferrer');
-  };
-
-  const handleDownloadOfferPdf = async () => {
-    if (!candidate?._id) return;
-    setIsDownloadingPdf(true);
-    try {
-      const apiBase = getApiBaseUrl();
-      let res = await fetch(`${apiBase}/recruitment/candidates/${candidate._id}/offer/pdf`, {
-        method: 'GET',
-        headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
-        credentials: 'include'
-      });
-
-      // If token expired, attempt transparent refresh once without logging out
-      if (res.status === 401) {
-        const refreshRes = await fetch(`${apiBase}/auth/refresh`, {
-          method: 'POST',
-          credentials: 'include'
-        });
-        if (refreshRes.ok) {
-          const refreshData = await refreshRes.json();
-          const newToken = refreshData?.data?.accessToken;
-          if (newToken) {
-            res = await fetch(`${apiBase}/recruitment/candidates/${candidate._id}/offer/pdf`, {
-              method: 'GET',
-              headers: { Authorization: `Bearer ${newToken}` },
-              credentials: 'include'
-            });
-          }
-        }
-      }
-
-      if (!res.ok) {
-        throw new Error('Failed to generate or download offer letter PDF.');
-      }
-
-      const blob = await res.blob();
-      const blobUrl = window.URL.createObjectURL(blob);
-      const downloadLink = document.createElement('a');
-      downloadLink.href = blobUrl;
-      const safeName = (candidate.name || 'Candidate').replace(/[^a-zA-Z0-9_-]/g, '_');
-      downloadLink.download = `Offer_Letter_${safeName}.pdf`;
-      document.body.appendChild(downloadLink);
-      downloadLink.click();
-      window.URL.revokeObjectURL(blobUrl);
-      downloadLink.remove();
-      toast.success('Offer letter PDF downloaded successfully.');
-    } catch (err) {
-      toast.error(err?.message || 'Failed to download offer letter PDF.');
-    } finally {
-      setIsDownloadingPdf(false);
-    }
-  };
-  const [screenCandidate, { isLoading: isScreening }] = useScreenCandidateMutation();
-  const [updateCandidateStage] = useUpdateCandidateStageMutation();
-  const [sendTechnicalTest, { isLoading: isSendingTest }] = useSendTechnicalTestMutation();
-  const [hireCandidate, { isLoading: isHiring }] = useHireCandidateMutation();
-  const [deleteCandidate, { isLoading: isDeletingCandidate }] = useDeleteCandidateMutation();
-
-  const candidate = detailRes?.data?.candidate;
-  const interviews = detailRes?.data?.interviews || [];
-
-  if (!isOpen || !candidateId) return null;
-
-  const handleRunAIScreen = async () => {
-    try {
-      await screenCandidate(candidate._id).unwrap();
-      toast.success('AI resume analysis & scoring updated successfully.');
-    } catch (err) {
-      toast.error('Failed to run AI screening.');
-    }
-  };
-
-  const handleStageChange = async (newStage, notes = '') => {
-    try {
-      await updateCandidateStage({ id: candidate._id, stage: newStage, notes }).unwrap();
-      toast.success(`Candidate moved to ${newStage}.`);
-    } catch (err) {
-      toast.error('Failed to update stage.');
-    }
-  };
-
-  const handleTestSubmit = async (e) => {
-    e.preventDefault();
-    try {
-      await sendTechnicalTest({
-        candidateId: candidate._id,
-        testUrl: testUrl.trim(),
-        instructions: testInstructions.trim()
-      }).unwrap();
-
-      toast.success('Technical assessment dispatched to candidate.');
-      setIsTestPromptOpen(false);
-    } catch (err) {
-      toast.error('Failed to dispatch technical test.');
-    }
-  };
-
-  const handleRejectSubmit = async () => {
-    try {
-      await updateCandidateStage({
-        id: candidate._id,
-        stage: 'Rejected',
-        notes: rejectReason
-      }).unwrap();
-
-      toast.success('Candidate application marked as Rejected.');
-      setIsRejectOpen(false);
-    } catch (err) {
-      toast.error('Failed to reject candidate.');
-    }
-  };
-
-  const handleDeleteSubmit = async () => {
-    try {
-      await deleteCandidate(candidate._id).unwrap();
-      toast.success(`Candidate ${candidate.name} has been removed.`);
-      setIsDeleteOpen(false);
-      if (onCandidateDeleted) onCandidateDeleted(candidate._id);
-      onClose();
-    } catch (err) {
-      toast.error(err?.data?.message || 'Failed to delete candidate.');
-    }
-  };
-
-  const handleHireSubmit = async () => {
-    try {
-      const res = await hireCandidate({
-        candidateId: candidate._id
-      }).unwrap();
-
-      toast.success(
-        `Candidate successfully hired! Created Employee ${res?.data?.employee?.employeeCode || ''}.`
-      );
-      if (onHiredSuccess) onHiredSuccess(res?.data?.employee);
-      onClose();
-    } catch (err) {
-      toast.error(err?.data?.message || err?.message || 'Failed to hire candidate.');
-    }
-  };
-
+function Section({ title, icon: Icon, action, children }) {
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/15 backdrop-blur-xs animate-in fade-in duration-150">
-      <div className="bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] w-full max-w-3xl rounded-2xl shadow-2xl p-6 overflow-hidden max-h-[92vh] flex flex-col">
-        {/* Header */}
-        <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-[#1A3125]">
-          <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-xl bg-emerald-50 dark:bg-[#162820] text-emerald-600 dark:text-[#00C471] flex items-center justify-center font-bold text-base border border-emerald-100 dark:border-[#1A3125]">
-              {candidate?.name?.[0] || 'C'}
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h3 className="font-bold text-slate-900 dark:text-white text-base">
-                  {candidate?.name}
-                </h3>
-                <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-[#162820] text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-[#1A3125]">
-                  Stage: {candidate?.stage}
-                </span>
-              </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Applied for: <span className="text-slate-700 dark:text-slate-200 font-semibold">{candidate?.jobId?.title}</span> ({candidate?.jobId?.departmentId?.name})
-              </p>
-            </div>
-          </div>
+    <section className="space-y-2.5">
+      <div className="flex items-center justify-between gap-3">
+        <h3 className="flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100">
+          {Icon && <Icon className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />} {title}
+        </h3>
+        {action}
+      </div>
+      {children}
+    </section>
+  );
+}
 
-          <button
-            onClick={onClose}
-            className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1.5 rounded-lg"
-          >
-            <X className="w-4 h-4" />
+function Chips({ items, tone, empty }) {
+  if (!items?.length) return <p className="text-xs text-slate-400">{empty}</p>;
+  const cls = {
+    good: 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-[#00C471]/25 dark:bg-[#00C471]/10 dark:text-emerald-200',
+    gap: 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-500/25 dark:bg-rose-500/10 dark:text-rose-200',
+    plain: 'border-slate-200 bg-slate-50 text-slate-700 dark:border-[#1A3125] dark:bg-[#0A110D] dark:text-slate-200'
+  }[tone];
+  const Icon = tone === 'good' ? CheckCircle2 : tone === 'gap' ? CircleDashed : null;
+  return (
+    <ul className="flex flex-wrap gap-1.5">
+      {items.map((s, i) => (
+        <li key={`${s}-${i}`} className={cn('inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium', cls)}>
+          {Icon && <Icon className="h-3 w-3" aria-hidden="true" />}
+          {s}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Assessment({ candidate, canScreen, onScreen, screening, onOpenCv, openingCv }) {
+  const p = candidate.parsedProfile || {};
+  const band = bandOf(candidate.aiScore);
+  const engine = engineInfo(candidate);
+  const unreadable = engine.kind === 'none';
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col gap-4 rounded-xl border border-slate-200 p-4 sm:flex-row sm:items-center dark:border-[#1A3125]">
+        <ScoreRing score={candidate.aiScore} size={84} stroke={7} />
+        <div className="min-w-0 flex-1 space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <p className={cn('text-sm font-bold', band ? BANDS[band].text : 'text-slate-500')}>{band ? BANDS[band].label : 'No fit score'}</p>
+            <EngineBadge candidate={candidate} />
+          </div>
+          <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">{candidate.aiScreeningReason || engine.detail}</p>
+          {engine.kind === 'keyword' && <p className="text-[11px] text-amber-700 dark:text-amber-300">{engine.detail} Run the screening again once the AI is back for a full assessment.</p>}
+          {candidate.screenedAt && <p className="text-[11px] text-slate-400">Scored {daysAgo(candidate.screenedAt)}</p>}
+        </div>
+        {canScreen && (
+          <button type="button" className={btn.quiet} onClick={onScreen} disabled={screening || unreadable} title={unreadable ? 'No text could be read from this CV' : undefined}>
+            <RefreshCw className={cn('h-4 w-4', screening && 'animate-spin')} /> {screening ? 'Screening…' : candidate.aiScore == null && !candidate.screenedAt ? 'Run screening' : 'Screen again'}
           </button>
-        </div>
-
-        {/* Content Body */}
-        <div className="mt-4 space-y-5 overflow-y-auto pr-1 flex-1 text-xs">
-          {/* Quick Info & AI Screen Banner */}
-          <div className="p-4 rounded-xl bg-slate-50 dark:bg-[#162820]/50 border border-slate-200 dark:border-[#1A3125] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-4 flex-wrap text-slate-600 dark:text-slate-300">
-              <span className="flex items-center gap-1.5">
-                <Mail className="w-3.5 h-3.5 text-slate-400" />
-                {candidate?.email}
-              </span>
-              <span className="flex items-center gap-1.5">
-                <Phone className="w-3.5 h-3.5 text-slate-400" />
-                {candidate?.phone}
-              </span>
-              {can('recruitment.candidate.view') && (
-                <button
-                  type="button"
-                  disabled={isLoadingCv}
-                  onClick={handleViewCv}
-                  className="flex items-center gap-1.5 text-[#00C471] hover:underline font-semibold cursor-pointer disabled:opacity-50"
-                >
-                  <FileText className="w-3.5 h-3.5" />
-                  {isLoadingCv ? 'Loading CV...' : 'View CV Document'}
-                </button>
-              )}
-            </div>
-
-            <div className="flex items-center gap-2">
-              <AIScreeningBadge
-                score={candidate?.aiScore}
-                reason={candidate?.aiScreeningReason}
-                strengths={candidate?.parsedProfile?.matchingStrengths}
-                missing={candidate?.parsedProfile?.missingSkills}
-              />
-              {can('recruitment.candidate.screen') && (
-                <button
-                  type="button"
-                  disabled={isScreening}
-                  onClick={handleRunAIScreen}
-                  className="px-2.5 py-1 text-[11px] font-semibold rounded-lg bg-emerald-50 dark:bg-[#162820] text-emerald-700 dark:text-[#00C471] border border-emerald-200 dark:border-[#1A3125] hover:bg-emerald-100 cursor-pointer flex items-center gap-1 disabled:opacity-50"
-                >
-                  <Sparkles className="w-3 h-3" />
-                  {isScreening ? 'Screening...' : 'Re-screen'}
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* Parsed Profile Details & Skills Matrix */}
-          {candidate?.parsedProfile && (
-            <div className="space-y-3.5">
-              <div className="flex items-center justify-between">
-                <h4 className="font-bold text-slate-900 dark:text-white uppercase tracking-wider text-[11px] flex items-center gap-1.5">
-                  <Briefcase className="w-3.5 h-3.5 text-[#00C471]" />
-                  Extracted Resume Attributes
-                </h4>
-                <span className="text-[10px] text-slate-400 font-mono">
-                  Sourced via {candidate.referredBy ? `Referral (${candidate.referredBy.name})` : 'Public Portal'}
-                </span>
-              </div>
-
-              {/* Attributes Grid */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-3.5 rounded-xl border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#111D17]">
-                <div>
-                  <span className="text-[10px] text-slate-400 block">Total Experience</span>
-                  <p className="font-bold text-slate-800 dark:text-slate-100 text-xs mt-0.5 font-mono">
-                    {candidate.parsedProfile.totalExperienceYears || 0} Years
-                  </p>
-                </div>
-                <div>
-                  <span className="text-[10px] text-slate-400 block">Highest Education</span>
-                  <p className="font-bold text-slate-800 dark:text-slate-100 text-xs mt-0.5">
-                    {candidate.parsedProfile.highestEducation || 'Not Specified'}
-                  </p>
-                </div>
-                <div>
-                  <span className="text-[10px] text-slate-400 block">Degree Verification</span>
-                  <p className="font-semibold text-emerald-600 dark:text-[#00C471] text-xs mt-0.5 flex items-center gap-1">
-                    <CheckCircle2 className="w-3 h-3" />
-                    Verified from CV
-                  </p>
-                </div>
-                <div>
-                  <span className="text-[10px] text-slate-400 block">AI Engine</span>
-                  <p className="font-bold text-emerald-600 dark:text-[#00C471] text-xs mt-0.5 flex items-center gap-1 font-mono">
-                    <Sparkles className="w-3 h-3 text-[#00C471]" />
-                    {candidate.parsedProfile.aiProvider || 'Heuristic'}
-                  </p>
-                </div>
-              </div>
-
-              {/* Skills Matrix: Matched Skills vs Missing Skills */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                {/* Matched Skills */}
-                <div className="p-3.5 rounded-xl border border-emerald-200 dark:border-[#1A3125] bg-emerald-50/40 dark:bg-[#111D17] space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-bold text-emerald-700 dark:text-[#00C471] flex items-center gap-1.5 uppercase tracking-wider">
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      Matched Skills ({candidate.parsedProfile.matchingStrengths?.length || 0})
-                    </span>
-                    <span className="text-[10px] text-emerald-600 dark:text-[#00C471] font-medium font-mono">
-                      Job Criteria Met
-                    </span>
-                  </div>
-
-                  <div className="flex flex-wrap gap-1.5 min-h-[36px]">
-                    {candidate.parsedProfile.matchingStrengths?.length > 0 ? (
-                      candidate.parsedProfile.matchingStrengths.map((str, i) => (
-                        <span
-                          key={i}
-                          className="text-[10px] font-semibold px-2.5 py-1 rounded-lg bg-emerald-100/80 dark:bg-[#162820] text-emerald-800 dark:text-[#00C471] border border-emerald-200 dark:border-emerald-900/60 flex items-center gap-1"
-                        >
-                          <CheckCircle2 className="w-2.5 h-2.5" />
-                          {str}
-                        </span>
-                      ))
-                    ) : (
-                      <span className="text-[11px] text-slate-400 italic">No matching skills identified.</span>
-                    )}
-                  </div>
-                </div>
-
-                {/* Missing / Unmatched Skills */}
-                <div className="p-3.5 rounded-xl border border-rose-200 dark:border-rose-900/40 bg-rose-50/40 dark:bg-[#111D17] space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-bold text-rose-600 dark:text-rose-400 flex items-center gap-1.5 uppercase tracking-wider">
-                      <AlertCircle className="w-3.5 h-3.5" />
-                      Missing / Unmatched ({candidate.parsedProfile.missingSkills?.length || 0})
-                    </span>
-                    <span className="text-[10px] text-rose-500 dark:text-rose-400 font-medium font-mono">
-                      Target Gap
-                    </span>
-                  </div>
-
-                  <div className="flex flex-wrap gap-1.5 min-h-[36px]">
-                    {candidate.parsedProfile.missingSkills?.length > 0 ? (
-                      candidate.parsedProfile.missingSkills.map((sk, i) => (
-                        <span
-                          key={i}
-                          className="text-[10px] font-semibold px-2.5 py-1 rounded-lg bg-rose-100/80 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-900/40 flex items-center gap-1"
-                        >
-                          <XCircle className="w-2.5 h-2.5" />
-                          {sk}
-                        </span>
-                      ))
-                    ) : (
-                      <span className="text-[11px] text-emerald-600 dark:text-[#00C471] font-medium flex items-center gap-1">
-                        <CheckCircle2 className="w-3 h-3" />
-                        All required job skills fulfilled!
-                      </span>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              {/* All Extracted Candidate Skills */}
-              {candidate.parsedProfile.parsedSkills?.length > 0 && (
-                <div className="p-3 rounded-xl border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#111D17] space-y-1.5">
-                  <span className="text-[10px] text-slate-400 font-medium uppercase tracking-wider block">
-                    All Skills Found on Resume ({candidate.parsedProfile.parsedSkills.length})
-                  </span>
-                  <div className="flex flex-wrap gap-1.5">
-                    {candidate.parsedProfile.parsedSkills.map((sk, i) => (
-                      <span
-                        key={i}
-                        className="text-[10px] px-2 py-0.5 rounded-md bg-slate-100 dark:bg-[#162820] text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-[#1A3125]"
-                      >
-                        {sk}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* AI Screening Rationale & Fit Assessment */}
-              {candidate.aiScreeningReason && (
-                <div className="p-3.5 rounded-xl border border-slate-200 dark:border-[#1A3125] bg-slate-50 dark:bg-[#0B1511] space-y-1.5">
-                  <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-white">
-                    <Sparkles className="w-3.5 h-3.5 text-[#00C471]" />
-                    <span>AI Screening Fit Assessment & Rationale</span>
-                  </div>
-                  <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                    {candidate.aiScreeningReason}
-                  </p>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Technical Test Status Banner */}
-          {Boolean(candidate?.technicalTest?.status && candidate?.technicalTest?.status !== 'Not_Sent') && (
-            <div className="p-3.5 rounded-xl border border-blue-200 dark:border-blue-900/40 bg-blue-50/50 dark:bg-blue-950/20 space-y-1">
-              <div className="flex items-center justify-between">
-                <span className="font-bold text-blue-700 dark:text-blue-300 flex items-center gap-1.5">
-                  <Send className="w-3.5 h-3.5" /> Technical Assessment Dispatched
-                </span>
-                <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-blue-100 dark:bg-blue-900/60 text-blue-800 dark:text-blue-300">
-                  {candidate.technicalTest?.status}
-                </span>
-              </div>
-              {candidate.technicalTest?.testUrl && (
-                <p className="text-[11px] text-slate-600 dark:text-slate-400">
-                  Link: <a href={candidate.technicalTest.testUrl} target="_blank" rel="noreferrer" className="text-blue-500 underline">{candidate.technicalTest.testUrl}</a>
-                </p>
-              )}
-            </div>
-          )}
-
-          {/* Offer Details Banner */}
-          {candidate?.offerDetails?.status === 'Issued' && (
-            <div className="p-3.5 rounded-xl border border-emerald-200 dark:border-emerald-900/40 bg-emerald-50/50 dark:bg-emerald-950/20 flex items-center justify-between">
-              <div>
-                <span className="font-bold text-emerald-800 dark:text-[#00C471] flex items-center gap-1.5">
-                  <CheckCircle2 className="w-3.5 h-3.5" /> Formal Offer Issued
-                </span>
-                <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
-                  Base Salary: PKR {((candidate.offerDetails?.baseSalaryPaisa || 0) / 100).toLocaleString('en-PK')} • Joining: {candidate.offerDetails?.joiningDate ? new Date(candidate.offerDetails.joiningDate).toLocaleDateString('en-PK') : 'TBD'}
-                </p>
-              </div>
-
-              <button
-                type="button"
-                disabled={isDownloadingPdf}
-                onClick={handleDownloadOfferPdf}
-                className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-700 flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-60"
-              >
-                {isDownloadingPdf ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" /> Downloading...
-                  </>
-                ) : (
-                  <>
-                    <FileText className="w-3.5 h-3.5" /> Download PDF
-                  </>
-                )}
-              </button>
-            </div>
-          )}
-
-          {/* Interviews & Scorecards Section */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <h4 className="font-bold text-slate-900 dark:text-white uppercase tracking-wider text-[11px]">
-                Interview Rounds ({interviews.length})
-              </h4>
-              {can('recruitment.interview.manage') && (
-                <button
-                  type="button"
-                  onClick={() => setIsScheduleOpen(true)}
-                  className="text-xs font-semibold text-[#00C471] hover:underline flex items-center gap-1 cursor-pointer"
-                >
-                  + Schedule Round
-                </button>
-              )}
-            </div>
-
-            <div className="space-y-2">
-              {interviews.map((iv) => {
-                const hasScorecards = iv.scorecards?.length > 0;
-                const avgRating = hasScorecards
-                  ? (
-                      iv.scorecards.reduce(
-                        (acc, s) => acc + ((s.technicalRating + s.communicationRating + s.culturalRating) / 3),
-                        0
-                      ) / iv.scorecards.length
-                    ).toFixed(1)
-                  : null;
-
-                const formattedPktDate = new Intl.DateTimeFormat('en-PK', {
-                  timeZone: 'Asia/Karachi',
-                  dateStyle: 'medium',
-                  timeStyle: 'short'
-                }).format(new Date(iv.scheduledDate));
-
-                return (
-                  <div
-                    key={iv._id}
-                    className="p-3 rounded-xl border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#111D17] flex items-center justify-between gap-3"
-                  >
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2">
-                        <span className="font-bold text-slate-900 dark:text-white">
-                          Round {iv.roundNumber}: {iv.roundType}
-                        </span>
-                        <span
-                          className={`text-[10px] px-2 py-0.5 rounded-full font-semibold ${
-                            iv.status === 'Completed'
-                              ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-[#00C471] border border-emerald-200 dark:border-[#1A3125]'
-                              : iv.status === 'Cancelled'
-                              ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-600 border border-rose-200'
-                              : 'bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 border border-amber-200 dark:border-amber-900/40'
-                          }`}
-                        >
-                          {iv.status}
-                        </span>
-                      </div>
-
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-                        <Clock className="w-3 h-3 text-slate-400" />
-                        {formattedPktDate} (PKT) • {iv.durationMinutes || 45} mins
-                      </p>
-
-                      <p className="text-[10px] text-slate-400">
-                        Interviewers: {iv.interviewers?.map((p) => p.name).join(', ') || 'Assigned'}
-                      </p>
-
-                      {iv.meetingLink && (
-                        <p className="text-[10px] text-slate-400">
-                          Meeting: <a href={iv.meetingLink} target="_blank" rel="noopener noreferrer" className="text-[#00C471] hover:underline font-mono">{iv.meetingLink}</a>
-                        </p>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      {hasScorecards && (
-                        <span className="text-[11px] font-bold text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40 px-2 py-1 rounded-lg border border-amber-200 dark:border-amber-900/40">
-                          ⭐ {avgRating}/5.0
-                        </span>
-                      )}
-
-                      {can('recruitment.interview.evaluate') && (
-                        <button
-                          type="button"
-                          onClick={() => setSelectedInterviewForScorecard(iv)}
-                          className="px-2.5 py-1 text-[11px] font-semibold rounded-lg bg-slate-100 dark:bg-[#162820] text-slate-700 dark:text-slate-200 hover:bg-slate-200 cursor-pointer"
-                        >
-                          {hasScorecards ? 'View Evaluation' : 'Submit Scorecard'}
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-
-              {interviews.length === 0 && (
-                <p className="text-center py-4 text-slate-400 italic">
-                  No interview rounds scheduled yet.
-                </p>
-              )}
-            </div>
-          </div>
-
-          {/* Stage Progression Actions */}
-          <div className="pt-3 border-t border-slate-100 dark:border-[#1A3125]">
-            <h4 className="font-bold text-slate-900 dark:text-white uppercase tracking-wider text-[11px] mb-2">
-              Recruitment Actions
-            </h4>
-            <div className="flex items-center gap-2 flex-wrap">
-              {can('recruitment.candidate.stage') && (
-                <button
-                  type="button"
-                  onClick={() => setIsTestPromptOpen(true)}
-                  className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-900/40 hover:bg-blue-100 cursor-pointer flex items-center gap-1.5"
-                >
-                  <Send className="w-3.5 h-3.5" /> Send Technical Test
-                </button>
-              )}
-
-              {can('recruitment.offer.manage') && (
-                <button
-                  type="button"
-                  onClick={() => setIsOfferOpen(true)}
-                  className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-900/40 hover:bg-purple-100 cursor-pointer flex items-center gap-1.5"
-                >
-                  <FileText className="w-3.5 h-3.5" /> Configure Offer
-                </button>
-              )}
-
-              {can('recruitment.hire') && candidate?.stage !== 'Hired' && (
-                <button
-                  type="button"
-                  disabled={isHiring}
-                  onClick={handleHireSubmit}
-                  className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#00C471] hover:bg-[#00B065] text-slate-950 font-medium transition cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
-                >
-                  <UserCheck className="w-3.5 h-3.5" />
-                  {isHiring ? 'Converting...' : 'Convert to Employee (Hire)'}
-                </button>
-              )}
-
-              {can('recruitment.candidate.stage') && candidate?.stage !== 'Rejected' && (
-                <button
-                  type="button"
-                  onClick={() => setIsRejectOpen(true)}
-                  className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-rose-50 dark:bg-rose-950/40 text-rose-600 border border-rose-200 hover:bg-rose-100 cursor-pointer flex items-center gap-1.5"
-                >
-                  <XCircle className="w-3.5 h-3.5" /> Reject Candidate
-                </button>
-              )}
-
-              {can('recruitment.candidate.stage') && (
-                <button
-                  type="button"
-                  onClick={() => setIsDeleteOpen(true)}
-                  className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-rose-50 dark:bg-rose-950/40 text-rose-600 border border-rose-200 dark:border-rose-900/40 hover:bg-rose-100 cursor-pointer flex items-center gap-1.5"
-                >
-                  <Trash2 className="w-3.5 h-3.5" /> Delete Candidate
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Footer */}
-        <div className="pt-4 border-t border-slate-100 dark:border-[#1A3125] flex items-center justify-end">
-          <button
-            onClick={onClose}
-            className="px-4 py-2 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-[#162820] text-slate-700 dark:text-slate-200 hover:bg-slate-200 cursor-pointer"
-          >
-            Close
-          </button>
-        </div>
+        )}
       </div>
 
-      {/* Sub-modals */}
-      <InterviewScheduleModal
-        isOpen={isScheduleOpen}
-        onClose={() => setIsScheduleOpen(false)}
-        candidate={candidate}
-      />
-
-      <ScorecardModal
-        isOpen={Boolean(selectedInterviewForScorecard)}
-        onClose={() => setSelectedInterviewForScorecard(null)}
-        interview={selectedInterviewForScorecard}
-        candidateName={candidate?.name}
-      />
-
-      <OfferLetterModal
-        isOpen={isOfferOpen}
-        onClose={() => setIsOfferOpen(false)}
-        candidate={candidate}
-      />
-
-      {/* Technical Test Prompt Modal */}
-      {isTestPromptOpen && (
-        <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/15 backdrop-blur-xs">
-          <div className="bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] w-full max-w-md rounded-2xl p-5 space-y-3">
-            <h4 className="font-bold text-sm text-slate-900 dark:text-white">
-              Dispatch Technical Assessment
-            </h4>
-            <form onSubmit={handleTestSubmit} className="space-y-3 text-xs">
-              <div>
-                <label className="block font-semibold mb-1">Assessment URL</label>
-                <input
-                  type="url"
-                  value={testUrl}
-                  onChange={(e) => setTestUrl(e.target.value)}
-                  required
-                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#162820] border border-slate-200 dark:border-[#1A3125] text-slate-900 dark:text-white"
-                />
-              </div>
-              <div>
-                <label className="block font-semibold mb-1">Custom Candidate Instructions</label>
-                <textarea
-                  rows={2}
-                  value={testInstructions}
-                  onChange={(e) => setTestInstructions(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#162820] border border-slate-200 dark:border-[#1A3125] text-slate-900 dark:text-white"
-                />
-              </div>
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setIsTestPromptOpen(false)}
-                  className="px-3 py-1.5 rounded-xl font-semibold text-slate-500"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSendingTest}
-                  className="px-4 py-1.5 rounded-xl font-semibold bg-[#00C471] text-slate-950 font-medium"
-                >
-                  {isSendingTest ? 'Sending...' : 'Send Test Link'}
-                </button>
-              </div>
-            </form>
+      {unreadable ? (
+        <p className="flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600 dark:border-[#1A3125] dark:bg-[#0A110D] dark:text-slate-300">
+          <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" /> The CV looks like a scanned image or an empty file, so nothing was read from it.
+          <button type="button" className="font-semibold text-[#00a87a] hover:underline cursor-pointer" onClick={onOpenCv} disabled={openingCv}>Open the CV</button> and review it yourself.
+        </p>
+      ) : (
+        <>
+          <div className="grid gap-5 md:grid-cols-2">
+            <Section title={`Requirements met (${p.matchingStrengths?.length || 0})`} icon={CheckCircle2}>
+              <Chips items={p.matchingStrengths} tone="good" empty="None of the listed requirements were found." />
+            </Section>
+            <Section title={`Not found in the CV (${p.missingSkills?.length || 0})`} icon={CircleDashed}>
+              <Chips items={p.missingSkills} tone="gap" empty="Every listed requirement was found." />
+            </Section>
           </div>
-        </div>
-      )}
 
-      {/* Reject Confirmation Modal */}
-      {isRejectOpen && (
-        <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/15 backdrop-blur-xs">
-          <div className="bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] w-full max-w-md rounded-2xl p-5 space-y-3">
-            <h4 className="font-bold text-sm text-rose-600 flex items-center gap-1.5">
-              <AlertCircle className="w-4 h-4" /> Confirm Candidate Rejection
-            </h4>
-            <p className="text-xs text-slate-500">
-              Please specify the rationale for rejecting {candidate?.name}:
-            </p>
-            <textarea
-              rows={2}
-              value={rejectReason}
-              onChange={(e) => setRejectReason(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#162820] border border-slate-200 dark:border-[#1A3125] text-xs text-slate-900 dark:text-white"
-            />
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setIsRejectOpen(false)}
-                className="px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-500"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleRejectSubmit}
-                className="px-4 py-1.5 rounded-xl text-xs font-semibold bg-rose-600 text-white hover:bg-rose-700"
-              >
-                Confirm Rejection
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Candidate Deletion Confirmation Modal */}
-      {isDeleteOpen && (
-        <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/15 backdrop-blur-xs">
-          <div className="bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] w-full max-w-md rounded-2xl p-5 space-y-3 shadow-xl">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-rose-50 dark:bg-rose-950/40 text-rose-600 flex items-center justify-center border border-rose-200 dark:border-rose-900/40">
-                <Trash2 className="w-5 h-5" />
+          <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            {[
+              [BriefcaseBusiness, 'Experience', p.totalExperienceYears != null ? `${p.totalExperienceYears} year${p.totalExperienceYears === 1 ? '' : 's'}` : '—'],
+              [GraduationCap, 'Education', p.highestEducation || '—'],
+              [Sparkles, 'Skills listed', p.parsedSkills?.length ?? 0]
+            ].map(([Icon, label, value]) => (
+              <div key={label} className="rounded-lg bg-slate-50 px-3 py-2.5 dark:bg-[#0A110D]">
+                <dt className="flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400">
+                  <Icon className="h-3 w-3" aria-hidden="true" /> {label}
+                </dt>
+                <dd className="mt-0.5 text-[13px] font-semibold text-slate-900 dark:text-white">{value}</dd>
               </div>
-              <div>
-                <h4 className="font-bold text-sm text-slate-900 dark:text-white">
-                  Delete Candidate Application
-                </h4>
-                <p className="text-[11px] text-slate-500">
-                  Permanent removal from pipeline
-                </p>
-              </div>
-            </div>
+            ))}
+          </dl>
 
-            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-              Are you sure you want to delete <span className="font-semibold text-slate-900 dark:text-white">{candidate?.name}</span>? This will archive their submission and cancel any scheduled interviews.
-            </p>
-
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setIsDeleteOpen(false)}
-                className="px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-500 hover:bg-slate-100 dark:hover:bg-[#162820]"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={isDeletingCandidate}
-                onClick={handleDeleteSubmit}
-                className="px-4 py-1.5 rounded-xl text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white disabled:opacity-60"
-              >
-                {isDeletingCandidate ? 'Deleting...' : 'Delete Candidate'}
-              </button>
-            </div>
-          </div>
-        </div>
+          {p.executiveSummary && (
+            <Section title="Summary from the CV" icon={FileText}>
+              <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">{p.executiveSummary}</p>
+            </Section>
+          )}
+          {p.parsedSkills?.length > 0 && (
+            <Section title="Skills on the CV" icon={Sparkles}>
+              <Chips items={p.parsedSkills} tone="plain" />
+            </Section>
+          )}
+        </>
       )}
     </div>
+  );
+}
+
+function Interviews({ candidate, interviews, can, onBook, onOpen, onCancel }) {
+  const closed = CLOSED.includes(candidate.stage);
+  return (
+    <Section
+      title={`Interview rounds (${interviews.length})`}
+      icon={Users}
+      action={
+        can('recruitment.interview.manage') && !closed ? (
+          <button type="button" className={btn.quiet} onClick={onBook}>
+            <CalendarPlus className="h-4 w-4" /> Book a round
+          </button>
+        ) : null
+      }
+    >
+      {interviews.length === 0 ? (
+        <p className="rounded-lg border border-dashed border-slate-200 px-4 py-8 text-center text-xs text-slate-400 dark:border-[#1A3125]">No rounds booked yet.</p>
+      ) : (
+        <StaggerList className="space-y-2">
+          {interviews.map((iv) => {
+            const cards = iv.scorecards || [];
+            const avg = cards.length ? (cards.reduce((a, s) => a + (s.technicalRating + s.communicationRating + s.culturalRating) / 3, 0) / cards.length).toFixed(1) : null;
+            const recs = cards.map((s) => RECOMMENDATIONS[s.recommendation]?.label).filter(Boolean);
+            const tone = { Completed: 'text-emerald-700 dark:text-emerald-300', Cancelled: 'text-rose-600 dark:text-rose-300', Scheduled: 'text-amber-700 dark:text-amber-300' }[iv.status] || 'text-slate-500';
+            return (
+              <StaggerItem key={iv._id} className="rounded-xl border border-slate-200 p-3 dark:border-[#1A3125]">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-[13px] font-semibold text-slate-900 dark:text-white">
+                      Round {iv.roundNumber} · {iv.roundType} <span className={cn('ml-1 text-[11px] font-semibold', tone)}>{iv.status}</span>
+                    </p>
+                    <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                      {fmtDateTime(iv.scheduledDate)} · {iv.durationMinutes || 45} min · {iv.interviewers?.map((p) => p.name).join(', ') || 'Panel'}
+                    </p>
+                    {iv.cancelReason && <p className="mt-0.5 text-[11px] text-slate-400">Cancelled: {iv.cancelReason}</p>}
+                    {iv.meetingLink && iv.status === 'Scheduled' && (
+                      <a href={iv.meetingLink} target="_blank" rel="noopener noreferrer" className="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-[#00a87a] hover:underline">
+                        <Video className="h-3.5 w-3.5" /> Join meeting
+                      </a>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {avg && (
+                      <span className="inline-flex items-center gap-0.5 rounded-md bg-amber-50 px-2 py-1 text-xs font-semibold tabular-nums text-amber-700 dark:bg-amber-500/10 dark:text-amber-300" title={recs.join(', ')}>
+                        <Star className="h-3.5 w-3.5 fill-current" /> {avg} · {cards.length}/{iv.interviewers?.length || cards.length}
+                      </span>
+                    )}
+                    {iv.status !== 'Cancelled' && (can('recruitment.interview.evaluate') || cards.length > 0) && (
+                      <button type="button" className={btn.ghost} onClick={() => onOpen(iv)}>
+                        {cards.length ? 'Scorecards' : 'Score'}
+                      </button>
+                    )}
+                    {iv.status === 'Scheduled' && cards.length === 0 && can('recruitment.interview.manage') && (
+                      <button type="button" className={cn(btn.ghost, 'text-rose-600 dark:text-rose-300')} onClick={() => onCancel(iv)}>Cancel</button>
+                    )}
+                  </div>
+                </div>
+              </StaggerItem>
+            );
+          })}
+        </StaggerList>
+      )}
+    </Section>
+  );
+}
+
+function TestAndOffer({ candidate, can, open, onDownload, downloading }) {
+  const t = candidate.technicalTest || {};
+  const o = candidate.offerDetails || {};
+  const closed = CLOSED.includes(candidate.stage);
+  const offerTone = { Issued: 'text-amber-700 dark:text-amber-300', Accepted: 'text-emerald-700 dark:text-emerald-300', Declined: 'text-rose-600 dark:text-rose-300' }[o.status];
+  return (
+    <div className="space-y-6">
+      <Section
+        title="Technical test"
+        icon={ClipboardList}
+        action={
+          can('recruitment.candidate.stage') && !closed ? (
+            <div className="flex gap-1.5">
+              {t.status === 'Pending_Submission' && (
+                <button type="button" className={btn.quiet} onClick={() => open('result')}>Record result</button>
+              )}
+              <button type="button" className={btn.quiet} onClick={() => open('test')}>
+                <Send className="h-4 w-4" /> {t.testUrl ? 'Send again' : 'Send a test'}
+              </button>
+            </div>
+          ) : null
+        }
+      >
+        {!t.testUrl || t.status === 'Not_Sent' ? (
+          <p className="text-xs text-slate-400">No test sent.</p>
+        ) : (
+          <div className="rounded-lg bg-slate-50 px-3 py-2.5 text-xs dark:bg-[#0A110D]">
+            <p className="font-semibold text-slate-900 dark:text-white">
+              {t.status === 'Completed' ? `Completed · ${t.score}/100` : t.status === 'Waived' ? 'Waived' : 'Waiting for the candidate'}
+            </p>
+            <p className="mt-0.5 text-slate-500">
+              Sent {fmtDate(t.assignedDate)}
+              {t.completedAt ? ` · recorded ${fmtDate(t.completedAt)}` : ''} ·{' '}
+              <a href={t.testUrl} target="_blank" rel="noopener noreferrer" className="text-[#00a87a] hover:underline">open test link</a>
+            </p>
+            {t.notes && <p className="mt-1 whitespace-pre-line text-slate-600 dark:text-slate-300">{t.notes}</p>}
+          </div>
+        )}
+      </Section>
+
+      <Section
+        title="Offer"
+        icon={FileSignature}
+        action={
+          <div className="flex flex-wrap gap-1.5">
+            {['Issued', 'Accepted'].includes(o.status) && can('recruitment.offer.view') && (
+              <button type="button" className={btn.quiet} onClick={onDownload} disabled={downloading}>
+                <Download className="h-4 w-4" /> {downloading ? 'Opening…' : 'Letter'}
+              </button>
+            )}
+            {o.status === 'Issued' && candidate.stage === 'Offer' && can('recruitment.offer.manage') && (
+              <button type="button" className={btn.quiet} onClick={() => open('response')}>
+                <Handshake className="h-4 w-4" /> Record answer
+              </button>
+            )}
+            {!closed && o.status !== 'Accepted' && can('recruitment.offer.manage') && (
+              <button type="button" className={btn.quiet} onClick={() => open('offer')}>
+                <Gift className="h-4 w-4" /> {o.status === 'Issued' ? 'Revise' : 'Make an offer'}
+              </button>
+            )}
+          </div>
+        }
+      >
+        {!o.status || o.status === 'Draft' ? (
+          <p className="text-xs text-slate-400">No offer made.</p>
+        ) : (
+          <div className="rounded-lg bg-slate-50 px-3 py-2.5 text-xs dark:bg-[#0A110D]">
+            <p className={cn('font-semibold', offerTone)}>{o.status === 'Issued' ? 'Waiting for an answer' : o.status}</p>
+            <p className="mt-0.5 tabular-nums text-slate-600 dark:text-slate-300">
+              {rupees(o.baseSalaryPaisa)} a month
+              {o.allowances?.length ? ` + ${o.allowances.length} allowance${o.allowances.length > 1 ? 's' : ''}` : ''} · joins {fmtDate(o.joiningDate)} · {o.probationMonths ?? 3} months probation
+            </p>
+            <p className="mt-0.5 text-slate-400">Issued {fmtDate(o.issuedAt)}{o.respondedAt ? ` · answered ${fmtDate(o.respondedAt)}` : ''}</p>
+            {o.responseNotes && <p className="mt-1 text-slate-600 dark:text-slate-300">{o.responseNotes}</p>}
+          </div>
+        )}
+      </Section>
+
+      {candidate.stage === 'Offer' && o.status !== 'Declined' && can('recruitment.hire') && (
+        <div className="flex flex-col gap-3 rounded-xl border border-[#00C471]/40 bg-emerald-50/60 p-4 sm:flex-row sm:items-center dark:bg-[#00C471]/10">
+          <UserCheck className="h-6 w-6 shrink-0 text-[#00a87a]" aria-hidden="true" />
+          <div className="flex-1 text-xs text-emerald-900 dark:text-emerald-100">
+            <p className="font-semibold">Ready to hire</p>
+            <p className="mt-0.5 opacity-80">Creates the employee record, the salary structure from the offer and the onboarding checklist.</p>
+          </div>
+          <button type="button" className={btn.primary} onClick={() => open('hire')}>Hire as employee</button>
+        </div>
+      )}
+      {candidate.stage === 'Hired' && candidate.hiredEmployeeId && (
+        <p className="flex items-center gap-2 rounded-lg bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 dark:bg-[#00C471]/10 dark:text-emerald-200">
+          <UserCheck className="h-4 w-4" /> Hired as {candidate.hiredEmployeeId.name || 'employee'} ({candidate.hiredEmployeeId.employeeCode})
+        </p>
+      )}
+    </div>
+  );
+}
+
+function Timeline({ history = [] }) {
+  const items = [...history].reverse();
+  if (!items.length) return <p className="text-xs text-slate-400">No history yet.</p>;
+  return (
+    <StaggerList as="ol" className="relative space-y-4 border-l border-slate-200 pl-5 dark:border-[#1A3125]">
+      {items.map((h, i) => (
+        <StaggerItem key={h._id || i} as="li" className="relative">
+          <span className={cn('absolute -left-[25px] top-1 h-2.5 w-2.5 rounded-full ring-4 ring-white dark:ring-[#111D17]', STAGES.find((s) => s.id === h.stage)?.dot || 'bg-slate-400')} aria-hidden="true" />
+          <div className="flex flex-wrap items-center gap-2">
+            <StagePill stage={h.stage} />
+            <span className="text-[11px] tabular-nums text-slate-400">{fmtDateTime(h.timestamp)}</span>
+          </div>
+          {h.notes && <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">{h.notes}</p>}
+        </StaggerItem>
+      ))}
+    </StaggerList>
+  );
+}
+
+export const CandidateDetailModal = ({ isOpen, onClose, candidateId, onHiredSuccess, onCandidateDeleted, initialTab = 'assessment' }) => {
+  const { can } = usePermission();
+  const [tab, setTab] = useState(initialTab);
+  useEffect(() => {
+    if (isOpen) setTab(initialTab);
+  }, [isOpen, candidateId, initialTab]);
+  const [dialog, setDialog] = useState(null); // test | result | offer | response | hire | reject | delete | book
+  const [scoreRound, setScoreRound] = useState(null);
+  const [cancelRound, setCancelRound] = useState(null);
+
+  const { data, isLoading, isError, error } = useGetCandidateByIdQuery(candidateId, { skip: !isOpen || !candidateId });
+  const [screen, { isLoading: screening }] = useScreenCandidateMutation();
+  const [move, { isLoading: moving }] = useUpdateCandidateStageMutation();
+  const [triggerCv] = useLazyGetCandidateCvUrlQuery();
+  const [triggerPdf] = useLazyGetOfferPdfUrlQuery();
+  const [openCv, openingCv] = useFileOpener(triggerCv);
+  const [openPdf, downloading] = useFileOpener(triggerPdf);
+
+  const candidate = data?.data?.candidate;
+  const interviews = data?.data?.interviews || [];
+  const closed = candidate && CLOSED.includes(candidate.stage);
+  const close = () => {
+    setTab('assessment');
+    onClose();
+  };
+
+  const runScreen = async () => {
+    try {
+      const res = await screen(candidate._id).unwrap();
+      const kind = engineInfo(res.data).kind;
+      if (kind === 'keyword') toast.warning(res.message || 'The AI did not answer, so this score is a keyword match.');
+      else toast.success(res.message || 'Screened.');
+    } catch (err) {
+      toast.error(err?.data?.message || 'Could not run the screening.');
+    }
+  };
+  const moveTo = async (stage) => {
+    try {
+      await move({ id: candidate._id, stage, notes: `Moved to ${STAGES.find((s) => s.id === stage)?.label}` }).unwrap();
+      toast.success(`${candidate.name} moved to ${STAGES.find((s) => s.id === stage)?.label}.`);
+    } catch (err) {
+      toast.error(err?.data?.message || 'Could not move the candidate.');
+    }
+  };
+
+  const tabs = [
+    { value: 'assessment', label: 'Assessment', icon: Sparkles },
+    { value: 'interviews', label: 'Interviews', icon: Users, count: interviews.length },
+    { value: 'offer', label: 'Test & offer', icon: FileSignature },
+    { value: 'history', label: 'History', icon: History }
+  ];
+
+  return (
+    <>
+      <Dialog
+        open={isOpen && Boolean(candidateId)}
+        onClose={close}
+        icon={UserRound}
+        title={candidate?.name || 'Candidate'}
+        subtitle={
+          candidate ? (
+            <span className="flex flex-wrap items-center gap-2">
+              <span>{candidate.jobId?.title}{candidate.jobId?.departmentId?.name ? ` · ${candidate.jobId.departmentId.name}` : ''}</span>
+              <StagePill stage={candidate.stage} />
+              <span className="text-slate-400">Applied {fmtDate(candidate.createdAt)}</span>
+            </span>
+          ) : null
+        }
+        width="max-w-4xl"
+        footer={
+          candidate && can('recruitment.candidate.stage') && !closed ? (
+            <>
+              <button type="button" className={cn(btn.ghost, 'mr-auto text-rose-600 dark:text-rose-300')} onClick={() => setDialog('delete')}>
+                <Trash2 className="h-4 w-4" /> Remove
+              </button>
+              <label className="sr-only" htmlFor="move-stage">Move to stage</label>
+              <div className="relative">
+                <ArrowRightLeft className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                <select
+                  id="move-stage"
+                  value=""
+                  disabled={moving}
+                  onChange={(e) => e.target.value && moveTo(e.target.value)}
+                  className="h-9 rounded-lg border border-slate-200 bg-white pl-8 pr-8 text-xs font-semibold text-slate-700 dark:border-[#1A3125] dark:bg-[#111D17] dark:text-slate-200 cursor-pointer"
+                >
+                  <option value="">{moving ? 'Moving…' : 'Move to…'}</option>
+                  {MOVABLE.filter((s) => s.id !== candidate.stage).map((s) => (
+                    <option key={s.id} value={s.id}>{s.label}</option>
+                  ))}
+                </select>
+              </div>
+              <button type="button" className={cn(btn.quiet, 'text-rose-600 dark:text-rose-300')} onClick={() => setDialog('reject')}>
+                <XCircle className="h-4 w-4" /> Reject
+              </button>
+            </>
+          ) : null
+        }
+      >
+        {isLoading ? (
+          <div className="space-y-3" aria-busy="true">
+            {[0, 1, 2].map((i) => <div key={i} className="h-20 animate-pulse rounded-xl bg-slate-100 dark:bg-[#1A3125]" />)}
+          </div>
+        ) : isError ? (
+          <p className="text-sm text-rose-600">{error?.data?.message || 'Could not load this candidate.'}</p>
+        ) : candidate ? (
+          <div className="grid gap-6 lg:grid-cols-[15rem_1fr]">
+            <aside className="space-y-4">
+              <div className="flex items-center gap-3">
+                <Avatar name={candidate.name} size="lg" />
+                <ScoreRing score={candidate.aiScore} size={48} />
+              </div>
+              <ul className="space-y-2 text-xs">
+                <li className="flex items-center gap-2 text-slate-600 dark:text-slate-300">
+                  <Mail className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                  <a href={`mailto:${candidate.email}`} className="truncate hover:text-[#00a87a] hover:underline">{candidate.email}</a>
+                </li>
+                <li className="flex items-center gap-2 text-slate-600 dark:text-slate-300">
+                  <Phone className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                  <a href={`tel:${candidate.phone}`} className="hover:text-[#00a87a] hover:underline">{candidate.phone}</a>
+                </li>
+                {candidate.linkedinUrl && (
+                  <li className="flex items-center gap-2">
+                    <Linkedin className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                    <a href={candidate.linkedinUrl} target="_blank" rel="noopener noreferrer" className="truncate text-[#00a87a] hover:underline">LinkedIn</a>
+                  </li>
+                )}
+                {candidate.portfolioUrl && (
+                  <li className="flex items-center gap-2">
+                    <Globe className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                    <a href={candidate.portfolioUrl} target="_blank" rel="noopener noreferrer" className="truncate text-[#00a87a] hover:underline">Portfolio</a>
+                  </li>
+                )}
+              </ul>
+              <button type="button" className={cn(btn.quiet, 'w-full')} onClick={() => openCv(candidate._id)} disabled={openingCv}>
+                <FileText className="h-4 w-4" /> {openingCv ? 'Opening…' : 'Open CV'}
+              </button>
+              <div className="rounded-lg bg-slate-50 px-3 py-2 text-[11px] text-slate-600 dark:bg-[#0A110D] dark:text-slate-300">
+                {candidate.referredBy ? (
+                  <>
+                    <p className="font-semibold text-slate-800 dark:text-slate-100">Referred by {candidate.referredBy.name}</p>
+                    {candidate.referralNotes && <p className="mt-0.5 italic">“{candidate.referralNotes}”</p>}
+                  </>
+                ) : (
+                  <p>Applied through the careers page</p>
+                )}
+              </div>
+            </aside>
+
+            <div className="min-w-0 space-y-5">
+              <div className="overflow-x-auto">
+                <Tabs tabs={tabs} value={tab} onChange={setTab} label="candidate-sections" />
+              </div>
+              {tab === 'assessment' && (
+                <Assessment
+                  candidate={candidate}
+                  canScreen={can('recruitment.candidate.screen')}
+                  onScreen={runScreen}
+                  screening={screening}
+                  onOpenCv={() => openCv(candidate._id)}
+                  openingCv={openingCv}
+                />
+              )}
+              {tab === 'interviews' && (
+                <Interviews candidate={candidate} interviews={interviews} can={can} onBook={() => setDialog('book')} onOpen={setScoreRound} onCancel={setCancelRound} />
+              )}
+              {tab === 'offer' && (
+                <TestAndOffer
+                  candidate={candidate}
+                  can={can}
+                  open={setDialog}
+                  onDownload={() => openPdf({ candidateId: candidate._id }, { download: `Offer_${candidate.name.replace(/[^a-z0-9]+/gi, '_')}.pdf` })}
+                  downloading={downloading}
+                />
+              )}
+              {tab === 'history' && (
+                <div className="space-y-6">
+                  <Section title="Emails to the candidate" icon={Mail}>
+                    <EmailLog entries={candidate.emailLog} />
+                  </Section>
+                  <Section title="Stage history" icon={History}>
+                    <Timeline history={candidate.stageHistory} />
+                  </Section>
+                </div>
+              )}
+            </div>
+          </div>
+        ) : null}
+      </Dialog>
+
+      {candidate && (
+        <>
+          <InterviewScheduleModal isOpen={dialog === 'book'} onClose={() => setDialog(null)} candidate={candidate} interviews={interviews} />
+          <ScorecardModal
+            isOpen={Boolean(scoreRound)}
+            onClose={() => setScoreRound(null)}
+            interview={scoreRound && interviews.find((iv) => iv._id === scoreRound._id)}
+            candidateId={candidate._id}
+            candidateName={candidate.name}
+            canEvaluate={can('recruitment.interview.evaluate')}
+          />
+          <CancelRoundDialog open={Boolean(cancelRound)} onClose={() => setCancelRound(null)} interview={cancelRound} candidateId={candidate._id} />
+          <OfferLetterModal isOpen={dialog === 'offer'} onClose={() => setDialog(null)} candidate={candidate} />
+          <SendTestDialog open={dialog === 'test'} onClose={() => setDialog(null)} candidate={candidate} />
+          <TestResultDialog open={dialog === 'result'} onClose={() => setDialog(null)} candidate={candidate} />
+          <OfferResponseDialog open={dialog === 'response'} onClose={() => setDialog(null)} candidate={candidate} />
+          <HireDialog
+            open={dialog === 'hire'}
+            onClose={() => setDialog(null)}
+            candidate={candidate}
+            onHired={(emp) => {
+              close();
+              onHiredSuccess?.(emp);
+            }}
+          />
+          <RejectDialog open={dialog === 'reject'} onClose={() => setDialog(null)} candidate={candidate} />
+          <DeleteCandidateDialog
+            open={dialog === 'delete'}
+            onClose={() => setDialog(null)}
+            candidate={candidate}
+            onDeleted={(id) => {
+              close();
+              onCandidateDeleted?.(id);
+            }}
+          />
+        </>
+      )}
+    </>
   );
 };
 
 export default CandidateDetailModal;
-

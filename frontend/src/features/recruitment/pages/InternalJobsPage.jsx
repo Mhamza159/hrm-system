@@ -1,541 +1,244 @@
 /**
  * @file InternalJobsPage.jsx
- * @description Internal Job Mobility & Employee Referrals Portal (Module M15 / Row 15.12).
- * 
- * SPECIFICATION:
- * - Module: M15 Recruitment & AI Screening (BUILD-GUIDE Section 24 · Row 15.12)
- * - Design System: Forest & Emerald (#111D17 dark surface, #1A3125 dark border, #00C471 emerald accent).
+ * @description For every employee: the roles the company is hiring for, referring someone, and
+ * following the people you referred. Referrers see progress only, never the assessment.
  */
 
-import React, { useState } from 'react';
-import {
-  Users,
-  Briefcase,
-  Building2,
-  MapPin,
-  Search,
-  Plus,
-  CheckCircle2,
-  Sparkles,
-  ArrowRight,
-  Clock,
-  DollarSign,
-  UserCheck,
-  Award,
-  Filter,
-  Eye,
-  X,
-  FileText,
-  BadgeCheck,
-  Calendar,
-  AlertCircle
-} from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
+import { Megaphone, Handshake, Search, Building2, MapPin, CalendarClock, Users, UserCheck, Loader, Briefcase } from 'lucide-react';
 import { useGetInternalJobsQuery, useGetMyReferralsQuery } from '../recruitmentApi.js';
 import { usePermission } from '../../../hooks/usePermission.js';
+import { RefreshButton } from '../../../components/common/RefreshButton.jsx';
+import { Dialog, Avatar, btn, inputCls, CountUp, StaggerList, StaggerItem } from '../../../components/common/kit.jsx';
+import { cn } from '../../../lib/utils.js';
+import { motionTokens } from '../../../lib/motion.js';
+import { Stat, Empty, Tabs, fmtDate, salaryRange, daysUntil, daysAgo } from '../components/recruitmentParts.jsx';
 import { EmployeeReferralModal } from '../components/EmployeeReferralModal.jsx';
-import { AIScreeningBadge } from '../components/AIScreeningBadge.jsx';
-import { RefreshButton } from '../components/RefreshButton.jsx';
 
-const STAGE_CONFIG = {
-  Applied: { label: 'Applied', bg: 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700' },
-  Shortlisted: { label: 'Shortlisted', bg: 'bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-400 border-blue-200 dark:border-blue-900/40' },
-  Interview: { label: 'Interview', bg: 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 border-amber-200 dark:border-amber-900/40' },
-  Technical_Test: { label: 'Technical Test', bg: 'bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-400 border-purple-200 dark:border-purple-900/40' },
-  Offer: { label: 'Offer Issued', bg: 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border-emerald-200 dark:border-emerald-900/40' },
-  Hired: { label: 'Hired', bg: 'bg-[#00C471]/15 text-[#00C471] border-[#00C471]/30' },
-  Rejected: { label: 'Archived', bg: 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-400 border-rose-200 dark:border-rose-900/40' }
+// What a referrer is told at each stage
+const PROGRESS = [
+  { id: 'Applied', label: 'Received' },
+  { id: 'Shortlisted', label: 'Shortlisted' },
+  { id: 'Interview', label: 'Interviewing' },
+  { id: 'Offer', label: 'Offer' },
+  { id: 'Hired', label: 'Hired' }
+];
+const stepOf = (stage) => {
+  if (stage === 'Technical_Test') return 2;
+  if (stage === 'Hiring_In_Progress') return 3;
+  return Math.max(0, PROGRESS.findIndex((p) => p.id === stage));
 };
+
+function Progress({ stage }) {
+  const reduce = useReducedMotion();
+  const rejected = stage === 'Rejected';
+  const step = rejected ? -1 : stepOf(stage);
+  return (
+    <div className="w-full max-w-sm">
+      <div className="flex items-center gap-1" aria-hidden="true">
+        {PROGRESS.map((p, i) => (
+          <div key={p.id} className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100 dark:bg-[#1A3125]">
+            <motion.div
+              className={cn('h-full w-full origin-left rounded-full', rejected ? 'bg-slate-300 dark:bg-slate-600' : i === PROGRESS.length - 1 ? 'bg-[#00C471]' : 'bg-[#00b894] dark:bg-[#00a888]')}
+              initial={{ scaleX: reduce ? (i <= step ? 1 : 0) : 0 }}
+              animate={{ scaleX: i <= step ? 1 : 0 }}
+              transition={reduce ? { duration: 0 } : { duration: motionTokens.duration.normal, delay: i * 0.08, ease: motionTokens.easing.smooth }}
+            />
+          </div>
+        ))}
+      </div>
+      <p className={cn('mt-1.5 text-xs font-semibold', rejected ? 'text-slate-500' : stage === 'Hired' ? 'text-emerald-700 dark:text-emerald-300' : 'text-slate-800 dark:text-slate-100')}>
+        {rejected ? 'Not taken forward this time' : PROGRESS[step]?.label}
+      </p>
+    </div>
+  );
+}
+
+function JobDetail({ job, onClose, onRefer, canRefer }) {
+  return (
+    <Dialog
+      open={Boolean(job)}
+      onClose={onClose}
+      icon={Briefcase}
+      title={job?.title}
+      subtitle={[job?.departmentId?.name, job?.employmentType, job?.location].filter(Boolean).join(' · ')}
+      width="max-w-2xl"
+      footer={
+        canRefer ? (
+          <>
+            <button type="button" className={btn.quiet} onClick={onClose}>Close</button>
+            <button type="button" className={btn.primary} onClick={() => onRefer(job)}><Handshake className="h-4 w-4" /> Refer someone</button>
+          </>
+        ) : null
+      }
+    >
+      {job && (
+        <div className="space-y-5 text-sm">
+          <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            {[
+              ['Experience', `${job.minExperienceYears || 0}+ years`],
+              ['Closes', job.closingDate ? fmtDate(job.closingDate) : 'Open until filled'],
+              ...(salaryRange(job) ? [['Salary', salaryRange(job)]] : [])
+            ].map(([k, v]) => (
+              <div key={k} className="rounded-lg bg-slate-50 px-3 py-2.5 dark:bg-[#0A110D]">
+                <dt className="text-[11px] text-slate-500 dark:text-slate-400">{k}</dt>
+                <dd className="mt-0.5 text-[13px] font-semibold text-slate-900 dark:text-white">{v}</dd>
+              </div>
+            ))}
+          </dl>
+          <p className="whitespace-pre-line leading-relaxed text-slate-700 dark:text-slate-200">{job.description}</p>
+          {job.responsibilities?.length > 0 && (
+            <section>
+              <h3 className="mb-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100">What they will do</h3>
+              <ul className="list-disc space-y-1 pl-5 text-slate-700 dark:text-slate-200">{job.responsibilities.map((r) => <li key={r}>{r}</li>)}</ul>
+            </section>
+          )}
+          {job.requirements?.length > 0 && (
+            <section>
+              <h3 className="mb-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100">What they need</h3>
+              <ul className="flex flex-wrap gap-1.5">
+                {job.requirements.map((r) => <li key={r} className="rounded-md bg-slate-100 px-2 py-0.5 text-xs text-slate-700 dark:bg-[#1A3125] dark:text-slate-200">{r}</li>)}
+              </ul>
+            </section>
+          )}
+        </div>
+      )}
+    </Dialog>
+  );
+}
 
 export const InternalJobsPage = () => {
   const { can } = usePermission();
-  const [activeTab, setActiveTab] = useState('openings'); // 'openings' | 'my-referrals'
+  const canRefer = can('recruitment.referral.submit');
+  const [tab, setTab] = useState('roles');
   const [search, setSearch] = useState('');
-  const [departmentFilter, setDepartmentFilter] = useState('');
-  const [selectedJobForReferral, setSelectedJobForReferral] = useState(null);
-  const [inspectingJob, setInspectingJob] = useState(null);
+  const [dept, setDept] = useState('');
+  const [viewing, setViewing] = useState(null);
+  const [referring, setReferring] = useState(null); // job | {} for any role
 
-  const {
-    data: jobsRes,
-    isLoading: isLoadingJobs,
-    isFetching: isFetchingJobs,
-    refetch: refetchJobs
-  } = useGetInternalJobsQuery({ search });
-
-  const {
-    data: myRefRes,
-    isLoading: isLoadingReferrals,
-    isFetching: isFetchingReferrals,
-    refetch: refetchReferrals
-  } = useGetMyReferralsQuery();
-
-  const allJobs = jobsRes?.data?.items || [];
-  const myReferrals = myRefRes?.data?.items || [];
-
-  // Filter jobs by department if selected
-  const jobs = allJobs.filter((job) => {
-    if (!departmentFilter) return true;
-    return job.departmentId?._id === departmentFilter || job.departmentId?.name === departmentFilter;
-  });
-
-  // Extract unique departments for filter dropdown
-  const departments = Array.from(
-    new Map(
-      allJobs
-        .filter((j) => j.departmentId)
-        .map((j) => [j.departmentId._id || j.departmentId.name, j.departmentId])
-    ).values()
-  );
-
-  // Stats calculation
-  const totalInternalOpenings = allJobs.length;
-  const totalReferrals = myReferrals.length;
-  const inProgressReferrals = myReferrals.filter(
-    (r) => ['Shortlisted', 'Interview', 'Technical_Test', 'Offer'].includes(r.stage)
-  ).length;
-  const hiredReferrals = myReferrals.filter((r) => r.stage === 'Hired').length;
+  const { data: jobsRes, isLoading, isFetching, refetch } = useGetInternalJobsQuery({ search: search.trim() || undefined, limit: 50 });
+  const { data: refRes, isFetching: refFetching, refetch: refetchRefs } = useGetMyReferralsQuery(undefined, { skip: !canRefer });
+  const jobs = jobsRes?.data?.items || [];
+  const referrals = refRes?.data?.items || [];
+  const departments = useMemo(() => [...new Map(jobs.filter((j) => j.departmentId).map((j) => [j.departmentId._id, j.departmentId.name])).entries()], [jobs]);
+  const shown = dept ? jobs.filter((j) => j.departmentId?._id === dept) : jobs;
+  const inProcess = referrals.filter((r) => !['Hired', 'Rejected'].includes(r.stage)).length;
+  const hired = referrals.filter((r) => r.stage === 'Hired').length;
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <header className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div>
-          <h1 className="text-xl font-bold text-slate-900 dark:text-white flex items-center gap-2.5">
-            <Users className="w-6 h-6 text-[#00C471]" />
-            Internal Mobility & Employee Referrals
+          <h1 className="flex items-center gap-2.5 text-xl font-bold text-slate-900 dark:text-white">
+            <Megaphone className="h-6 w-6 text-[#00C471]" aria-hidden="true" /> Internal jobs and referrals
           </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Explore internal career transitions or refer top talent to open roles across the company
-          </p>
+          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">Know someone who would be good here? Refer them for an open role.</p>
         </div>
-
-        <div className="flex items-center gap-2.5 flex-wrap">
-          <RefreshButton
-            onRefresh={() => {
-              if (activeTab === 'openings') return refetchJobs();
-              return refetchReferrals();
-            }}
-            isFetching={isFetchingJobs || isFetchingReferrals}
-          />
-
-          {can('recruitment.referral.submit') && (
-            <button
-              onClick={() => setSelectedJobForReferral({})}
-              className="px-4 py-2 rounded-xl text-xs font-semibold bg-[#00C471] hover:bg-[#00B065] text-slate-950 transition cursor-pointer flex items-center gap-2 shadow-xs"
-            >
-              <Plus className="w-4 h-4" />
-              Refer a Candidate
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* KPI Stats Strip */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5">
-        <div className="p-4 rounded-2xl bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] flex items-center justify-between">
-          <div>
-            <p className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Internal Openings</p>
-            <p className="text-2xl font-bold font-mono text-slate-900 dark:text-white mt-1">{totalInternalOpenings}</p>
-          </div>
-          <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-[#162820] text-[#00C471] flex items-center justify-center border border-emerald-100 dark:border-[#1A3125]">
-            <Briefcase className="w-5 h-5" />
-          </div>
-        </div>
-
-        <div className="p-4 rounded-2xl bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] flex items-center justify-between">
-          <div>
-            <p className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">My Referrals</p>
-            <p className="text-2xl font-bold font-mono text-slate-900 dark:text-white mt-1">{totalReferrals}</p>
-          </div>
-          <div className="w-10 h-10 rounded-xl bg-blue-50 dark:bg-blue-950/40 text-blue-500 flex items-center justify-center border border-blue-100 dark:border-blue-900/40">
-            <Users className="w-5 h-5" />
-          </div>
-        </div>
-
-        <div className="p-4 rounded-2xl bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] flex items-center justify-between">
-          <div>
-            <p className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">In Evaluation</p>
-            <p className="text-2xl font-bold font-mono text-amber-500 mt-1">{inProgressReferrals}</p>
-          </div>
-          <div className="w-10 h-10 rounded-xl bg-amber-50 dark:bg-amber-950/40 text-amber-500 flex items-center justify-center border border-amber-100 dark:border-amber-900/40">
-            <Clock className="w-5 h-5" />
-          </div>
-        </div>
-
-        <div className="p-4 rounded-2xl bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] flex items-center justify-between">
-          <div>
-            <p className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Hired & Rewarded</p>
-            <p className="text-2xl font-bold font-mono text-[#00C471] mt-1">{hiredReferrals}</p>
-          </div>
-          <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-[#162820] text-[#00C471] flex items-center justify-center border border-emerald-100 dark:border-[#1A3125]">
-            <Award className="w-5 h-5" />
-          </div>
-        </div>
-      </div>
-
-      {/* Tabs & Search Navigation Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 dark:border-[#1A3125] pb-3">
-        {/* Tab Pills */}
         <div className="flex items-center gap-2">
-          <button
-            onClick={() => setActiveTab('openings')}
-            className={`px-4 py-2 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-2 ${
-              activeTab === 'openings'
-                ? 'bg-emerald-50 dark:bg-[#162820] text-emerald-700 dark:text-[#00C471] border border-emerald-200 dark:border-[#1A3125]'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            <Briefcase className="w-3.5 h-3.5" />
-            Open Positions
-            <span className="text-[11px] font-mono px-1.5 py-0.2 rounded-full bg-slate-200 dark:bg-[#111D17] text-slate-700 dark:text-slate-300">
-              {allJobs.length}
-            </span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab('my-referrals')}
-            className={`px-4 py-2 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-2 ${
-              activeTab === 'my-referrals'
-                ? 'bg-emerald-50 dark:bg-[#162820] text-emerald-700 dark:text-[#00C471] border border-emerald-200 dark:border-[#1A3125]'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            <Users className="w-3.5 h-3.5" />
-            My Referrals
-            <span className="text-[11px] font-mono px-1.5 py-0.2 rounded-full bg-slate-200 dark:bg-[#111D17] text-slate-700 dark:text-slate-300">
-              {myReferrals.length}
-            </span>
-          </button>
+          <RefreshButton onRefresh={() => { refetch(); if (canRefer) refetchRefs(); }} isFetching={isFetching || refFetching} />
+          {canRefer && <button type="button" className={btn.primary} onClick={() => setReferring({})}><Handshake className="h-4 w-4" /> Refer someone</button>}
         </div>
+      </header>
 
-        {/* Search and Filters */}
-        {activeTab === 'openings' && (
-          <div className="flex items-center gap-2.5 flex-wrap sm:flex-nowrap">
-            {departments.length > 0 && (
-              <select
-                value={departmentFilter}
-                onChange={(e) => setDepartmentFilter(e.target.value)}
-                className="px-3 py-2 rounded-xl text-xs bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] text-slate-900 dark:text-white focus:outline-hidden focus:border-[#00C471]"
-              >
-                <option value="">All Departments</option>
-                {departments.map((d) => (
-                  <option key={d._id || d.name} value={d._id || d.name}>
-                    {d.name}
-                  </option>
-                ))}
-              </select>
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        <Stat icon={Briefcase} tone="emerald" label="Open roles" value={<CountUp value={jobs.length} />} />
+        {canRefer && (
+          <>
+            <Stat icon={Users} tone="blue" label="People you referred" value={<CountUp value={referrals.length} />} />
+            <Stat icon={Loader} tone="amber" label="Still in process" value={<CountUp value={inProcess} />} />
+            <Stat icon={UserCheck} tone="emerald" label="Hired" value={<CountUp value={hired} />} />
+          </>
+        )}
+      </div>
+
+      <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+        <Tabs
+          label="internal-tabs"
+          value={tab}
+          onChange={setTab}
+          tabs={[
+            { value: 'roles', label: 'Open roles', icon: Briefcase, count: jobs.length },
+            ...(canRefer ? [{ value: 'mine', label: 'My referrals', icon: Handshake, count: referrals.length }] : [])
+          ]}
+        />
+        {tab === 'roles' && (
+          <div className="flex flex-wrap items-center gap-2">
+            {departments.length > 1 && (
+              <>
+                <label className="sr-only" htmlFor="int-dept">Department</label>
+                <select id="int-dept" value={dept} onChange={(e) => setDept(e.target.value)} className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 dark:border-[#1A3125] dark:bg-[#111D17] dark:text-slate-200 cursor-pointer">
+                  <option value="">Every department</option>
+                  {departments.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+                </select>
+              </>
             )}
-
             <div className="relative">
-              <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-              <input
-                type="text"
-                placeholder="Search positions or skills..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                className="pl-9 pr-3 py-2 rounded-xl text-xs bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] text-slate-900 dark:text-white focus:outline-hidden focus:border-[#00C471] w-48 sm:w-64"
-              />
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input type="search" aria-label="Search roles" placeholder="Search roles" value={search} onChange={(e) => setSearch(e.target.value)} className={cn(inputCls, 'h-9 w-56 pl-9 text-xs')} />
             </div>
           </div>
         )}
       </div>
 
-      {/* Tab 1: Open Positions */}
-      {activeTab === 'openings' && (
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {jobs.map((job) => (
-              <div
-                key={job._id}
-                className="p-5 rounded-2xl bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] hover:border-[#00C471]/60 transition shadow-xs flex flex-col justify-between space-y-4 group"
-              >
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[10px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-[#00C471] border border-emerald-200 dark:border-[#1A3125]">
-                      {job.employmentType || 'Full-time'}
-                    </span>
-                    <span className="text-[11px] text-slate-400 flex items-center gap-1 font-mono">
-                      <MapPin className="w-3 h-3 text-slate-400" /> {job.location}
-                    </span>
-                  </div>
-
-                  <div>
-                    <h3 className="font-bold text-slate-900 dark:text-white text-base group-hover:text-[#00C471] transition">
-                      {job.title}
-                    </h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5 mt-1">
-                      <Building2 className="w-3.5 h-3.5 text-slate-400" />
-                      {job.departmentId?.name || 'General Department'}
+      {tab === 'roles' &&
+        (isLoading ? (
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{[0, 1, 2].map((i) => <div key={i} className="h-52 animate-pulse rounded-2xl bg-slate-100 dark:bg-[#1A3125]" />)}</div>
+        ) : shown.length === 0 ? (
+          <Empty icon={Briefcase} title={search || dept ? 'No roles match' : 'No open roles right now'}>{search || dept ? 'Try another search or department.' : 'New roles appear here as soon as HR publishes them.'}</Empty>
+        ) : (
+          <StaggerList className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {shown.map((job) => {
+              const left = daysUntil(job.closingDate);
+              return (
+                <StaggerItem key={job._id} className="flex flex-col rounded-2xl border border-slate-200 bg-white p-5 transition-[border-color,box-shadow] hover:border-[#00C471]/50 hover:shadow-md dark:border-[#1A3125] dark:bg-[#111D17]">
+                  <div className="flex-1 space-y-2.5">
+                    <p className="text-[11px] font-medium text-slate-400">{job.employmentType}</p>
+                    <h3 className="text-[15px] font-bold leading-snug text-slate-900 dark:text-white">{job.title}</h3>
+                    <p className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
+                      <span className="inline-flex items-center gap-1"><Building2 className="h-3.5 w-3.5" />{job.departmentId?.name || '—'}</span>
+                      <span className="inline-flex items-center gap-1"><MapPin className="h-3.5 w-3.5" />{job.location || '—'}</span>
+                    </p>
+                    <p className="line-clamp-3 text-xs leading-relaxed text-slate-600 dark:text-slate-300">{job.description}</p>
+                    <p className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                      <span className="inline-flex items-center gap-1"><CalendarClock className="h-3.5 w-3.5" />{left == null ? 'Open until filled' : left === 0 ? 'Closes today' : `${left} days left`}</span>
+                      {salaryRange(job) && <span className="tabular-nums">{salaryRange(job)}</span>}
                     </p>
                   </div>
+                  <div className="mt-4 flex gap-2 border-t border-slate-100 pt-3 dark:border-[#1A3125]">
+                    <button type="button" className={cn(btn.quiet, 'flex-1')} onClick={() => setViewing(job)}>Details</button>
+                    {canRefer && <button type="button" className={cn(btn.primary, 'flex-1')} onClick={() => setReferring(job)}><Handshake className="h-4 w-4" /> Refer</button>}
+                  </div>
+                </StaggerItem>
+              );
+            })}
+          </StaggerList>
+        ))}
 
-                  <p className="text-xs text-slate-600 dark:text-slate-300 line-clamp-3 leading-relaxed">
-                    {job.description}
-                  </p>
-
-                  {/* Skills badges */}
-                  {job.requirements && job.requirements.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5 pt-1">
-                      {job.requirements.slice(0, 3).map((req, idx) => (
-                        <span
-                          key={idx}
-                          className="text-[10px] px-2 py-0.5 rounded-md bg-slate-100 dark:bg-[#162820] text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-[#1A3125]"
-                        >
-                          {req}
-                        </span>
-                      ))}
-                      {job.requirements.length > 3 && (
-                        <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-[#162820] text-slate-400">
-                          +{job.requirements.length - 3} more
-                        </span>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Compensation pill */}
-                  {job.salaryRange && (job.salaryRange.min || job.salaryRange.max) && (
-                    <div className="flex items-center gap-1.5 text-xs font-mono font-semibold text-emerald-700 dark:text-[#00C471] bg-emerald-50/60 dark:bg-[#162820]/60 px-2.5 py-1 rounded-lg border border-emerald-100 dark:border-[#1A3125]">
-                      <DollarSign className="w-3.5 h-3.5" />
-                      {job.salaryRange.currency || 'USD'} {Number(job.salaryRange.min).toLocaleString()} - {Number(job.salaryRange.max).toLocaleString()}
-                    </div>
-                  )}
+      {tab === 'mine' &&
+        (referrals.length === 0 ? (
+          <Empty icon={Handshake} title="You have not referred anyone yet" action={<button type="button" className={btn.primary} onClick={() => setReferring({})}>Refer someone</button>}>
+            People you refer show up here, with how far they have got.
+          </Empty>
+        ) : (
+          <StaggerList className="divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200 bg-white dark:divide-[#1A3125] dark:border-[#1A3125] dark:bg-[#111D17]">
+            {referrals.map((r) => (
+              <StaggerItem key={r._id} className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center">
+                <div className="flex min-w-0 flex-1 items-center gap-3">
+                  <Avatar name={r.name} size="sm" />
+                  <div className="min-w-0">
+                    <p className="truncate text-[13px] font-semibold text-slate-900 dark:text-white">{r.name}</p>
+                    <p className="truncate text-xs text-slate-500">{r.jobId?.title || 'Role removed'} · referred {daysAgo(r.createdAt)}</p>
+                  </div>
                 </div>
-
-                <div className="pt-3 border-t border-slate-100 dark:border-[#1A3125] flex items-center justify-between gap-2">
-                  <button
-                    onClick={() => setInspectingJob(job)}
-                    className="px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#162820] transition cursor-pointer flex items-center gap-1.5"
-                  >
-                    <Eye className="w-3.5 h-3.5 text-slate-400" />
-                    Details
-                  </button>
-
-                  {can('recruitment.referral.submit') && (
-                    <button
-                      onClick={() => setSelectedJobForReferral(job)}
-                      className="px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-[#00C471] hover:bg-[#00B065] text-slate-950 transition cursor-pointer flex items-center gap-1.5 shadow-xs"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      Refer Candidate
-                    </button>
-                  )}
-                </div>
-              </div>
+                <Progress stage={r.stage} />
+              </StaggerItem>
             ))}
+          </StaggerList>
+        ))}
 
-            {jobs.length === 0 && !isLoadingJobs && (
-              <div className="col-span-full py-16 text-center text-slate-400 bg-white dark:bg-[#111D17] border border-dashed border-slate-200 dark:border-[#1A3125] rounded-2xl">
-                <Briefcase className="w-10 h-10 mx-auto mb-3 opacity-30 text-slate-400" />
-                <h4 className="text-sm font-semibold text-slate-700 dark:text-slate-300">No Open Positions Match Your Search</h4>
-                <p className="text-xs text-slate-400 mt-1">Try clearing your filters or check back later for new internal postings.</p>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Tab 2: My Referrals */}
-      {activeTab === 'my-referrals' && (
-        <div className="bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] rounded-2xl overflow-hidden shadow-xs">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 dark:bg-[#162820] text-slate-500 dark:text-slate-400 font-semibold border-b border-slate-200 dark:border-[#1A3125]">
-                <tr>
-                  <th className="py-3.5 px-4">Candidate Profile</th>
-                  <th className="py-3.5 px-4">Target Position</th>
-                  <th className="py-3.5 px-4">Submitted Date</th>
-                  <th className="py-3.5 px-4">AI Fit Evaluation</th>
-                  <th className="py-3.5 px-4">Pipeline Status</th>
-                  <th className="py-3.5 px-4 text-right">Incentive Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-[#1A3125]">
-                {myReferrals.map((cand) => {
-                  const stageMeta = STAGE_CONFIG[cand.stage] || STAGE_CONFIG.Applied;
-
-                  return (
-                    <tr key={cand._id} className="hover:bg-slate-50/50 dark:hover:bg-[#162820]/40 transition">
-                      <td className="py-3.5 px-4">
-                        <div className="font-bold text-slate-900 dark:text-white text-xs">
-                          {cand.name}
-                        </div>
-                        <div className="text-[11px] text-slate-400 font-normal">
-                          {cand.email} {cand.phone ? `· ${cand.phone}` : ''}
-                        </div>
-                      </td>
-
-                      <td className="py-3.5 px-4">
-                        <div className="font-semibold text-slate-800 dark:text-slate-200">
-                          {cand.jobId?.title || 'Open Position'}
-                        </div>
-                        <div className="text-[11px] text-slate-400">
-                          {cand.jobId?.departmentId?.name || 'Department'}
-                        </div>
-                      </td>
-
-                      <td className="py-3.5 px-4 text-slate-500 dark:text-slate-400 font-mono">
-                        {cand.createdAt ? new Date(cand.createdAt).toLocaleDateString('en-US', {
-                          year: 'numeric',
-                          month: 'short',
-                          day: 'numeric'
-                        }) : '—'}
-                      </td>
-
-                      <td className="py-3.5 px-4">
-                        <AIScreeningBadge
-                          score={cand.aiScore}
-                          reason={cand.aiScreeningReason}
-                          strengths={cand.parsedProfile?.matchingStrengths}
-                          missing={cand.parsedProfile?.missingSkills}
-                        />
-                      </td>
-
-                      <td className="py-3.5 px-4">
-                        <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-semibold border ${stageMeta.bg}`}>
-                          {stageMeta.label}
-                        </span>
-                      </td>
-
-                      <td className="py-3.5 px-4 text-right">
-                        {cand.stage === 'Hired' ? (
-                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#00C471] bg-emerald-50 dark:bg-emerald-950/40 px-2.5 py-1 rounded-lg border border-emerald-200 dark:border-emerald-900/40">
-                            <BadgeCheck className="w-3.5 h-3.5" /> Bonus Eligible ($1,000)
-                          </span>
-                        ) : cand.stage === 'Rejected' ? (
-                          <span className="text-[11px] text-slate-400 italic">Not Awarded</span>
-                        ) : (
-                          <span className="text-[11px] text-amber-500 font-medium">Pending Decision</span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-
-                {myReferrals.length === 0 && !isLoadingReferrals && (
-                  <tr>
-                    <td colSpan={6} className="text-center py-12 text-slate-400">
-                      <Users className="w-8 h-8 mx-auto mb-2 opacity-30 text-slate-400" />
-                      <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">You haven't submitted any candidate referrals yet.</p>
-                      <p className="text-[11px] text-slate-400 mt-0.5">Explore open positions above and refer exceptional talent from your network.</p>
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* Opening Inspection Modal */}
-      {inspectingJob && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/15 backdrop-blur-xs animate-in fade-in duration-150">
-          <div className="bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] w-full max-w-2xl rounded-2xl shadow-2xl p-6 overflow-hidden max-h-[90vh] flex flex-col space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-[#1A3125]">
-              <div>
-                <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-[#00C471]">
-                  {inspectingJob.employmentType || 'Full-time'}
-                </span>
-                <h3 className="font-bold text-slate-900 dark:text-white text-base mt-1">
-                  {inspectingJob.title}
-                </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-2 mt-0.5">
-                  <span>{inspectingJob.departmentId?.name}</span>
-                  <span>·</span>
-                  <span>{inspectingJob.location}</span>
-                </p>
-              </div>
-              <button
-                onClick={() => setInspectingJob(null)}
-                className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-[#162820] cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="space-y-4 overflow-y-auto pr-1 flex-1 text-xs">
-              <div>
-                <h4 className="font-semibold text-slate-900 dark:text-white mb-1.5">Role Overview</h4>
-                <p className="text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-line">
-                  {inspectingJob.description}
-                </p>
-              </div>
-
-              {inspectingJob.requirements && inspectingJob.requirements.length > 0 && (
-                <div>
-                  <h4 className="font-semibold text-slate-900 dark:text-white mb-1.5">Required Skills & Competencies</h4>
-                  <div className="flex flex-wrap gap-1.5">
-                    {inspectingJob.requirements.map((req, i) => (
-                      <span
-                        key={i}
-                        className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-[#162820] text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-[#1A3125]"
-                      >
-                        {req}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {inspectingJob.responsibilities && inspectingJob.responsibilities.length > 0 && (
-                <div>
-                  <h4 className="font-semibold text-slate-900 dark:text-white mb-1.5">Key Responsibilities</h4>
-                  <ul className="list-disc pl-5 space-y-1 text-slate-600 dark:text-slate-300">
-                    {inspectingJob.responsibilities.map((resp, i) => (
-                      <li key={i}>{resp}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              <div className="grid grid-cols-2 gap-3 pt-2">
-                <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#162820] border border-slate-200 dark:border-[#1A3125]">
-                  <p className="text-slate-400 text-[10px]">Minimum Experience</p>
-                  <p className="font-bold text-slate-900 dark:text-white font-mono mt-0.5">
-                    {inspectingJob.minExperienceYears || 0} years
-                  </p>
-                </div>
-
-                {inspectingJob.salaryRange && (inspectingJob.salaryRange.min || inspectingJob.salaryRange.max) && (
-                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#162820] border border-slate-200 dark:border-[#1A3125]">
-                    <p className="text-slate-400 text-[10px]">Salary Compensation</p>
-                    <p className="font-bold text-[#00C471] font-mono mt-0.5">
-                      {inspectingJob.salaryRange.currency || 'USD'} {Number(inspectingJob.salaryRange.min).toLocaleString()} - {Number(inspectingJob.salaryRange.max).toLocaleString()}
-                    </p>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100 dark:border-[#1A3125]">
-              <button
-                onClick={() => setInspectingJob(null)}
-                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#162820] cursor-pointer"
-              >
-                Close
-              </button>
-              {can('recruitment.referral.submit') && (
-                <button
-                  onClick={() => {
-                    const j = inspectingJob;
-                    setInspectingJob(null);
-                    setSelectedJobForReferral(j);
-                  }}
-                  className="px-4 py-2 rounded-xl text-xs font-semibold bg-[#00C471] hover:bg-[#00B065] text-slate-950 transition cursor-pointer flex items-center gap-1.5"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  Refer Candidate for this Role
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Referral Modal */}
-      <EmployeeReferralModal
-        isOpen={Boolean(selectedJobForReferral)}
-        onClose={() => setSelectedJobForReferral(null)}
-        defaultJob={selectedJobForReferral?._id ? selectedJobForReferral : null}
-      />
+      <JobDetail job={viewing} onClose={() => setViewing(null)} canRefer={canRefer} onRefer={(j) => { setViewing(null); setReferring(j); }} />
+      <EmployeeReferralModal isOpen={Boolean(referring)} onClose={() => setReferring(null)} defaultJob={referring?._id ? referring : null} />
     </div>
   );
 };

@@ -80,7 +80,8 @@ const candidateSchema = new mongoose.Schema(
     },
     stage: {
       type: String,
-      enum: ['Applied', 'Shortlisted', 'Interview', 'Technical_Test', 'Offer', 'Hired', 'Rejected'],
+      // Hiring_In_Progress: held for a moment while the employee record is created
+      enum: ['Applied', 'Shortlisted', 'Interview', 'Technical_Test', 'Offer', 'Hiring_In_Progress', 'Hired', 'Rejected'],
       default: 'Applied',
       index: true
     },
@@ -108,8 +109,13 @@ const candidateSchema = new mongoose.Schema(
       executiveSummary: { type: String, default: '' },
       matchingStrengths: { type: [String], default: [] },
       missingSkills: { type: [String], default: [] },
-      aiProvider: { type: String, default: 'Heuristic' }
+      aiProvider: { type: String, default: 'Heuristic' },
+      // Why the LLM did not answer (rate_limited, timeout, not_configured...) when the keyword engine did
+      aiFailure: { type: String, default: '' }
     },
+    // false when no text could be read from the CV (scanned image, empty file): nothing is scored then
+    cvTextReadable: { type: Boolean, default: null },
+    screenedAt: { type: Date, default: null },
     parsingStatus: {
       type: String,
       enum: ['pending', 'processing', 'completed', 'failed'],
@@ -135,7 +141,8 @@ const candidateSchema = new mongoose.Schema(
         default: 'Not_Sent'
       },
       score: { type: Number, default: null },
-      notes: { type: String, trim: true, default: '' }
+      notes: { type: String, trim: true, default: '' },
+      completedAt: { type: Date, default: null }
     },
     offerDetails: {
       baseSalaryPaisa: { type: Number, default: 0 },
@@ -146,8 +153,11 @@ const candidateSchema = new mongoose.Schema(
           amountPaisa: { type: Number, default: 0 }
         }
       ],
+      probationMonths: { type: Number, default: 3 },
       letterUrl: { type: String, default: '' },
       issuedAt: { type: Date, default: null },
+      respondedAt: { type: Date, default: null },
+      responseNotes: { type: String, trim: true, default: '' },
       status: {
         type: String,
         enum: ['Draft', 'Issued', 'Accepted', 'Declined'],
@@ -159,6 +169,22 @@ const candidateSchema = new mongoose.Schema(
       ref: 'Employee',
       default: null,
       index: true
+    },
+    // Every email sent to the candidate and whether it was delivered to the mail provider
+    emailLog: {
+      type: [
+        {
+          _id: false,
+          type: { type: String },
+          subject: { type: String, default: '' },
+          to: { type: String, default: '' },
+          status: { type: String, enum: ['sent', 'failed', 'not_configured'] },
+          provider: { type: String, default: '' },
+          error: { type: String, default: '' },
+          at: { type: Date, default: Date.now }
+        }
+      ],
+      default: []
     },
     hiringEmailSentAt: {
       type: Date,

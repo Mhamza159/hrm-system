@@ -371,12 +371,12 @@ export const ApplyPage = () => {
                 {/* CV File Upload Box */}
                 <div>
                   <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                    Upload Resume / CV (PDF, DOCX up to 5MB) <span className="text-rose-500">*</span>
+                    Upload Resume / CV (PDF, Word or text, up to 5MB) <span className="text-rose-500">*</span>
                   </label>
                   <div className="border-2 border-dashed border-[#1A3125] hover:border-[#00C471]/60 rounded-2xl p-6 text-center bg-[#0B1511] relative cursor-pointer group transition-colors">
                     <input
                       type="file"
-                      accept=".pdf,.doc,.docx"
+                      accept=".pdf,.doc,.docx,.txt"
                       onChange={handleFileChange}
                       required={!file}
                       className="absolute inset-0 opacity-0 w-full h-full cursor-pointer"
@@ -416,8 +416,8 @@ export const ApplyPage = () => {
 
                 {/* Actions */}
                 <div className="pt-4 flex flex-col sm:flex-row items-center justify-between gap-3 border-t border-[#1A3125]">
-                  <span className="text-[11px] text-slate-500 flex items-center gap-1">
-                    <Lock className="w-3 h-3 text-slate-400" /> Automated anti-tampering & TLS security
+                  <span className="text-[11px] text-slate-500 flex items-start gap-1.5 max-w-sm">
+                    <Lock className="w-3 h-3 text-slate-400 mt-0.5 shrink-0" /> Your CV is read by an automated tool that compares it with this role's requirements. People make every hiring decision.
                   </span>
 
                   <button

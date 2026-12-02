@@ -202,7 +202,7 @@ describe('Recruitment & ATS Module Audit & Security Suite', () => {
 
       expect(res.status).toBe(200);
       expect(res.headers['content-type']).toContain('application/pdf');
-      expect(res.headers['content-disposition']).toContain('Audit_Candidate_Curriculum_Vitae.pdf');
+      expect(res.headers['content-disposition']).toContain('Audit_Candidate_Application_Summary.pdf');
       expect(res.body.length).toBeGreaterThan(500); // Binary PDF content
     });
 

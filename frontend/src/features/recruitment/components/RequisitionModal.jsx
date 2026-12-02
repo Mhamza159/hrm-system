@@ -1,287 +1,139 @@
 /**
  * @file RequisitionModal.jsx
- * @description Headcount Requisition Creation Modal for Department Managers (Module M15 / Row 15.1).
- * 
- * SPECIFICATION:
- * - Module: M15 Recruitment & AI Screening (BUILD-GUIDE Section 24 · Row 15.1)
- * - Design System: Forest & Emerald (#111D17 dark surface, #1A3125 dark border, #00C471 emerald accent).
+ * @description Ask for headcount. A manager with a department grant asks for their own department;
+ * the approver sees the justification, salary band and skills, and approval drafts the opening.
  */
 
-import React, { useState } from 'react';
-import { X, UserPlus, AlertCircle, Building2, Briefcase, DollarSign, FileText, CheckCircle2 } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { UserPlus } from 'lucide-react';
+import { toast } from 'sonner';
 import { useCreateRequisitionMutation } from '../recruitmentApi.js';
 import { useGetDepartmentsQuery, useGetDesignationsQuery } from '../../departments/departmentsApi.js';
-import { toast } from 'sonner';
+import { useGetMyProfileQuery } from '../../employees/employeesApi.js';
+import { usePermission } from '../../../hooks/usePermission.js';
+import { Dialog, Field, btn, inputCls, textareaCls } from '../../../components/common/kit.jsx';
+import { ChipsInput, EMPLOYMENT_TYPES } from './recruitmentParts.jsx';
 
 export const RequisitionModal = ({ isOpen, onClose }) => {
-  const [departmentId, setDepartmentId] = useState('');
-  const [designationId, setDesignationId] = useState('');
-  const [openingsCount, setOpeningsCount] = useState(1);
-  const [employmentType, setEmploymentType] = useState('Full-time');
-  const [minExperienceYears, setMinExperienceYears] = useState(2);
-  const [minSalaryPkr, setMinSalaryPkr] = useState('');
-  const [maxSalaryPkr, setMaxSalaryPkr] = useState('');
-  const [justification, setJustification] = useState('');
-  const [skillsInput, setSkillsInput] = useState('');
-  const [errorMsg, setErrorMsg] = useState('');
-
-  const { data: deptRes } = useGetDepartmentsQuery({ limit: 100 });
-  const { data: desigRes } = useGetDesignationsQuery({ limit: 100 });
+  const { canScope } = usePermission();
+  const companyWide = canScope('recruitment.requisition.create', 'all');
+  const { data: me } = useGetMyProfileQuery(undefined, { skip: !isOpen || companyWide });
+  const myDept = String(me?.data?.departmentId?._id || me?.data?.departmentId || '');
+  const [f, setF] = useState({});
+  const [error, setError] = useState('');
+  const { data: deptRes } = useGetDepartmentsQuery({ limit: 100 }, { skip: !isOpen });
+  const { data: desRes } = useGetDesignationsQuery({ limit: 200 }, { skip: !isOpen });
   const [createRequisition, { isLoading }] = useCreateRequisitionMutation();
 
-  const departments = deptRes?.data?.items || deptRes?.data || [];
-  const designations = desigRes?.data?.items || desigRes?.data || [];
+  const allDepts = deptRes?.data?.items || deptRes?.data || [];
+  // A department grant: only the requester's own department is offered
+  const departments = companyWide ? allDepts : allDepts.filter((d) => myDept && String(d._id) === myDept);
 
-  if (!isOpen) return null;
+  useEffect(() => {
+    if (!isOpen) return;
+    setF({ departmentId: '', designationId: '', openingsCount: 1, employmentType: 'Full-time', minExperienceYears: 1, minSalary: '', maxSalary: '', justification: '', requiredSkills: [] });
+    setError('');
+  }, [isOpen]);
+  useEffect(() => {
+    if (isOpen && !companyWide && departments.length === 1 && !f.departmentId) setF((s) => ({ ...s, departmentId: departments[0]._id }));
+  }, [isOpen, companyWide, departments, f.departmentId]);
 
-  const handleSubmit = async (e) => {
+  const designations = useMemo(() => {
+    const all = desRes?.data?.items || desRes?.data || [];
+    return f.departmentId ? all.filter((d) => !d.departmentId || String(d.departmentId?._id || d.departmentId) === String(f.departmentId)) : [];
+  }, [desRes, f.departmentId]);
+  const set = (k) => (v) => setF((s) => ({ ...s, [k]: v?.target ? v.target.value : v }));
+
+  const submit = async (e) => {
     e.preventDefault();
-    setErrorMsg('');
-
-    if (!departmentId || !designationId) {
-      setErrorMsg('Please select both department and target designation.');
-      return;
-    }
-
-    const minSal = Number(minSalaryPkr);
-    const maxSal = Number(maxSalaryPkr);
-
-    if (isNaN(minSal) || isNaN(maxSal) || minSal <= 0 || maxSal <= 0) {
-      setErrorMsg('Please enter valid positive salary amounts.');
-      return;
-    }
-
-    if (maxSal < minSal) {
-      setErrorMsg('Maximum salary cannot be less than minimum salary.');
-      return;
-    }
-
-    if (!justification.trim() || justification.trim().length < 5) {
-      setErrorMsg('Please provide a meaningful justification for this headcount request.');
-      return;
-    }
-
-    const requiredSkills = skillsInput
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
-
+    const min = Number(f.minSalary);
+    const max = Number(f.maxSalary);
+    if (!f.departmentId || !f.designationId) return setError('Choose the department and designation.');
+    if (!(min > 0) || !(max > 0)) return setError('Enter the monthly salary band.');
+    if (max < min) return setError('The top of the band is below the bottom.');
+    if (f.justification.trim().length < 5) return setError('Explain why this headcount is needed.');
     try {
       await createRequisition({
-        departmentId,
-        designationId,
-        openingsCount: Number(openingsCount),
-        employmentType,
-        minExperienceYears: Number(minExperienceYears),
-        minSalaryPaisa: Math.round(minSal * 100),
-        maxSalaryPaisa: Math.round(maxSal * 100),
-        justification: justification.trim(),
-        requiredSkills
+        departmentId: f.departmentId,
+        designationId: f.designationId,
+        openingsCount: Number(f.openingsCount) || 1,
+        employmentType: f.employmentType,
+        minExperienceYears: Number(f.minExperienceYears) || 0,
+        minSalaryPaisa: Math.round(min * 100),
+        maxSalaryPaisa: Math.round(max * 100),
+        justification: f.justification.trim(),
+        requiredSkills: f.requiredSkills
       }).unwrap();
-
-      toast.success('Job requisition submitted successfully for executive approval.');
+      toast.success('Request sent for approval. HR and the approver have been notified.');
       onClose();
     } catch (err) {
-      setErrorMsg(err?.data?.message || err?.message || 'Failed to submit requisition.');
+      setError(err?.data?.errors?.[0]?.message || err?.data?.message || 'Could not send the request.');
     }
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/15 backdrop-blur-xs animate-in fade-in duration-150">
-      <div className="bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] w-full max-w-lg rounded-2xl shadow-2xl p-6 overflow-hidden max-h-[90vh] flex flex-col">
-        {/* Header */}
-        <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-[#1A3125]">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-[#162820] text-emerald-600 dark:text-[#00C471] flex items-center justify-center border border-emerald-100 dark:border-[#1A3125]">
-              <UserPlus className="w-5 h-5 text-[#00C471]" />
-            </div>
-            <div>
-              <h3 className="font-semibold text-slate-900 dark:text-white text-sm">Request Headcount Requisition</h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Submit departmental position request for Super Admin authorization
-              </p>
-            </div>
-          </div>
-          <button
-            onClick={onClose}
-            className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-[#162820] cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
+    <Dialog
+      open={isOpen}
+      onClose={onClose}
+      busy={isLoading}
+      icon={UserPlus}
+      title="Request headcount"
+      subtitle="Once approved, a draft opening is created from this request."
+      width="max-w-2xl"
+      footer={
+        <>
+          <button type="button" className={btn.quiet} onClick={onClose} disabled={isLoading}>Cancel</button>
+          <button type="submit" form="req-form" className={btn.primary} disabled={isLoading}>{isLoading ? 'Sending…' : 'Send for approval'}</button>
+        </>
+      }
+    >
+      <form id="req-form" onSubmit={submit} className="space-y-5">
+        {error && <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">{error}</p>}
+        {!companyWide && me && departments.length === 0 && allDepts.length > 0 && (
+          <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+            Your profile has no department, so you cannot request headcount. Ask HR to set it.
+          </p>
+        )}
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Department" htmlFor="req-dept" hint={!companyWide ? 'Your department' : undefined}>
+            <select id="req-dept" className={inputCls} value={f.departmentId || ''} disabled={!companyWide} onChange={(e) => setF((s) => ({ ...s, departmentId: e.target.value, designationId: '' }))}>
+              <option value="">Choose…</option>
+              {departments.map((d) => <option key={d._id} value={d._id}>{d.name}</option>)}
+            </select>
+          </Field>
+          <Field label="Designation" htmlFor="req-des">
+            <select id="req-des" className={inputCls} value={f.designationId || ''} onChange={set('designationId')} disabled={!f.departmentId}>
+              <option value="">{f.departmentId ? 'Choose…' : 'Choose a department first'}</option>
+              {designations.map((d) => <option key={d._id} value={d._id}>{d.title}</option>)}
+            </select>
+          </Field>
+          <Field label="People needed" htmlFor="req-count">
+            <input id="req-count" type="number" min="1" max="50" className={inputCls} value={f.openingsCount ?? 1} onChange={set('openingsCount')} />
+          </Field>
+          <Field label="Type" htmlFor="req-type">
+            <select id="req-type" className={inputCls} value={f.employmentType || 'Full-time'} onChange={set('employmentType')}>
+              {EMPLOYMENT_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+            </select>
+          </Field>
+          <Field label="Salary from (PKR / month)" htmlFor="req-min">
+            <input id="req-min" type="number" min="1" className={inputCls} value={f.minSalary ?? ''} onChange={set('minSalary')} />
+          </Field>
+          <Field label="Salary to (PKR / month)" htmlFor="req-max">
+            <input id="req-max" type="number" min="1" className={inputCls} value={f.maxSalary ?? ''} onChange={set('maxSalary')} />
+          </Field>
+          <Field label="Minimum experience (years)" htmlFor="req-exp">
+            <input id="req-exp" type="number" min="0" max="40" step="0.5" className={inputCls} value={f.minExperienceYears ?? 0} onChange={set('minExperienceYears')} />
+          </Field>
         </div>
-
-        <form onSubmit={handleSubmit} className="mt-4 space-y-4 overflow-y-auto pr-1 flex-1">
-          {errorMsg && (
-            <div className="p-3 text-xs bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/50 text-rose-600 dark:text-rose-400 rounded-xl flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>{errorMsg}</span>
-            </div>
-          )}
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                Department <span className="text-rose-500">*</span>
-              </label>
-              <select
-                value={departmentId}
-                onChange={(e) => setDepartmentId(e.target.value)}
-                required
-                className="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-[#162820] border border-slate-200 dark:border-[#1A3125] text-slate-900 dark:text-white focus:outline-hidden focus:border-[#00C471]"
-              >
-                <option value="">-- Choose department --</option>
-                {departments.map((dept) => (
-                  <option key={dept._id} value={dept._id}>
-                    {dept.name} ({dept.code})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                Target Designation <span className="text-rose-500">*</span>
-              </label>
-              <select
-                value={designationId}
-                onChange={(e) => setDesignationId(e.target.value)}
-                required
-                className="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-[#162820] border border-slate-200 dark:border-[#1A3125] text-slate-900 dark:text-white focus:outline-hidden focus:border-[#00C471]"
-              >
-                <option value="">-- Choose designation --</option>
-                {designations.map((desig) => (
-                  <option key={desig._id} value={desig._id}>
-                    {desig.title} {desig.grade ? `(${desig.grade})` : ''}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-3 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                Openings Count
-              </label>
-              <input
-                type="number"
-                min="1"
-                max="50"
-                value={openingsCount}
-                onChange={(e) => setOpeningsCount(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-[#162820] border border-slate-200 dark:border-[#1A3125] text-slate-900 dark:text-white focus:outline-hidden focus:border-[#00C471]"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                Employment Type
-              </label>
-              <select
-                value={employmentType}
-                onChange={(e) => setEmploymentType(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-[#162820] border border-slate-200 dark:border-[#1A3125] text-slate-900 dark:text-white focus:outline-hidden focus:border-[#00C471]"
-              >
-                <option value="Full-time">Full-time</option>
-                <option value="Part-time">Part-time</option>
-                <option value="Contract">Contract</option>
-                <option value="Remote">Remote</option>
-                <option value="Internship">Internship</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                Min Exp (Years)
-              </label>
-              <input
-                type="number"
-                min="0"
-                max="30"
-                value={minExperienceYears}
-                onChange={(e) => setMinExperienceYears(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-[#162820] border border-slate-200 dark:border-[#1A3125] text-slate-900 dark:text-white focus:outline-hidden focus:border-[#00C471]"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                Min Salary (PKR / mo) <span className="text-rose-500">*</span>
-              </label>
-              <input
-                type="number"
-                placeholder="e.g. 150000"
-                value={minSalaryPkr}
-                onChange={(e) => setMinSalaryPkr(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-[#162820] border border-slate-200 dark:border-[#1A3125] text-slate-900 dark:text-white focus:outline-hidden focus:border-[#00C471]"
-                required
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                Max Salary (PKR / mo) <span className="text-rose-500">*</span>
-              </label>
-              <input
-                type="number"
-                placeholder="e.g. 250000"
-                value={maxSalaryPkr}
-                onChange={(e) => setMaxSalaryPkr(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-[#162820] border border-slate-200 dark:border-[#1A3125] text-slate-900 dark:text-white focus:outline-hidden focus:border-[#00C471]"
-                required
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-              Required Skills (comma-separated)
-            </label>
-            <input
-              type="text"
-              placeholder="e.g. React, Node.js, TypeScript, Tailwind, MongoDB"
-              value={skillsInput}
-              onChange={(e) => setSkillsInput(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-[#162820] border border-slate-200 dark:border-[#1A3125] text-slate-900 dark:text-white focus:outline-hidden focus:border-[#00C471]"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-              Business Justification <span className="text-rose-500">*</span>
-            </label>
-            <textarea
-              rows={3}
-              placeholder="Explain why this position is required, project deliverable alignment, or workload scaling..."
-              value={justification}
-              onChange={(e) => setJustification(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-[#162820] border border-slate-200 dark:border-[#1A3125] text-slate-900 dark:text-white focus:outline-hidden focus:border-[#00C471]"
-              required
-            />
-          </div>
-
-          <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-100 dark:border-[#1A3125]">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#162820] cursor-pointer"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={isLoading}
-              className="px-4 py-2 rounded-xl text-xs font-semibold bg-[#00C471] hover:bg-[#00B065] text-slate-950 font-medium transition cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
-            >
-              <CheckCircle2 className="w-4 h-4" />
-              {isLoading ? 'Submitting...' : 'Submit Requisition'}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+        <Field label="Skills the person needs" htmlFor="req-skills" optional hint="These become the opening's requirements, which the AI scores applicants against.">
+          <ChipsInput id="req-skills" value={f.requiredSkills || []} onChange={set('requiredSkills')} placeholder="Type and press Enter" />
+        </Field>
+        <Field label="Why is this needed?" htmlFor="req-why">
+          <textarea id="req-why" rows={3} className={textareaCls} value={f.justification || ''} onChange={set('justification')} placeholder="For example: replacing a leaver, a new client project starting in March" />
+        </Field>
+      </form>
+    </Dialog>
   );
 };
 
+export default RequisitionModal;

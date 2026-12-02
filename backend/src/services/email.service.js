@@ -59,7 +59,7 @@ class EmailService {
       this.transporter = {
         sendMail: async (options) => {
           console.log(`📧 [MOCK EMAIL] To: ${options.to} | Subject: ${options.subject}`);
-          return { messageId: `mock-${Date.now()}` };
+          return { messageId: `mock-${Date.now()}`, simulated: true };
         }
       };
     }
@@ -87,7 +87,7 @@ class EmailService {
     return this.settingsTransport.transporter;
   }
 
-  async sendViaBrevo({ apiKey, sender, to, subject, html, text }) {
+  async sendViaBrevo({ apiKey, sender, to, subject, html, text, attachments }) {
     try {
       const response = await fetch('https://api.brevo.com/v3/smtp/email', {
         method: 'POST',
@@ -97,7 +97,8 @@ class EmailService {
           to: Array.isArray(to) ? to.map((e) => ({ email: e })) : [{ email: to }],
           subject,
           htmlContent: html,
-          textContent: text
+          textContent: text,
+          ...(attachments?.length ? { attachment: attachments.map((a) => ({ name: a.filename, content: Buffer.from(a.content).toString('base64') })) } : {})
         })
       });
       const data = await response.json();
@@ -111,12 +112,15 @@ class EmailService {
     }
   }
 
-  async sendViaResend({ apiKey, from, to, subject, html, text }) {
+  async sendViaResend({ apiKey, from, to, subject, html, text, attachments }) {
     try {
       const response = await fetch('https://api.resend.com/emails', {
         method: 'POST',
         headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ from, to: Array.isArray(to) ? to : [to], subject, html, text })
+        body: JSON.stringify({
+          from, to: Array.isArray(to) ? to : [to], subject, html, text,
+          ...(attachments?.length ? { attachments: attachments.map((a) => ({ filename: a.filename, content: Buffer.from(a.content).toString('base64') })) } : {})
+        })
       });
       const data = await response.json();
       if (response.ok && data.id) {
@@ -129,10 +133,13 @@ class EmailService {
     }
   }
 
-  async sendViaSmtp({ transporter, from, to, subject, html, text }) {
+  async sendViaSmtp({ transporter, from, to, subject, html, text, attachments }) {
     try {
-      const info = await transporter.sendMail({ from, to, subject, html, text });
-      return { success: true, messageId: info.messageId, provider: 'smtp' };
+      const info = await transporter.sendMail({ from, to, subject, html, text, ...(attachments?.length ? { attachments } : {}) });
+      // The development logger only prints the message: flagged so callers can tell it was not delivered
+      return info.simulated
+        ? { success: true, simulated: true, messageId: info.messageId, provider: 'none' }
+        : { success: true, messageId: info.messageId, provider: 'smtp' };
     } catch (error) {
       console.error('Email sending failed:', error.message);
       return { success: false, error: error.message, provider: 'smtp' };
@@ -150,8 +157,8 @@ class EmailService {
    * @param {string} [options.text] - Plaintext fallback
    * @returns {Promise<{ success: boolean, messageId?: string, error?: string, provider?: string }>}
    */
-  async sendMail({ to, subject, html, text }) {
-    const msg = { to, subject, html, text: text || html.replace(/<[^>]+>/g, '') };
+  async sendMail({ to, subject, html, text, attachments }) {
+    const msg = { to, subject, html, text: text || String(html || '').replace(/<[^>]+>/g, ''), attachments };
 
     // 1. Owner-configured provider (Settings)
     const cfg = (await getDeliveryConfig().catch(() => ({})))?.email || {};

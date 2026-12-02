@@ -112,6 +112,9 @@ export function Choice({ name, value, onChange, options, columns = 2 }) {
 
 /* ----------------------------------------------------------------- dialog */
 
+/** Dialogs currently open, oldest first */
+const openDialogs = [];
+
 /** Modal shell: animates in and out (AnimatePresence), closes on Escape or backdrop, returns focus. */
 export function Dialog(props) {
   return <AnimatePresence>{props.open && <DialogPanel {...props} />}</AnimatePresence>;
@@ -125,12 +128,16 @@ function DialogPanel({ onClose, title, subtitle, icon: Icon, width = 'max-w-lg',
   const latest = useRef({ onClose, busy });
   latest.current = { onClose, busy };
   useEffect(() => {
-    const onKey = (e) => e.key === 'Escape' && !latest.current.busy && latest.current.onClose();
+    const me = Symbol('dialog');
+    openDialogs.push(me);
+    // Escape closes only the top dialog when one opens another (a confirm over a detail view)
+    const onKey = (e) => e.key === 'Escape' && openDialogs[openDialogs.length - 1] === me && !latest.current.busy && latest.current.onClose();
     window.addEventListener('keydown', onKey);
     const prev = document.activeElement;
     panel.current?.focus();
     return () => {
       window.removeEventListener('keydown', onKey);
+      openDialogs.splice(openDialogs.indexOf(me), 1);
       prev?.focus?.();
     };
   }, []);

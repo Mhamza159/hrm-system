@@ -132,12 +132,17 @@ export const extractTextFromBuffer = async (
       format = 'txt';
       extractedText = normalizeDocumentText(buffer.toString('utf8'));
     } else {
-      // Legacy .doc or unsupported format: attempt best-effort UTF-8 extraction
+      // Legacy .doc or unknown binary: only kept below if it turns out to be readable text
       format = ext ? ext.replace('.', '') : 'binary';
-      extractedText = normalizeDocumentText(buffer.toString('utf8'));
     }
   } catch (err) {
     logger.warn(`[DocumentParser] Failed to extract text from ${format} (${originalname}):`, err.message);
+  }
+
+  // A file that failed to parse may still be plain text under a wrong extension; binary is never sent on
+  if (!extractedText || extractedText.length < 25) {
+    const plain = readablePlainText(buffer);
+    if (plain) extractedText = plain;
   }
 
   // If extraction succeeded and has meaningful content
@@ -156,6 +161,17 @@ export const extractTextFromBuffer = async (
     format,
     isExtracted: false
   };
+};
+
+/**
+ * The buffer as text when at least 90% of it is printable (letters, digits, punctuation, Urdu),
+ * else ''. Keeps binary .doc / image PDFs from reaching the AI as garbage.
+ */
+export const readablePlainText = (buffer) => {
+  const raw = buffer.toString('utf8').replace(/^%PDF-\d\.\d\s*/, '');
+  if (raw.length < 40) return '';
+  const printable = (raw.match(/[\p{L}\p{N}\p{P}\p{Zs}\n\t+$<=>^`|~]/gu) || []).length;
+  return printable / raw.length >= 0.9 ? normalizeDocumentText(raw) : '';
 };
 
 /**

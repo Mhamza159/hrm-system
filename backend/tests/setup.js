@@ -35,7 +35,10 @@ mongoose.connect = (uri, ...args) => originalConnect(forceTestDbUri(uri, expect.
 // Pre-set the delivery keys to empty: dotenv never overrides existing vars, so the services fall back
 // to their built-in mock transports. (No app imports here — importing app modules in a setup file
 // would bind them before a test file's vi.mock() and silently defeat those mocks.)
-for (const key of ['SMTP_HOST', 'SMTP_USER', 'SMTP_PASS', 'BREVO_API_KEY', 'RESEND_API_KEY', 'WHATSAPP_TOKEN', 'WHATSAPP_PHONE_ID']) {
+// Same for the AI providers: tests must not spend real Gemini/OpenAI quota or depend on a live model.
+// Tests that exercise the providers set fake keys and mock fetch themselves.
+for (const key of ['SMTP_HOST', 'SMTP_USER', 'SMTP_PASS', 'BREVO_API_KEY', 'RESEND_API_KEY', 'WHATSAPP_TOKEN', 'WHATSAPP_PHONE_ID',
+  'GEMINI_API_KEY', 'OPENAI_API_KEY']) {
   process.env[key] = '';
 }
 

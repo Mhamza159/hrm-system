@@ -112,7 +112,8 @@ export const updateCandidateStageSchema = z.object({
   }),
   body: z.object({
     stage: z.enum(['Applied', 'Shortlisted', 'Interview', 'Technical_Test', 'Offer', 'Hired', 'Rejected']),
-    notes: z.string().trim().optional().default('')
+    notes: z.string().trim().optional().default(''),
+    notifyCandidate: z.boolean().optional()
   })
 });
 
@@ -182,7 +183,8 @@ export const hireCandidateSchema = z.object({
   body: z.object({
     joiningDate: z.string().datetime().or(z.string().regex(/^\d{4}-\d{2}-\d{2}/)).optional(),
     initialSalaryPaisa: z.number().int().min(100).optional(),
-    managerId: objectIdSchema.optional()
+    managerId: objectIdSchema.optional(),
+    cnic: z.string().trim().regex(/^\d{5}-\d{7}-\d$/, 'CNIC must match XXXXX-XXXXXXX-X').optional().or(z.literal(''))
   }).optional().default({})
 });
 
@@ -199,3 +201,31 @@ export const submitReferralSchema = z.object({
   })
 });
 
+
+// Cancel a scheduled interview
+export const cancelInterviewSchema = z.object({
+  params: z.object({ id: objectIdSchema }),
+  body: z.object({ reason: z.string().trim().max(300).optional().default('') }).optional().default({})
+});
+
+// Outcome of a technical test that was sent
+export const technicalTestResultSchema = z.object({
+  params: z.object({ id: objectIdSchema }),
+  body: z.object({
+    status: z.enum(['Completed', 'Waived']),
+    score: z.number().int().min(0).max(100).optional(),
+    notes: z.string().trim().max(1000).optional().default('')
+  }).refine((b) => b.status !== 'Completed' || typeof b.score === 'number', {
+    message: 'Enter the score the candidate got (0-100)',
+    path: ['score']
+  })
+});
+
+// Candidate's answer to an issued offer
+export const offerResponseSchema = z.object({
+  params: z.object({ id: objectIdSchema }),
+  body: z.object({
+    decision: z.enum(['Accepted', 'Declined']),
+    notes: z.string().trim().max(500).optional().default('')
+  })
+});
