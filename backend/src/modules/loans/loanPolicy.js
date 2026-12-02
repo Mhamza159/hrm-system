@@ -8,9 +8,11 @@
  */
 
 import { ApiError } from '../../utils/ApiError.js';
-import { SalaryStructure } from '../../models/salaryStructure.model.js';
+import { findSalaryInEffect } from '../payroll/payrollCycle.js';
 import { Employee } from '../../models/employee.model.js';
 import { Loan } from '../../models/loan.model.js';
+import { PayrollRun } from '../../models/payrollRun.model.js';
+import { currentYearMonth, shiftMonth } from './loanRecovery.js';
 
 /**
  * Calculates borrowing limits and eligibility for an employee
@@ -20,7 +22,8 @@ import { Loan } from '../../models/loan.model.js';
 export async function calculateBorrowingLimits(employeeId) {
   const [employee, salaryStructure, activeLoans] = await Promise.all([
     Employee.findById(employeeId).lean(),
-    SalaryStructure.findOne({ employeeId, status: 'active', isDeleted: false }).lean(),
+    // Salary in effect today, not a future-dated revision that is already "active"
+    findSalaryInEffect(employeeId),
     Loan.find({
       employeeId,
       status: {
@@ -45,6 +48,10 @@ export async function calculateBorrowingLimits(employeeId) {
 
   const basicSalary = salaryStructure?.basicSalary || 0;
   const grossSalary = salaryStructure?.grossSalary || 0;
+  const firstDeductionMonth = await firstOpenPayrollMonth();
+
+  // Someone leaving or suspended could not repay through future payroll
+  const exitBlocked = { Notice: 'You are serving your notice period, so new loans and advances are not available.', Suspended: 'Your employment is suspended, so new loans and advances are not available.' }[employee.status];
 
   // Policy caps: Advance up to 1x Gross Salary; Loan up to 2x Basic Salary
   const maxAdvancePaisa = grossSalary;
@@ -76,9 +83,26 @@ export async function calculateBorrowingLimits(employeeId) {
     hasActiveAdvance: activeAdvanceCount > 0,
     hasActiveLoan: activeLoanCount > 0,
     totalOutstandingBalance,
-    canApplyAdvance: activeAdvanceCount === 0 && grossSalary > 0 && !isProbation,
-    canApplyLoan: activeLoanCount === 0 && basicSalary > 0 && !isProbation
+    firstDeductionMonth,
+    blockedReason: exitBlocked || (isProbation ? 'Employees on probation are not eligible for company loans or salary advances.' : grossSalary <= 0 ? 'No salary structure is in effect for you yet. Ask HR to set it up.' : null),
+    canApplyAdvance: activeAdvanceCount === 0 && grossSalary > 0 && !isProbation && !exitBlocked,
+    canApplyLoan: activeLoanCount === 0 && basicSalary > 0 && !isProbation && !exitBlocked
   };
+}
+
+/**
+ * The earliest month whose payroll has not been released yet: deductions cannot start before it,
+ * or the installment would fall in a month that is already paid and never be recovered.
+ */
+export async function firstOpenPayrollMonth() {
+  const latest = await PayrollRun.findOne({ status: { $in: ['approved', 'paid'] }, isDeleted: { $ne: true } })
+    .sort({ year: -1, month: -1 })
+    .select('year month')
+    .lean();
+  const now = currentYearMonth();
+  if (!latest) return now;
+  const after = shiftMonth(`${latest.year}-${String(latest.month).padStart(2, '0')}`, 1);
+  return after > now ? after : now;
 }
 
 /**
@@ -87,8 +111,22 @@ export async function calculateBorrowingLimits(employeeId) {
  * @param {Object} loanData 
  * @returns {Promise<Object>}
  */
-export async function validateLoanPolicy(employeeId, { type, amount, repaymentTenureMonths }) {
+export async function validateLoanPolicy(employeeId, { type, amount, repaymentTenureMonths, effectiveStartMonth }) {
   const limits = await calculateBorrowingLimits(employeeId);
+
+  if (['Notice', 'Suspended'].includes(limits.employmentStatus)) {
+    throw new ApiError(422, limits.blockedReason);
+  }
+
+  if (effectiveStartMonth) {
+    const latest = shiftMonth(limits.firstDeductionMonth, 6);
+    if (effectiveStartMonth < limits.firstDeductionMonth) {
+      throw new ApiError(422, `Deductions can start from ${limits.firstDeductionMonth} at the earliest; earlier payroll is already released.`);
+    }
+    if (effectiveStartMonth > latest) {
+      throw new ApiError(422, `Deductions must start by ${latest}.`);
+    }
+  }
 
   if (limits.isProbation) {
     throw new ApiError(422, 'Employees on probation are not eligible for company loans or salary advances');

@@ -1,381 +1,217 @@
 /**
  * @file LoanApplyModal.jsx
- * @description Dialog for submitting Loan or Salary Advance applications with live calculation and eligibility validation.
- * 
- * SPECIFICATION & THEME:
- * - Module: M10 Loans & Advances (BUILD-GUIDE Section 15 · Rows 10.1 & 10.2)
- * - Invariant: User enters amount in PKR; converted to integer paisa (* 100) before sending.
- * - Forest & Emerald Theme: Emerald accents, accessible contrast, 100% dark mode compatible.
- * - Systemic UI State 9 (FormField inline instructions) & State 8 (Draft Recovery).
+ * @description Apply for a salary advance or a loan: live limit, monthly deduction, share of salary,
+ * when it is paid off, and a month-by-month preview. Amounts are typed in PKR and sent in paisa.
+ * The form keeps a draft while it is open and restores it next time.
  */
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
-import { X, DollarSign, Calendar, AlertCircle, ShieldCheck, CheckCircle2, Info } from 'lucide-react';
+import { AlertCircle, CalendarClock, HandCoins, Landmark, Wallet } from 'lucide-react';
 import { useApplyLoanMutation, useGetLoanEligibilityQuery } from '../loansApi.js';
-import { cn } from '../../../lib/utils.js';
-import { FormField } from '../../../components/common/FormField.jsx';
 import { loadFormDraft, clearFormDraft, saveFormDraft } from '../../../lib/draftStorage.js';
 import { useAuth } from '../../../hooks/useAuth.js';
+import { cn } from '../../../lib/utils.js';
+import { Dialog, Field, Choice, InstallmentStrip, btn, inputCls, textareaCls, pkr, amt, monthName, addMonths, thisMonth } from './loanParts.jsx';
+
+const DRAFT = 'loan_apply_modal';
+const TENURES = { advance: [1, 2, 3], loan: Array.from({ length: 24 }, (_, i) => i + 1) };
 
 export function LoanApplyModal({ isOpen, onClose }) {
   const { user } = useAuth();
-  const [type, setType] = useState('advance');
-  const [amountPkr, setAmountPkr] = useState('');
-  const [tenure, setTenure] = useState(1);
-  const [reason, setReason] = useState('');
-  const [errors, setErrors] = useState({});
-
-  // Default start month to next month 'YYYY-MM'
-  const nextMonthStr = useMemo(() => {
-    const d = new Date();
-    d.setMonth(d.getMonth() + 1);
-    const yr = d.getFullYear();
-    const mo = String(d.getMonth() + 1).padStart(2, '0');
-    return `${yr}-${mo}`;
-  }, []);
-
-  const [effectiveStartMonth, setEffectiveStartMonth] = useState(nextMonthStr);
-
-  const { data: eligibilityRes, isLoading: isLoadingEligibility } = useGetLoanEligibilityQuery(undefined, {
-    skip: !isOpen
-  });
-  const eligibility = eligibilityRes?.data;
-
+  const uid = user?.id || user?._id;
+  const { data: eligibilityRes, isLoading: loadingLimits } = useGetLoanEligibilityQuery(undefined, { skip: !isOpen });
+  const e = eligibilityRes?.data;
   const [applyLoan, { isLoading: isSubmitting }] = useApplyLoanMutation();
 
-  // Load draft if available when opened
+  const firstMonth = e?.firstDeductionMonth || addMonths(thisMonth(), 1);
+  const lastMonth = addMonths(firstMonth, 6);
+  const [form, setForm] = useState({ type: 'advance', amountPkr: '', tenure: 1, effectiveStartMonth: '', reason: '' });
+  const [touched, setTouched] = useState(false);
+
+  // Restore a saved draft when opened
   useEffect(() => {
     if (!isOpen) return;
-    const draft = loadFormDraft('loan_apply_modal', user?.id || user?._id);
-    if (draft?.data) {
-      if (draft.data.type) setType(draft.data.type);
-      if (draft.data.amountPkr) setAmountPkr(draft.data.amountPkr);
-      if (draft.data.tenure) setTenure(Number(draft.data.tenure));
-      if (draft.data.reason) setReason(draft.data.reason);
-      if (draft.data.effectiveStartMonth) setEffectiveStartMonth(draft.data.effectiveStartMonth);
-      toast.info('Restored unsaved loan application draft.', { duration: 3000 });
+    setTouched(false);
+    const draft = loadFormDraft(DRAFT, uid)?.data;
+    if (draft) {
+      setForm((f) => ({ ...f, ...draft, tenure: Number(draft.tenure) || f.tenure }));
+      toast.info('Your unsent application was restored.', { duration: 3000 });
+    } else {
+      setForm({ type: 'advance', amountPkr: '', tenure: 1, effectiveStartMonth: '', reason: '' });
     }
-  }, [isOpen, user]);
+  }, [isOpen, uid]);
 
-  // Reset or adjust tenure constraints when type changes
+  // Keep the draft while typing
   useEffect(() => {
-    if (type === 'advance') {
-      if (tenure > 3) setTenure(3);
-    }
-  }, [type, tenure]);
+    if (isOpen && (form.amountPkr || form.reason)) saveFormDraft(DRAFT, form, uid);
+  }, [isOpen, form, uid]);
 
-  if (!isOpen) return null;
+  const start = form.effectiveStartMonth && form.effectiveStartMonth >= firstMonth && form.effectiveStartMonth <= lastMonth ? form.effectiveStartMonth : firstMonth;
+  const limitPaisa = form.type === 'advance' ? e?.advanceMaxPaisa || 0 : e?.loanMaxPaisa || 0;
+  const amountPaisa = Math.round((parseFloat(form.amountPkr) || 0) * 100);
+  const sameTypeOpen = form.type === 'advance' ? e?.hasActiveAdvance : e?.hasActiveLoan;
+  const blocked = e?.blockedReason || (sameTypeOpen ? `You already have an open ${form.type === 'advance' ? 'salary advance' : 'loan'}. One of each can run at a time.` : null);
 
-  // Active limit calculation
-  const advanceLimitPkr = eligibility ? eligibility.advanceMaxPaisa / 100 : 0;
-  const loanLimitPkr = eligibility ? eligibility.loanMaxPaisa / 100 : 0;
-  const currentLimitPkr = type === 'advance' ? advanceLimitPkr : loanLimitPkr;
+  const installment = form.tenure > 0 ? Math.floor(amountPaisa / form.tenure) : 0;
+  const share = e?.grossSalary ? Math.round((installment / e.grossSalary) * 100) : null;
+  const preview = useMemo(
+    () =>
+      amountPaisa > 0
+        ? Array.from({ length: form.tenure }, (_, i) => ({ installmentNumber: i + 1, dueMonth: addMonths(start, i), amount: i === 0 ? amountPaisa - installment * (form.tenure - 1) : installment, status: 'pending' }))
+        : [],
+    [amountPaisa, form.tenure, start, installment]
+  );
 
-  const numericAmount = parseFloat(amountPkr) || 0;
-  const isOverLimit = currentLimitPkr <= 0 ? numericAmount > 0 : numericAmount > currentLimitPkr;
-  const hasActiveOfSameType = eligibility
-    ? type === 'advance'
-      ? eligibility.hasActiveAdvance
-      : eligibility.hasActiveLoan
-    : false;
-
-  const isProbation = eligibility?.isProbation || false;
-  const cannotApply = isProbation || hasActiveOfSameType || currentLimitPkr <= 0;
-
-  // Live monthly installment calculation (in PKR)
-  const monthlyInstallmentPkr = tenure > 0 && numericAmount > 0
-    ? Math.round((numericAmount / tenure) * 100) / 100
-    : 0;
-
-  const validateForm = () => {
-    const newErrors = {};
-
-    if (numericAmount <= 0) {
-      newErrors.amount = 'Amount must be greater than 0 PKR.';
-    } else if (currentLimitPkr <= 0) {
-      newErrors.amount = 'Your allowable borrowing limit is PKR 0. Ensure your salary structure is configured.';
-    } else if (isOverLimit) {
-      newErrors.amount = `Exceeds your maximum allowable limit of PKR ${currentLimitPkr.toLocaleString()}.`;
-    }
-
-    if (!reason.trim() || reason.trim().length < 5) {
-      newErrors.reason = 'Justification is too brief (at least 5 characters required).';
-    }
-
-    setErrors(newErrors);
-    return Object.keys(newErrors).length === 0;
+  const errors = {
+    amount: amountPaisa <= 0 ? 'Enter the amount you need.' : amountPaisa > limitPaisa ? `Your limit for this is ${pkr(limitPaisa)}.` : null,
+    reason: form.reason.trim().length < 5 ? 'Say briefly what it is for (at least 5 characters).' : null
   };
+  const valid = !blocked && !errors.amount && !errors.reason;
+  const set = (k) => (v) => setForm((f) => ({ ...f, [k]: v }));
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-
-    if (cannotApply) {
-      toast.error('You are currently ineligible for this borrowing type.');
-      return;
-    }
-
-    if (!validateForm()) {
-      return;
-    }
-
+  const close = () => onClose?.();
+  const submit = async (ev) => {
+    ev.preventDefault();
+    setTouched(true);
+    if (!valid) return;
     try {
-      const amountInPaisa = Math.round(numericAmount * 100);
-      await applyLoan({
-        type,
-        amount: amountInPaisa,
-        repaymentTenureMonths: Number(tenure),
-        effectiveStartMonth,
-        reason: reason.trim()
-      }).unwrap();
-
-      clearFormDraft('loan_apply_modal', user?.id || user?._id);
-
-      toast.success(
-        type === 'advance'
-          ? 'Salary advance application submitted successfully'
-          : 'Loan application submitted successfully'
-      );
+      await applyLoan({ type: form.type, amount: amountPaisa, repaymentTenureMonths: Number(form.tenure), effectiveStartMonth: start, reason: form.reason.trim() }).unwrap();
+      clearFormDraft(DRAFT, uid);
+      toast.success(form.type === 'advance' ? 'Salary advance requested' : 'Loan requested', { description: 'You will be notified at each step of the review.' });
+      close();
     } catch (err) {
-      toast.error(err?.data?.message || err?.message || 'Failed to submit borrowing request');
-      return;
-    }
-
-    // Safely invoke onClose outside the API catch block
-    try {
-      if (typeof onClose === 'function') {
-        onClose();
-      }
-    } catch (closeErr) {
-      console.error('Error during apply modal close callback:', closeErr);
+      toast.error(err?.data?.message || 'Your request could not be sent. Try again.');
     }
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/15 backdrop-blur-xs animate-in fade-in duration-200">
-      <div
-        className="w-full max-w-lg bg-white dark:bg-[#111D17] rounded-2xl shadow-2xl border border-slate-200 dark:border-[#1A3125] overflow-hidden transform transition-all"
-        role="dialog"
-        aria-modal="true"
-      >
-        {/* Modal Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 dark:border-[#1A3125] bg-slate-50/70 dark:bg-[#0E1A14]">
-          <div className="flex items-center space-x-2.5">
-            <div className="p-2 bg-emerald-100 dark:bg-[#00C471]/15 text-[#00C471] rounded-xl">
-              <DollarSign className="w-5 h-5" />
-            </div>
-            <div>
-              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                Apply for Borrowing
-              </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Submit a request for an emergency salary advance or term loan.
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-lg hover:bg-slate-100 dark:hover:bg-[#1A3125] transition-colors cursor-pointer"
-          >
-            <X className="w-5 h-5" />
+    <Dialog
+      open={isOpen}
+      onClose={close}
+      busy={isSubmitting}
+      icon={HandCoins}
+      width="max-w-2xl"
+      title="Apply for borrowing"
+      subtitle="Repaid from your salary in equal monthly deductions. No interest is charged."
+      footer={
+        <>
+          <button type="button" className={btn.quiet} onClick={close} disabled={isSubmitting}>
+            Cancel
           </button>
-        </div>
-
-        {/* Modal Body */}
-        <form onSubmit={handleSubmit} className="p-6 space-y-4">
-          {/* Eligibility Banner / Guard Warning */}
-          {cannotApply && (
-            <div className="p-3.5 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/50 rounded-xl text-xs text-rose-800 dark:text-rose-300 flex items-start space-x-2.5">
-              <AlertCircle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
-              <div>
-                <p className="font-semibold">Borrowing Restricted</p>
-                <p className="mt-0.5">
-                  {isProbation
-                    ? 'Staff members on probation are ineligible for company loans or salary advances.'
-                    : currentLimitPkr <= 0
-                    ? 'Your allowable borrowing ceiling is PKR 0. Please verify your salary structure with HR.'
-                    : `You already have an active or pending ${type}. Multiple concurrent borrowings of the same type are not permitted.`}
-                </p>
-              </div>
-            </div>
+          <button type="submit" form="loan-apply-form" className={btn.primary} disabled={isSubmitting || loadingLimits || Boolean(blocked)}>
+            {isSubmitting ? 'Sending…' : 'Send request'}
+          </button>
+        </>
+      }
+    >
+      <form id="loan-apply-form" onSubmit={submit} className="grid gap-6 md:grid-cols-[1fr_15rem]" noValidate>
+        <div className="space-y-5">
+          {blocked && (
+            <p className="flex gap-2.5 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200" role="alert">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              {blocked}
+            </p>
           )}
 
-          {/* Borrowing Type Selector */}
-          <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-              Borrowing Category
-            </label>
-            <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 dark:bg-[#0A110D] rounded-xl border border-slate-200/80 dark:border-[#1A3125]">
-              <button
-                type="button"
-                onClick={() => setType('advance')}
-                className={cn(
-                  'py-2 px-3 text-xs font-medium rounded-lg transition-all cursor-pointer',
-                  type === 'advance'
-                    ? 'bg-white dark:bg-[#111D17] text-[#00C471] shadow-xs font-semibold'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                )}
-              >
-                Salary Advance (1–3 mo)
-              </button>
-              <button
-                type="button"
-                onClick={() => setType('loan')}
-                className={cn(
-                  'py-2 px-3 text-xs font-medium rounded-lg transition-all cursor-pointer',
-                  type === 'loan'
-                    ? 'bg-white dark:bg-[#111D17] text-[#00C471] shadow-xs font-semibold'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                )}
-              >
-                Employee Loan (1–24 mo)
-              </button>
-            </div>
-          </div>
+          <Field label="What do you need?">
+            <Choice
+              name="loan-type"
+              value={form.type}
+              onChange={(v) => setForm((f) => ({ ...f, type: v, tenure: v === 'advance' ? Math.min(f.tenure, 3) : f.tenure }))}
+              options={[
+                { value: 'advance', label: 'Salary advance', description: `Up to ${pkr(e?.advanceMaxPaisa)}, repaid in 1 to 3 months`, icon: Wallet },
+                { value: 'loan', label: 'Loan', description: `Up to ${pkr(e?.loanMaxPaisa)}, repaid in up to 24 months`, icon: Landmark }
+              ]}
+            />
+          </Field>
 
-          {/* Amount Input with FormField (State 9) */}
-          <FormField
-            id="loan-amount"
-            label="Principal Amount (PKR)"
-            required
-            error={errors.amount}
-            instruction={`Enter a positive amount up to your ceiling of PKR ${currentLimitPkr.toLocaleString()}.`}
-            helperText={currentLimitPkr > 0 ? `Max limit: PKR ${currentLimitPkr.toLocaleString()}` : undefined}
-          >
-            <div className="relative rounded-xl shadow-xs">
-              <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-400 text-xs font-semibold">
-                PKR
-              </span>
+          <Field label="Amount" htmlFor="loan-amount" error={touched && errors.amount} hint={limitPaisa ? `You can borrow up to ${pkr(limitPaisa)}.` : undefined}>
+            <div className="relative">
+              <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-xs font-semibold text-slate-400">PKR</span>
               <input
                 id="loan-amount"
                 type="number"
-                name="amountPkr"
-                min="100"
+                inputMode="decimal"
+                min="1"
                 step="100"
-                value={amountPkr}
-                onChange={(e) => {
-                  setAmountPkr(e.target.value);
-                  if (errors.amount) setErrors((prev) => ({ ...prev, amount: null }));
-                }}
-                placeholder="e.g. 50000"
-                required
-                className={cn(
-                  'w-full pl-12 pr-4 py-2 bg-slate-50 dark:bg-[#0A110D] border border-slate-200 dark:border-[#1A3125] rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-[#00C471]/20 focus:border-[#00C471] transition-all text-slate-900 dark:text-slate-100 tabular-nums',
-                  errors.amount && 'border-rose-500'
-                )}
+                value={form.amountPkr}
+                onChange={(ev) => set('amountPkr')(ev.target.value)}
+                placeholder="50,000"
+                className={cn(inputCls, 'pl-12 text-base font-semibold tabular-nums')}
+                aria-invalid={touched && Boolean(errors.amount)}
               />
             </div>
-          </FormField>
+            {limitPaisa > 0 && (
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {[25, 50, 100].map((p) => (
+                  <button key={p} type="button" className={btn.ghost} onClick={() => set('amountPkr')(String(Math.floor((limitPaisa * p) / 100 / 100)))}>
+                    {p === 100 ? 'Full limit' : `${p}%`}
+                  </button>
+                ))}
+              </div>
+            )}
+          </Field>
 
-          {/* Tenure and Start Month Grid */}
-          <div className="grid grid-cols-2 gap-3">
-            <FormField
-              id="loan-tenure"
-              label="Tenure (Months)"
-              required
-            >
-              <select
-                id="loan-tenure"
-                name="tenure"
-                value={tenure}
-                onChange={(e) => setTenure(Number(e.target.value))}
-                className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-[#0A110D] border border-slate-200 dark:border-[#1A3125] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#00C471]/20 focus:border-[#00C471] text-slate-900 dark:text-slate-100 cursor-pointer"
-              >
-                {type === 'advance' ? (
-                  <>
-                    <option value={1}>1 Month (Lump sum next salary)</option>
-                    <option value={2}>2 Months</option>
-                    <option value={3}>3 Months</option>
-                  </>
-                ) : (
-                  Array.from({ length: 24 }, (_, i) => i + 1).map((m) => (
-                    <option key={m} value={m}>
-                      {m} {m === 1 ? 'Month' : 'Months'}
-                    </option>
-                  ))
-                )}
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Repay over" htmlFor="loan-tenure">
+              <select id="loan-tenure" value={form.tenure} onChange={(ev) => set('tenure')(Number(ev.target.value))} className={cn(inputCls, 'cursor-pointer')}>
+                {TENURES[form.type].map((m) => (
+                  <option key={m} value={m}>
+                    {m} month{m === 1 ? '' : 's'}
+                  </option>
+                ))}
               </select>
-            </FormField>
-
-            <FormField
-              id="loan-start-month"
-              label="First Deduction Month"
-              required
-            >
-              <input
-                id="loan-start-month"
-                type="month"
-                name="effectiveStartMonth"
-                value={effectiveStartMonth}
-                onChange={(e) => setEffectiveStartMonth(e.target.value)}
-                required
-                className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-[#0A110D] border border-slate-200 dark:border-[#1A3125] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#00C471]/20 focus:border-[#00C471] text-slate-900 dark:text-slate-100"
-              />
-            </FormField>
+            </Field>
+            <Field label="First deduction" htmlFor="loan-start" hint={`Earliest ${monthName(firstMonth)}`}>
+              <input id="loan-start" type="month" min={firstMonth} max={lastMonth} value={start} onChange={(ev) => set('effectiveStartMonth')(ev.target.value)} className={inputCls} />
+            </Field>
           </div>
 
-          {/* Monthly Deduction Calculation Pill */}
-          {numericAmount > 0 && (
-            <div className="p-3 bg-slate-50 dark:bg-[#0A110D] border border-slate-200/80 dark:border-[#1A3125] rounded-xl flex items-center justify-between text-xs">
-              <span className="text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
-                <Info className="w-3.5 h-3.5 text-slate-400" />
-                Estimated Monthly Deduction:
-              </span>
-              <span className="font-bold text-slate-900 dark:text-slate-100 tabular-nums">
-                PKR {monthlyInstallmentPkr.toLocaleString()} / mo
-              </span>
+          <Field label="What is it for?" htmlFor="loan-reason" error={touched && errors.reason} hint={`${form.reason.length}/500. Reviewers see this.`}>
+            <textarea id="loan-reason" rows={3} maxLength={500} value={form.reason} onChange={(ev) => set('reason')(ev.target.value)} placeholder="e.g. Hospital bill for my father's surgery" className={textareaCls} />
+          </Field>
+        </div>
+
+        {/* What it means for your pay */}
+        <aside className="space-y-4 rounded-xl bg-slate-50 p-4 dark:bg-[#0A110D] md:self-start" aria-live="polite">
+          <div>
+            <p className="text-xs text-slate-500 dark:text-slate-400">Deducted each month</p>
+            <p className="mt-1 text-2xl font-bold tabular-nums text-slate-900 dark:text-white">{installment ? pkr(installment) : 'PKR —'}</p>
+            {share !== null && installment > 0 && (
+              <p className={cn('mt-1 text-xs', share > 40 ? 'text-amber-700 dark:text-amber-300' : 'text-slate-500 dark:text-slate-400')}>
+                {share}% of your gross salary{share > 40 ? ', a large share of your pay' : ''}
+              </p>
+            )}
+          </div>
+          <dl className="space-y-2 text-xs">
+            <div className="flex justify-between gap-3">
+              <dt className="text-slate-500 dark:text-slate-400">Starts</dt>
+              <dd className="font-semibold text-slate-900 dark:text-white">{monthName(start, 'long')}</dd>
+            </div>
+            <div className="flex justify-between gap-3">
+              <dt className="text-slate-500 dark:text-slate-400">Paid off</dt>
+              <dd className="font-semibold text-slate-900 dark:text-white">{monthName(addMonths(start, form.tenure - 1), 'long')}</dd>
+            </div>
+            <div className="flex justify-between gap-3">
+              <dt className="text-slate-500 dark:text-slate-400">You repay</dt>
+              <dd className="font-semibold tabular-nums text-slate-900 dark:text-white">{amountPaisa ? `PKR ${amt(amountPaisa)}` : '—'}</dd>
+            </div>
+          </dl>
+          {preview.length > 0 && (
+            <div className="border-t border-slate-200 pt-3 dark:border-[#1A3125]">
+              <p className="mb-2 flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+                <CalendarClock className="h-3.5 w-3.5" /> {form.tenure} deduction{form.tenure === 1 ? '' : 's'}
+              </p>
+              <InstallmentStrip schedule={preview} height="h-2" />
             </div>
           )}
-
-          {/* Reason / Justification with FormField */}
-          <FormField
-            id="loan-reason"
-            label="Reason / Justification"
-            required
-            error={errors.reason}
-            instruction="Please write a clear justification of at least 5 characters."
-          >
-            <textarea
-              id="loan-reason"
-              name="reason"
-              rows={3}
-              value={reason}
-              onChange={(e) => {
-                setReason(e.target.value);
-                if (errors.reason) setErrors((prev) => ({ ...prev, reason: null }));
-              }}
-              placeholder="Provide a clear explanation for this advance or loan request..."
-              maxLength={500}
-              required
-              className="w-full px-3.5 py-2 text-xs bg-slate-50 dark:bg-[#0A110D] border border-slate-200 dark:border-[#1A3125] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#00C471]/20 focus:border-[#00C471] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 resize-none"
-            />
-          </FormField>
-          <div className="flex justify-end text-[10px] text-slate-400 -mt-2">
-            {reason.length}/500
-          </div>
-
-          {/* Action Buttons */}
-          <div className="flex items-center justify-end space-x-3 pt-3 border-t border-slate-100 dark:border-[#1A3125]">
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={isSubmitting}
-              className="px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#1A3125] rounded-xl transition-colors cursor-pointer"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={isSubmitting || cannotApply || isOverLimit || numericAmount <= 0}
-              className="px-5 py-2 text-xs font-semibold text-white bg-[#00C471] hover:bg-[#00ad64] disabled:opacity-50 disabled:cursor-not-allowed rounded-xl shadow-xs transition-all flex items-center gap-1.5 cursor-pointer"
-            >
-              {isSubmitting ? 'Submitting...' : 'Submit Request'}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+          <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+            Your manager, then HR, then final approval review it. If approval comes after the first deduction month, deductions start with the next open payroll.
+          </p>
+        </aside>
+      </form>
+    </Dialog>
   );
 }
 

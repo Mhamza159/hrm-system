@@ -134,9 +134,9 @@ export function Sidebar({ isOpen = false, onClose }) {
       icon: BadgeDollarSign,
       children: [
         { name: 'My Payslips', path: '/payroll/my-payslips', excludeSuperAdmin: true },
-        { name: 'Payroll Overview', path: '/payroll', permission: 'payroll.manage' },
+        // One entry: /payroll only redirected here, so two links opened the same page
+        { name: 'Payroll Overview', path: '/payroll/runs', permission: 'payroll.manage' },
         { name: 'Salary Structures', path: '/payroll/salary-structures', permission: 'payroll.manage' },
-        { name: 'Payroll Runs', path: '/payroll/runs', permission: 'payroll.manage' },
         { name: 'Exit Settlements', path: '/payroll/settlement', permission: 'payroll.manage' },
         { name: 'Payroll Reports', path: '/payroll/reports', permission: 'payroll.manage', hrOnly: true }
       ]

@@ -37,6 +37,11 @@ import { Employee } from '../src/models/employee.model.js';
 import { SalaryStructure } from '../src/models/salaryStructure.model.js';
 import { Loan } from '../src/models/loan.model.js';
 
+// Deductions cannot start in a month whose payroll is already released; use months ahead of today
+const ym = (n) => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
+const START = ym(1);
+const NEXT = ym(2);
+
 describe('Module M10 — Security Hardening & Threat Verification Suite', () => {
   let superAdminToken, hrManagerToken, deptManagerToken, employeeToken, peerEmployeeToken, crossDeptManagerToken;
   let superAdminUser, hrManagerUser, deptManagerUser, employeeUser, peerUser, crossDeptManagerUser;
@@ -311,7 +316,7 @@ describe('Module M10 — Security Hardening & Threat Verification Suite', () => 
           type: 'loan',
           amount: -500000,
           repaymentTenureMonths: 6,
-          effectiveStartMonth: '2025-04',
+          effectiveStartMonth: START,
           reason: 'Negative amount exploit attempt'
         });
       expect(res.status).toBe(400);
@@ -325,7 +330,7 @@ describe('Module M10 — Security Hardening & Threat Verification Suite', () => 
           type: 'loan',
           amount: 50000.75,
           repaymentTenureMonths: 6,
-          effectiveStartMonth: '2025-04',
+          effectiveStartMonth: START,
           reason: 'Fractional paisa overflow attempt'
         });
       expect(res.status).toBe(400);
@@ -339,7 +344,7 @@ describe('Module M10 — Security Hardening & Threat Verification Suite', () => 
           type: 'loan',
           amount: 1000000,
           repaymentTenureMonths: 36,
-          effectiveStartMonth: '2025-04',
+          effectiveStartMonth: START,
           reason: 'Exceeding 24-month tenure policy'
         });
       expect(res.status).toBe(400);
@@ -354,7 +359,7 @@ describe('Module M10 — Security Hardening & Threat Verification Suite', () => 
           type: 'loan',
           amount: 20000000,
           repaymentTenureMonths: 12,
-          effectiveStartMonth: '2025-04',
+          effectiveStartMonth: START,
           reason: 'Attempting to bypass 2x basic salary borrowing limit'
         });
       expect(res.status).toBe(422);
@@ -374,7 +379,7 @@ describe('Module M10 — Security Hardening & Threat Verification Suite', () => 
           type: 'advance',
           amount: 5000000, // PKR 50,000 (well within 120,000 gross cap)
           repaymentTenureMonths: 1,
-          effectiveStartMonth: '2025-04',
+          effectiveStartMonth: START,
           reason: '<script>alert("XSS")</script>Medical assistance emergency <img src=x onerror=alert(1)>'
         });
 
@@ -419,7 +424,7 @@ describe('Module M10 — Security Hardening & Threat Verification Suite', () => 
             type: 'advance',
             amount: 3000000,
             repaymentTenureMonths: 1,
-            effectiveStartMonth: '2025-05',
+            effectiveStartMonth: START,
             reason: 'Concurrent request attempt 1'
           }),
         request(app)
@@ -429,7 +434,7 @@ describe('Module M10 — Security Hardening & Threat Verification Suite', () => 
             type: 'advance',
             amount: 3000000,
             repaymentTenureMonths: 1,
-            effectiveStartMonth: '2025-05',
+            effectiveStartMonth: START,
             reason: 'Concurrent request attempt 2'
           })
       ]);
@@ -454,7 +459,7 @@ describe('Module M10 — Security Hardening & Threat Verification Suite', () => 
           type: 'loan',
           amount: 5000000,
           repaymentTenureMonths: 6,
-          effectiveStartMonth: '2025-04',
+          effectiveStartMonth: START,
           reason: 'Manager personal expense'
         });
       expect(res.status).toBe(201);

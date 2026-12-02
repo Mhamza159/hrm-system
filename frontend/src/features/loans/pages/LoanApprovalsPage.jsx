@@ -1,304 +1,217 @@
 /**
  * @file LoanApprovalsPage.jsx
- * @description Multi-Tier Borrowing Approval Queue for Department Managers, HR, and Super Admin.
- *
- * SPECIFICATION:
- * - Module: M10 Loans & Advances (BUILD-GUIDE Section 15 · Row 10.3)
- * - Layer: Frontend Feature Page
- * - Theme: Forest & Emerald Design System (DESIGN.md / docs/UI-REFERENCE.md)
+ * @description The review queue for managers, HR and final approvers. "Waiting on you" is decided by
+ * the server per loan, so the queue matches exactly what the reviewer can act on.
  */
 
-import React, { useState } from 'react';
-import { CheckCircle2, XCircle, Clock, Filter, ShieldCheck, ChevronRight } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
+import { ChevronRight, Gavel, Search, ShieldCheck } from 'lucide-react';
 import { PageHeader } from '../../../components/common/PageHeader.jsx';
-import { StatusBadge } from '../../../components/common/StatusBadge.jsx';
 import { ScreenSkeleton } from '../../../components/common/ScreenSkeleton.jsx';
 import { RefreshButton } from '../../../components/common/RefreshButton.jsx';
+import { cn } from '../../../lib/utils.js';
+import { springs } from '../../../lib/motion.js';
 import { useGetLoansQuery } from '../loansApi.js';
-import { useAuth } from '../../../hooks/useAuth.js';
-import { usePermission } from '../../../hooks/usePermission.js';
-import { formatDate } from '../../../lib/formatters.js';
 import { LoanDecisionModal } from '../components/LoanDecisionModal.jsx';
 import { LoanScheduleDrawer } from '../components/LoanScheduleDrawer.jsx';
-
-const PENDING_STATUSES = ['pending_recommendation', 'pending_hr', 'pending_admin'];
+import {
+  Avatar,
+  LoanStatus,
+  TypeTag,
+  ReviewPath,
+  Progress,
+  CountUp,
+  StaggerList,
+  StaggerItem,
+  PENDING,
+  btn,
+  cardCls,
+  inputCls,
+  pkr,
+  compact,
+  day,
+  personName
+} from '../components/loanParts.jsx';
 
 const TABS = [
-  { key: 'pending_me', label: 'Pending my action', icon: Clock },
-  { key: 'all_pending', label: 'All in-flight', icon: Filter },
-  { key: 'approved', label: 'Active / Disbursed', icon: CheckCircle2 },
-  { key: 'rejected', label: 'Declined', icon: XCircle }
+  { key: 'mine', label: 'Waiting on you', test: (l) => l.awaitingYou },
+  { key: 'review', label: 'All in review', test: (l) => PENDING.includes(l.status) },
+  { key: 'active', label: 'Repaying', test: (l) => ['approved', 'active'].includes(l.status) },
+  { key: 'closed', label: 'Repaid', test: (l) => l.status === 'closed' },
+  { key: 'stopped', label: 'Declined or withdrawn', test: (l) => ['rejected', 'cancelled'].includes(l.status) }
 ];
 
-// Shared column template so the header and every row line up exactly.
-const COLS = 'lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1.25fr)_minmax(0,0.9fr)_minmax(0,1fr)_minmax(0,1.1fr)_7.5rem]';
-
-const pkr = (paisa) => `PKR ${((Number(paisa) || 0) / 100).toLocaleString('en-PK')}`;
-
-// Helper to detect if loan applicant holds HR Manager role
-const isLoanFromHR = (loan) => {
-  const roles = loan?.employeeId?.userId?.roles || [];
-  return roles.some((r) => (r?.name || r) === 'HR Manager');
-};
-
-const borrowerName = (emp) =>
-  emp?.name || emp?.user?.name || emp?.userId?.name || `${emp?.firstName || ''} ${emp?.lastName || ''}`.trim() || 'Employee';
-
-const initials = (name = '') =>
-  name
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((w) => w[0])
-    .join('')
-    .toUpperCase() || '?';
-
-function CellLabel({ children }) {
-  return <span className="mb-0.5 block text-[11px] text-slate-500 lg:hidden dark:text-slate-400">{children}</span>;
-}
+const sum = (list, k) => list.reduce((s, l) => s + (l[k] || 0), 0);
 
 export function LoanApprovalsPage() {
-  const { isSuperAdmin, isHR } = useAuth();
-  const { can } = usePermission();
-  const canActOnLoans = isSuperAdmin || can('loan.recommend') || can('loan.approve');
-  const [activeTab, setActiveTab] = useState('pending_me');
-  const [selectedLoan, setSelectedLoan] = useState(null);
-  const [detailLoanId, setDetailLoanId] = useState(null);
+  const reduce = useReducedMotion();
+  const [tab, setTab] = useState('mine');
+  const [q, setQ] = useState('');
+  const [reviewing, setReviewing] = useState(null);
+  const [detailId, setDetailId] = useState(null);
 
-  const { data: loansRes, isLoading, isFetching, refetch } = useGetLoansQuery({ page: 1, limit: 100 });
-  const loans = loansRes?.data || [];
+  const { data, isLoading, isFetching, refetch } = useGetLoansQuery({ page: 1, limit: 100 });
+  const loans = useMemo(() => data?.data || [], [data]);
 
-  if (isLoading && !loansRes) {
-    return (
-      <div className="space-y-6">
-        <ScreenSkeleton variant="table" />
-      </div>
+  const byTab = useMemo(() => Object.fromEntries(TABS.map((t) => [t.key, loans.filter(t.test)])), [loans]);
+  const rows = useMemo(() => {
+    const term = q.trim().toLowerCase();
+    const list = byTab[tab] || [];
+    if (!term) return list;
+    return list.filter((l) =>
+      [l.loanId, personName(l.employeeId), l.employeeId?.employeeCode, l.employeeId?.departmentId?.name, l.reason].some((v) => (v || '').toLowerCase().includes(term))
     );
-  }
+  }, [byTab, tab, q]);
 
-  const matchesTab = (loan, tab) => {
-    if (tab === 'pending_me') {
-      const fromHR = isLoanFromHR(loan);
-      if (isSuperAdmin) return loan.status === 'pending_admin' || (fromHR && PENDING_STATUSES.includes(loan.status));
-      if (isHR) return loan.status === 'pending_hr' && !fromHR;
-      // Department Manager default
-      return loan.status === 'pending_recommendation' && !fromHR;
-    }
-    if (tab === 'all_pending') return PENDING_STATUSES.includes(loan.status);
-    if (tab === 'approved') return ['approved', 'active'].includes(loan.status);
-    if (tab === 'rejected') return loan.status === 'rejected';
-    return true;
-  };
+  if (isLoading && !data) return <ScreenSkeleton variant="table" />;
 
-  const counts = Object.fromEntries(TABS.map((t) => [t.key, loans.filter((l) => matchesTab(l, t.key)).length]));
-  const filteredLoans = loans.filter((loan) => matchesTab(loan, activeTab));
-  const isActiveTab = activeTab === 'approved';
+  const stats = [
+    { label: 'Waiting on you', value: byTab.mine.length, sub: `${pkr(sum(byTab.mine, 'amount'))} requested`, accent: byTab.mine.length > 0 },
+    { label: 'In review', value: byTab.review.length, sub: `${pkr(sum(byTab.review, 'amount'))} across all stages` },
+    { label: 'Being repaid', value: byTab.active.length, sub: `${pkr(sum(byTab.active, 'remainingBalance'))} still owed` },
+    { label: 'Repaid in full', value: byTab.closed.length, sub: `${pkr(sum(byTab.closed, 'amount'))} lent and recovered` }
+  ];
 
   return (
     <div className="space-y-6">
-      <PageHeader
-        title="Borrowing Approval Queue"
-        description="Multi-tier review, recommendations, and executive disbursement authorizations."
-        actions={<RefreshButton onRefresh={refetch} isFetching={isFetching} />}
-      />
+      <PageHeader title="Loan approvals" description="Requests that need a decision, and everything already decided in your scope." actions={<RefreshButton onRefresh={refetch} isFetching={isFetching} />} />
 
-      {/* Tabs */}
-      <div role="tablist" aria-label="Loan queue" className="flex gap-6 overflow-x-auto border-b border-[#EAECF0] dark:border-[#1A3125]">
-        {TABS.map(({ key, label, icon: Icon }) => {
-          const selected = activeTab === key;
-          return (
-            <button
-              key={key}
-              type="button"
-              role="tab"
-              aria-selected={selected}
-              onClick={() => setActiveTab(key)}
-              className={`-mb-px flex shrink-0 items-center gap-2 border-b-2 pb-3 text-[13px] font-medium transition-colors ${
-                selected
-                  ? 'border-[#00C471] text-slate-900 dark:text-white'
-                  : 'border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
-              }`}
-            >
-              <Icon className={`h-4 w-4 ${selected ? 'text-[#00C471]' : ''}`} aria-hidden="true" />
-              {label}
-              <span
-                className={`min-w-[1.25rem] rounded-full px-1.5 py-px text-center font-mono text-[11px] font-semibold tabular-nums ${
-                  selected
-                    ? 'bg-emerald-50 text-emerald-700 dark:bg-[#00C471]/15 dark:text-emerald-400'
-                    : 'bg-slate-100 text-slate-500 dark:bg-[#13221B] dark:text-slate-400'
-                }`}
-              >
-                {counts[key]}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+      <StaggerList as="dl" className={cn(cardCls, 'grid grid-cols-2 overflow-hidden lg:grid-cols-4')}>
+        {stats.map((s, i) => (
+          <StaggerItem as="div" key={s.label} className={cn('px-5 py-4', i > 0 && 'border-l border-slate-100 dark:border-[#1A3125]', i >= 2 && 'max-lg:border-t', i === 2 && 'max-lg:border-l-0')}>
+            <dt className="text-xs text-slate-500 dark:text-slate-400">{s.label}</dt>
+            <dd className={cn('mt-1 text-2xl font-bold tabular-nums', s.accent ? 'text-[#00a35e] dark:text-[#00C471]' : 'text-slate-900 dark:text-white')}>
+              <CountUp value={s.value} />
+            </dd>
+            <dd className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">{s.sub}</dd>
+          </StaggerItem>
+        ))}
+      </StaggerList>
 
-      {/* Queue */}
-      <div className="overflow-hidden rounded-2xl border border-[#EAECF0] bg-white dark:border-[#1A3125] dark:bg-[#111D17]">
-        {filteredLoans.length === 0 ? (
-          <div className="space-y-2 px-6 py-14 text-center">
-            <ShieldCheck className="mx-auto h-10 w-10 text-slate-300 dark:text-slate-600" aria-hidden="true" />
-            <p className="text-sm font-semibold text-slate-900 dark:text-white">Nothing here</p>
-            <p className="text-xs text-slate-500 dark:text-slate-400">No borrowing requests match this view.</p>
+      <section className={cardCls}>
+        <div className="flex flex-col gap-3 border-b border-slate-100 px-4 pt-3 dark:border-[#1A3125] lg:flex-row lg:items-end lg:justify-between">
+          <div role="tablist" aria-label="Queue" className="-mb-px flex gap-5 overflow-x-auto">
+            {TABS.map((t) => {
+              const on = tab === t.key;
+              return (
+                <button
+                  key={t.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={on}
+                  onClick={() => setTab(t.key)}
+                  className={cn('relative flex shrink-0 items-center gap-2 pb-3 text-[13px] font-semibold transition-colors cursor-pointer', on ? 'text-slate-900 dark:text-white' : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200')}
+                >
+                  {t.label}
+                  <span
+                    className={cn(
+                      'min-w-[1.25rem] rounded-full px-1.5 text-center text-[11px] tabular-nums',
+                      on && t.key === 'mine' && byTab.mine.length ? 'bg-[#00C471] text-white' : 'bg-slate-100 text-slate-500 dark:bg-white/5 dark:text-slate-400'
+                    )}
+                  >
+                    {byTab[t.key].length}
+                  </span>
+                  {on && <motion.span layoutId="approvals-tab" transition={reduce ? { duration: 0 } : springs.snappy} className="absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-[#00C471]" />}
+                </button>
+              );
+            })}
+          </div>
+          <div className="relative pb-3 lg:w-72">
+            <Search className="pointer-events-none absolute left-3 top-[calc(50%-6px)] h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input type="search" aria-label="Search requests" placeholder="Name, code, department or loan ID" value={q} onChange={(e) => setQ(e.target.value)} className={cn(inputCls, 'h-9 pl-9 text-[13px]')} />
+          </div>
+        </div>
+
+        {rows.length === 0 ? (
+          <div className="px-6 py-14 text-center">
+            <ShieldCheck className="mx-auto h-10 w-10 text-slate-300 dark:text-slate-600" />
+            <p className="mt-3 text-sm font-semibold text-slate-900 dark:text-white">{tab === 'mine' && !q ? 'Nothing is waiting on you' : 'No requests here'}</p>
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{tab === 'mine' && !q ? 'New requests that need your decision will appear here.' : 'Try another tab or search.'}</p>
           </div>
         ) : (
-          <>
-            {/* Column header */}
-            <div
-              className={`hidden gap-4 border-b border-[#EAECF0] bg-slate-50/70 px-5 py-3 text-[11px] font-semibold uppercase tracking-wider text-slate-500 lg:grid dark:border-[#1A3125] dark:bg-[#0E1A14] dark:text-slate-400 ${COLS}`}
-            >
-              <span>Borrower</span>
-              <span>Request</span>
-              <span className="text-end">Principal</span>
-              <span className="text-end">Installment</span>
-              <span>{isActiveTab ? 'Repayment' : 'Applied'}</span>
-              <span className="sr-only">Actions</span>
-            </div>
+          <StaggerList key={tab} className="divide-y divide-slate-100 dark:divide-[#1A3125]">
+            {rows.map((l) => {
+              const emp = l.employeeId || {};
+              const name = personName(emp);
+              const pct = l.amount ? Math.round(((l.totalRepaid || 0) / l.amount) * 100) : 0;
+              const repaying = ['approved', 'active', 'closed'].includes(l.status);
+              return (
+                <StaggerItem key={l._id} className="grid items-center gap-4 px-5 py-4 transition-colors hover:bg-slate-50/70 dark:hover:bg-[#13221B]/60 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1.2fr)_minmax(0,0.9fr)_minmax(0,1.2fr)_auto]">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <Avatar name={name} src={emp.avatar} />
+                    <div className="min-w-0">
+                      <p className="truncate text-[13px] font-semibold text-slate-900 dark:text-white">{name}</p>
+                      <p className="truncate text-xs text-slate-500 dark:text-slate-400">{[emp.employeeCode, emp.departmentId?.name].filter(Boolean).join(', ') || '—'}</p>
+                    </div>
+                  </div>
 
-            <ul className="divide-y divide-[#EAECF0] dark:divide-[#1A3125]">
-              {filteredLoans.map((loan) => {
-                const emp = loan.employeeId;
-                const name = borrowerName(emp);
-                const isPending = PENDING_STATUSES.includes(loan.status);
-                const repaidPct = loan.amount > 0 ? Math.min(100, Math.round(((loan.totalRepaid || 0) / loan.amount) * 100)) : 0;
-                const openDetails = () => setDetailLoanId(loan._id);
+                  <div className="min-w-0 space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-mono text-xs font-semibold text-slate-700 dark:text-slate-300">{l.loanId}</span>
+                      <TypeTag type={l.type} />
+                      {l.requiresSuperAdmin && PENDING.includes(l.status) && (
+                        <span className="rounded-md bg-violet-50 px-1.5 py-px text-[11px] font-semibold text-violet-700 dark:bg-violet-950/40 dark:text-violet-300">Super Admin decides</span>
+                      )}
+                    </div>
+                    {PENDING.includes(l.status) ? <ReviewPath loan={l} /> : <LoanStatus status={l.status} />}
+                  </div>
 
-                return (
-                  <li
-                    key={loan._id}
-                    tabIndex={0}
-                    onClick={openDetails}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        openDetails();
-                      }
-                    }}
-                    aria-label={`View loan ${loan.loanId} for ${name}`}
-                    className={`grid cursor-pointer grid-cols-1 items-center gap-4 px-5 py-4 transition-colors hover:bg-slate-50/70 focus-visible:bg-slate-50 focus-visible:outline-none dark:hover:bg-[#13221B]/60 dark:focus-visible:bg-[#13221B] ${COLS}`}
-                  >
-                    {/* Borrower */}
-                    <div className="flex min-w-0 items-center gap-3">
-                      {emp?.avatar ? (
-                        <img src={emp.avatar} alt="" className="h-9 w-9 shrink-0 rounded-full object-cover" />
-                      ) : (
-                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-emerald-50 text-xs font-semibold text-emerald-700 dark:bg-[#00C471]/15 dark:text-emerald-400">
-                          {initials(name)}
+                  <div className="lg:text-right">
+                    <p className="text-[13px] font-semibold tabular-nums text-slate-900 dark:text-white">{pkr(l.amount)}</p>
+                    <p className="text-xs tabular-nums text-slate-500 dark:text-slate-400">
+                      {compact(l.monthlyInstallment)} × {l.repaymentTenureMonths} mo
+                    </p>
+                  </div>
+
+                  <div className="min-w-0">
+                    {repaying ? (
+                      <>
+                        <div className="flex justify-between text-xs">
+                          <span className="text-slate-500 dark:text-slate-400">{pkr(l.remainingBalance)} left</span>
+                          <span className="font-semibold tabular-nums text-emerald-700 dark:text-emerald-300">{pct}%</span>
                         </div>
-                      )}
-                      <div className="min-w-0">
-                        <p className="truncate text-[13px] font-semibold text-slate-900 dark:text-white">{name}</p>
-                        <p className="truncate text-xs text-slate-500 dark:text-slate-400">
-                          {[emp?.employeeCode, emp?.departmentId?.name].filter(Boolean).join(' · ') || '—'}
+                        <Progress value={pct} className="mt-1.5" label={`${l.loanId} repaid`} />
+                      </>
+                    ) : (
+                      <>
+                        <p className="text-xs tabular-nums text-slate-700 dark:text-slate-300">Requested {day(l.createdAt)}</p>
+                        <p className="truncate text-xs text-slate-500 dark:text-slate-400" title={l.reason}>
+                          {l.reason}
                         </p>
-                      </div>
-                    </div>
+                      </>
+                    )}
+                  </div>
 
-                    {/* Request */}
-                    <div className="min-w-0">
-                      <CellLabel>Request</CellLabel>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="font-mono text-xs font-semibold text-slate-800 dark:text-slate-200">{loan.loanId}</span>
-                        <span className="rounded-md bg-slate-100 px-1.5 py-px text-[10px] font-semibold uppercase tracking-wide text-slate-600 dark:bg-[#13221B] dark:text-slate-300">
-                          {loan.type}
-                        </span>
-                      </div>
-                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                        <StatusBadge status={loan.status} />
-                        {isLoanFromHR(loan) && (
-                          <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-px text-[10px] font-semibold text-amber-700 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-400">
-                            HR staff
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Principal */}
-                    <div className="lg:text-end">
-                      <CellLabel>Principal</CellLabel>
-                      <p className="font-mono text-[13px] font-semibold tabular-nums text-slate-900 dark:text-white">{pkr(loan.amount)}</p>
-                    </div>
-
-                    {/* Installment */}
-                    <div className="lg:text-end">
-                      <CellLabel>Installment</CellLabel>
-                      <p className="font-mono text-[13px] tabular-nums text-slate-800 dark:text-slate-200">{pkr(loan.monthlyInstallment)}</p>
-                      <p className="text-xs text-slate-500 dark:text-slate-400">
-                        × {loan.repaymentTenureMonths} month{loan.repaymentTenureMonths === 1 ? '' : 's'}
-                      </p>
-                    </div>
-
-                    {/* Repayment progress (active) or applied date */}
-                    <div className="min-w-0">
-                      <CellLabel>{isActiveTab ? 'Repayment' : 'Applied'}</CellLabel>
-                      {isActiveTab ? (
-                        <>
-                          <div className="flex items-center justify-between text-xs">
-                            <span className="text-slate-500 dark:text-slate-400">{pkr(loan.remainingBalance)} left</span>
-                            <span className="font-mono font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">{repaidPct}%</span>
-                          </div>
-                          <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-[#1A3125]" aria-hidden="true">
-                            <div className="h-full rounded-full bg-[#00C471]" style={{ width: `${repaidPct}%` }} />
-                          </div>
-                          <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
-                            Disbursed {formatDate(loan.adminApproval?.approvedAt)}
-                          </p>
-                        </>
-                      ) : (
-                        <>
-                          <p className="font-mono text-[13px] tabular-nums text-slate-800 dark:text-slate-200">{formatDate(loan.createdAt)}</p>
-                          {loan.reason && (
-                            <p className="truncate text-xs text-slate-500 dark:text-slate-400" title={loan.reason}>
-                              {loan.reason}
-                            </p>
-                          )}
-                        </>
-                      )}
-                    </div>
-
-                    {/* Actions */}
-                    <div className="flex items-center justify-start gap-2 lg:justify-end">
-                      {isPending && canActOnLoans ? (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setSelectedLoan(loan);
-                          }}
-                          className="flex items-center gap-1 rounded-xl bg-[#00C471] px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-[#049856]"
-                        >
-                          Review
-                          <ChevronRight className="h-3.5 w-3.5 rtl:rotate-180" aria-hidden="true" />
-                        </button>
-                      ) : (
-                        <span className="flex items-center gap-1 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                          View details
-                          <ChevronRight className="h-3.5 w-3.5 rtl:rotate-180" aria-hidden="true" />
-                        </span>
-                      )}
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          </>
+                  <div className="flex gap-2 lg:justify-end">
+                    {l.awaitingYou ? (
+                      <button type="button" className={btn.primary} onClick={() => setReviewing(l)}>
+                        <Gavel className="h-3.5 w-3.5" /> Review
+                      </button>
+                    ) : null}
+                    <button type="button" className={btn.ghost} onClick={() => setDetailId(l._id)} aria-label={`Details of ${l.loanId}`}>
+                      Details <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </StaggerItem>
+              );
+            })}
+          </StaggerList>
         )}
-      </div>
+        {(data?.meta?.total || 0) > loans.length && (
+          <p className="border-t border-slate-100 px-5 py-3 text-xs text-slate-500 dark:border-[#1A3125]">Showing the latest {loans.length} of {data.meta.total} requests. Use the Company Ledger for the full history.</p>
+        )}
+      </section>
 
-      {/* Review & Decision Modal */}
-      <LoanDecisionModal
-        isOpen={Boolean(selectedLoan)}
-        loan={selectedLoan}
-        onClose={() => {
-          setSelectedLoan(null);
-          refetch();
+      <LoanDecisionModal isOpen={Boolean(reviewing)} loan={reviewing} onClose={() => setReviewing(null)} />
+      <LoanScheduleDrawer
+        loanId={detailId}
+        onClose={() => setDetailId(null)}
+        onReview={(loan) => {
+          setDetailId(null);
+          setReviewing(loan);
         }}
       />
-
-      {/* Loan detail drawer */}
-      <LoanScheduleDrawer loanId={detailLoanId} onClose={() => setDetailLoanId(null)} />
     </div>
   );
 }

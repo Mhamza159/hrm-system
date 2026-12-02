@@ -111,9 +111,10 @@ const expenseSchema = new mongoose.Schema(
       trim: true,
       maxlength: [500, 'Description cannot exceed 500 characters']
     },
+    // Empty when the category does not require a receipt and none was attached
     receiptUrl: {
       type: String,
-      required: [true, 'Receipt proof URL is required']
+      default: ''
     },
     receiptPublicId: {
       type: String,
@@ -125,10 +126,23 @@ const expenseSchema = new mongoose.Schema(
     },
     status: {
       type: String,
-      enum: ['pending_manager', 'pending_admin', 'approved', 'rejected', 'reimbursed'],
+      enum: ['pending_manager', 'pending_admin', 'approved', 'rejected', 'reimbursed', 'cancelled'],
       default: 'pending_manager',
       index: true
     },
+    // Things a reviewer should look at: 'possible_duplicate', 'late_submission'
+    policyFlags: {
+      type: [String],
+      default: []
+    },
+    duplicateOf: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Expense',
+      default: null
+    },
+    // Withdrawn by the applicant before a decision
+    cancelledAt: { type: Date, default: null },
+    cancelReason: { type: String, trim: true, default: '' },
     approvalHistory: [approvalHistorySchema],
     reimbursement: reimbursementSchema
   },

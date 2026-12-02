@@ -3,14 +3,10 @@
   "flavor": "core",
   "milestone": "v1.0.0",
   "phases": [],
-  "completed_phases": ["35", "36", "37", "38", "39", "40", "41"],
-  "current_phase": "41",
-  "phase_name": "data-sync-rtk-cache-auto-refresh",
-  "status": "completed",
   "next": {
-    "command": "/gsd-progress",
-    "label": "Check Progress",
-    "reason": "Phase 41 completed and verified (4/4 E2E sync tests green, 12/12 Phase 40 tests green, 0 Oxlint errors, clean Vite build)."
+    "command": "/gsd-discuss-phase",
+    "label": "Discuss the first phase",
+    "reason": "Project initialized — plan your first phase"
   },
-  "updated_at": "2026-11-23T14:03:50.000Z"
+  "updated_at": "2026-12-01T10:08:51.663Z"
 }

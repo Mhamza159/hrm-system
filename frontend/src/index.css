@@ -180,5 +180,33 @@
   .animate-radar {
     animation: radarPulse 3s ease-in-out infinite;
   }
+
+  /* Motion tokens (motion-foundations): transform and opacity only; reduced motion falls back to a short fade */
+  @keyframes motion-rise {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes motion-pop {
+    from { opacity: 0; transform: translateY(12px) scale(0.98); }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes motion-fade {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+  @keyframes motion-grow-x {
+    from { transform: scaleX(0); }
+    to { transform: scaleX(1); }
+  }
+  .motion-rise { animation: motion-rise 0.35s cubic-bezier(0.22, 1, 0.36, 1) both; }
+  .motion-pop { animation: motion-pop 0.35s cubic-bezier(0.22, 1, 0.36, 1) both; }
+  .motion-fade { animation: motion-fade 0.18s ease-out both; }
+  .motion-grow-x { transform-origin: left; animation: motion-grow-x 0.6s cubic-bezier(0.22, 1, 0.36, 1) both; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .motion-rise,
+    .motion-pop,
+    .motion-grow-x { animation: motion-fade 0.15s ease-out both; }
+  }
 }
 

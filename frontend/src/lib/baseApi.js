@@ -169,6 +169,7 @@ export const baseApi = createApi({
   refetchOnReconnect: true,
   keepUnusedDataFor: 300, // Retain cached query data for 5 minutes before garbage collection
   tagTypes: [
+    'FinalSettlement',
     'User',
     'Users',
     'UserDetail',

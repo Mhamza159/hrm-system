@@ -21,7 +21,7 @@ export const createSalaryStructureSchema = z.object({
     employeeId: objectIdSchema,
     effectiveFrom: z.string().datetime().or(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)),
     currency: z.string().trim().default('PKR'),
-    basicSalary: z.number({ required_error: 'Basic salary is required' }).int('Must be integer paisa').min(0),
+    basicSalary: z.number({ required_error: 'Basic salary is required' }).int('Must be integer paisa').min(1, 'Basic salary must be greater than zero'),
     houseRentAllowance: z.number().int('Must be integer paisa').min(0).optional().default(0),
     medicalAllowance: z.number().int('Must be integer paisa').min(0).optional().default(0),
     conveyanceAllowance: z.number().int('Must be integer paisa').min(0).optional().default(0),
@@ -42,15 +42,16 @@ export const reviseSalaryStructureSchema = z.object({
   }),
   body: z.object({
     effectiveFrom: z.string().datetime().or(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)),
-    basicSalary: z.number({ required_error: 'Basic salary is required' }).int('Must be integer paisa').min(0),
+    basicSalary: z.number({ required_error: 'Basic salary is required' }).int('Must be integer paisa').min(1, 'Basic salary must be greater than zero'),
     houseRentAllowance: z.number().int().min(0).optional().default(0),
     medicalAllowance: z.number().int().min(0).optional().default(0),
     conveyanceAllowance: z.number().int().min(0).optional().default(0),
     otherAllowances: z.number().int().min(0).optional().default(0),
-    eobiEnabled: z.boolean().optional().default(true),
-    pessiEnabled: z.boolean().optional().default(false),
-    providentFundEnabled: z.boolean().optional().default(false),
-    providentFundRate: z.number().min(0).max(100).optional().default(0),
+    // No defaults: omitted flags inherit from the current structure in the service
+    eobiEnabled: z.boolean().optional(),
+    pessiEnabled: z.boolean().optional(),
+    providentFundEnabled: z.boolean().optional(),
+    providentFundRate: z.number().min(0).max(100).optional(),
     revisionReason: z.string({ required_error: 'Revision reason is required' }).trim().min(3, 'Reason must be at least 3 characters')
   })
 });
@@ -139,3 +140,18 @@ export const queryPreAuditSchema = z.object({
   })
 });
 
+
+/**
+ * Disbursement details recorded when a run is marked paid
+ */
+export const markPayrollPaidSchema = z.object({
+  params: z.object({ id: objectIdSchema }),
+  body: z
+    .object({
+      paymentMethod: z.enum(['cash', 'bank_transfer', 'cheque']).default('bank_transfer'),
+      paidAt: z.coerce.date().optional(),
+      disbursementReference: z.string().trim().max(100).optional(),
+      notes: z.string().trim().max(500).optional()
+    })
+    .default({})
+});

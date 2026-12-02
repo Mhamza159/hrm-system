@@ -16,7 +16,9 @@ import {
   queryLoansSchema,
   approvalDecisionSchema,
   earlyPrepaymentSchema,
-  loanIdParamSchema
+  loanIdParamSchema,
+  cancelLoanSchema,
+  ledgerAnalyticsSchema
 } from './loan.validation.js';
 import * as loanController from './loan.controller.js';
 
@@ -40,6 +42,14 @@ router.get(
   authenticate,
   checkPermission('loan.view', 'all'),
   loanController.getLedgerSummary
+);
+
+router.get(
+  '/ledger/analytics',
+  authenticate,
+  checkPermission('loan.view', 'all'),
+  validate(ledgerAnalyticsSchema),
+  loanController.getLedgerAnalytics
 );
 
 // ==========================================
@@ -104,6 +114,15 @@ router.patch(
   checkPermission(['loan.recommend', 'loan.approve']),
   validate(approvalDecisionSchema),
   loanController.decideLoan
+);
+
+// The applicant withdraws a request still under review
+router.post(
+  '/:id/cancel',
+  authenticate,
+  checkPermission('loan.create', 'own'),
+  validate(cancelLoanSchema),
+  loanController.cancelLoan
 );
 
 // ==========================================

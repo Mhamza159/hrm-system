@@ -30,6 +30,14 @@ router.get(
   payrollController.getSalaryStructures
 );
 
+// 9.1: Coverage summary (payroll cost + employees without a salary)
+router.get(
+  '/summary',
+  authenticate,
+  checkPermission('payroll.manage', 'all'),
+  payrollController.getSalarySummary
+);
+
 // 9.1: Assign initial salary structure
 router.post(
   '/',
@@ -43,7 +51,8 @@ router.post(
 router.get(
   '/employee/:id',
   authenticate,
-  checkPermission('payroll.view'),
+  // Either permission opens the route; the service then limits non-company-wide users to their own record
+  checkPermission(['payroll.view', 'payroll.manage']),
   validate(employeeIdParamSchema),
   payrollController.getEmployeeSalaryStructure
 );

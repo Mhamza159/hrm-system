@@ -1,238 +1,130 @@
 /**
  * @file EarlyPrepaymentModal.jsx
- * @description Dialog for recording early partial or full settlement repayments on active loans.
- * 
- * SPECIFICATION & THEME:
- * - Module: M10 Loans & Advances (BUILD-GUIDE Section 15 · Row 10.6)
- * - Invariant: Validates amount in PKR and converts to integer paisa (* 100).
- * - Enforces State 9 (Inline instructions) and State 10 (Confirm and reassure).
+ * @description Record money an employee repaid directly (bank transfer or cash): a part payment
+ * retires installments from the end of the schedule; the full balance closes the loan.
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { toast } from 'sonner';
-import { X, DollarSign, CreditCard, CheckCircle2, AlertCircle, ArrowRight } from 'lucide-react';
+import { Banknote, Landmark, ReceiptText } from 'lucide-react';
 import { usePrepayLoanMutation } from '../loansApi.js';
-import { FormField } from '../../../components/common/FormField.jsx';
+import { cn } from '../../../lib/utils.js';
+import { Dialog, Field, Choice, Progress, TypeTag, btn, inputCls, pkr, personName } from './loanParts.jsx';
 
 export function EarlyPrepaymentModal({ isOpen, onClose, loan }) {
+  const [prepayLoan, { isLoading: isSubmitting }] = usePrepayLoanMutation();
   const [amountPkr, setAmountPkr] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('bank_transfer');
   const [reference, setReference] = useState('');
-  const [hasInteracted, setHasInteracted] = useState(false);
+  const [touched, setTouched] = useState(false);
 
-  const [prepayLoan, { isLoading: isSubmitting }] = usePrepayLoanMutation();
-
-  const remainingPkr = loan ? (loan.remainingBalance || 0) / 100 : 0;
-
+  const remaining = loan?.remainingBalance || 0;
   useEffect(() => {
-    if (loan && remainingPkr > 0) {
-      setAmountPkr(String(remainingPkr));
-      setReference('');
-      setPaymentMethod('bank_transfer');
-      setHasInteracted(false);
-    }
-  }, [loan, remainingPkr]);
+    if (!isOpen || !loan) return;
+    setAmountPkr(String(remaining / 100));
+    setPaymentMethod('bank_transfer');
+    setReference('');
+    setTouched(false);
+  }, [isOpen, loan?._id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!isOpen || !loan) return null;
+  if (!loan) return <Dialog open={false} onClose={onClose} />;
 
-  const numericAmount = parseFloat(amountPkr) || 0;
-  const newBalancePkr = Math.max(0, remainingPkr - numericAmount);
-  const isFullSettlement = numericAmount >= remainingPkr;
-  const isInvalidAmount = numericAmount <= 0 || numericAmount > remainingPkr;
-  const isInvalidReference = !reference.trim() || reference.trim().length < 2;
+  const paying = Math.round((parseFloat(amountPkr) || 0) * 100);
+  const after = Math.max(0, remaining - paying);
+  const full = paying >= remaining;
+  const amountError = paying <= 0 ? 'Enter the amount received.' : paying > remaining ? `At most ${pkr(remaining)} is owed.` : null;
+  const refError = reference.trim().length < 2 ? 'Enter the receipt or transaction reference.' : null;
+  const repaidAfter = loan.amount ? Math.round(((loan.amount - after) / loan.amount) * 100) : 0;
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    setHasInteracted(true);
-
-    if (isInvalidAmount) {
-      toast.error(`Please enter an amount between 1 and ${remainingPkr.toLocaleString()} PKR.`);
-      return;
-    }
-
-    if (isInvalidReference) {
-      toast.error('Please enter a valid receipt or bank reference (at least 2 characters).');
-      return;
-    }
-
+  const submit = async () => {
+    setTouched(true);
+    if (amountError || refError) return;
     try {
-      const amountInPaisa = Math.round(numericAmount * 100);
-      await prepayLoan({
-        id: loan._id,
-        amount: amountInPaisa,
-        paymentMethod,
-        reference: reference.trim()
-      }).unwrap();
-
-      toast.success(
-        isFullSettlement
-          ? 'Full loan prepayment recorded; account closed successfully.'
-          : 'Early partial repayment recorded successfully.'
-      );
+      await prepayLoan({ id: loan._id, amount: paying, paymentMethod, reference: reference.trim() }).unwrap();
+      toast.success(full ? `${loan.loanId} repaid in full and closed` : `${pkr(paying)} recorded against ${loan.loanId}`);
+      onClose?.();
     } catch (err) {
-      toast.error(err?.data?.message || err?.message || 'Failed to record prepayment');
-      return;
-    }
-
-    // Safely invoke onClose outside the API catch block
-    try {
-      if (typeof onClose === 'function') {
-        onClose();
-      }
-    } catch (closeErr) {
-      console.error('Error during modal close callback:', closeErr);
+      toast.error(err?.data?.message || 'The repayment could not be recorded. Try again.');
     }
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/15 backdrop-blur-xs animate-in fade-in duration-200">
-      <div
-        className="w-full max-w-md bg-white dark:bg-[#111D17] rounded-2xl shadow-2xl border border-slate-200 dark:border-[#1A3125] overflow-hidden transform transition-all"
-        role="dialog"
-        aria-modal="true"
-      >
-        {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 dark:border-[#1A3125] bg-slate-50/70 dark:bg-[#0E1A14]">
+    <Dialog
+      open={isOpen}
+      onClose={onClose}
+      busy={isSubmitting}
+      icon={ReceiptText}
+      title="Record a repayment"
+      subtitle={
+        <span className="flex flex-wrap items-center gap-2">
+          <span className="font-mono font-semibold text-slate-700 dark:text-slate-300">{loan.loanId}</span>
+          <TypeTag type={loan.type} />
+          <span>{personName(loan.employeeId)}</span>
+        </span>
+      }
+      footer={
+        <>
+          <button type="button" className={btn.quiet} onClick={onClose} disabled={isSubmitting}>
+            Cancel
+          </button>
+          <button type="button" className={btn.primary} onClick={submit} disabled={isSubmitting || Boolean(amountError) || Boolean(refError)}>
+            {isSubmitting ? 'Recording…' : full ? 'Record and close loan' : `Record ${pkr(paying)}`}
+          </button>
+        </>
+      }
+    >
+      <div className="space-y-5">
+        <section className="grid grid-cols-2 gap-3 rounded-xl bg-slate-50 p-4 dark:bg-[#0A110D]">
           <div>
-            <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-              Record Early Prepayment
-            </h3>
-            <p className="text-xs text-slate-500 font-mono mt-0.5">
-              {loan.loanId} • {loan.type?.toUpperCase()}
+            <p className="text-xs text-slate-500 dark:text-slate-400">Owed now</p>
+            <p className="text-lg font-bold tabular-nums text-slate-900 dark:text-white">{pkr(remaining)}</p>
+          </div>
+          <div className="text-right">
+            <p className="text-xs text-slate-500 dark:text-slate-400">Owed after this</p>
+            <p className={cn('text-lg font-bold tabular-nums', after === 0 ? 'text-emerald-700 dark:text-emerald-300' : 'text-slate-900 dark:text-white')}>{after === 0 ? 'Nothing' : pkr(after)}</p>
+          </div>
+          <div className="col-span-2">
+            <Progress value={repaidAfter} label="Repaid after this payment" />
+            <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
+              {full ? 'The loan closes and no more deductions are made.' : `${repaidAfter}% repaid afterwards. Payroll deductions continue; the last installments are dropped first.`}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-lg hover:bg-slate-100 dark:hover:bg-[#1A3125] transition-colors cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
+        </section>
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-4">
-          {/* Outstanding Summary Card */}
-          <div className="p-3.5 bg-slate-50 dark:bg-[#0A110D] border border-slate-200 dark:border-[#1A3125] rounded-xl flex items-center justify-between text-xs">
-            <span className="text-slate-500 font-medium">Current Outstanding Balance:</span>
-            <span className="font-bold text-slate-900 dark:text-white tabular-nums">
-              PKR {remainingPkr.toLocaleString()}
-            </span>
+        <Field label="Amount received" htmlFor="prepay-amount" error={touched && amountError}>
+          <div className="relative">
+            <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-xs font-semibold text-slate-400">PKR</span>
+            <input id="prepay-amount" type="number" inputMode="decimal" min="1" step="1" value={amountPkr} onChange={(e) => setAmountPkr(e.target.value)} className={cn(inputCls, 'pl-12 font-semibold tabular-nums')} />
           </div>
-
-          {/* Amount Input with FormField (State 9) */}
-          <FormField
-            id="prepayment-amount"
-            label="Prepayment Amount (PKR)"
-            required
-            error={hasInteracted && isInvalidAmount ? `Amount must be between PKR 1 and PKR ${remainingPkr.toLocaleString()}` : null}
-            instruction={`Enter amount up to PKR ${remainingPkr.toLocaleString()} to deduct from principal.`}
-          >
-            <div className="space-y-1.5">
-              <div className="flex justify-between items-center">
-                <span />
-                <button
-                  type="button"
-                  onClick={() => setAmountPkr(String(remainingPkr))}
-                  className="text-[11px] font-semibold text-[#00C471] hover:underline cursor-pointer"
-                >
-                  Full Settle (PKR {remainingPkr.toLocaleString()})
-                </button>
-              </div>
-              <div className="relative rounded-xl shadow-xs">
-                <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-400 text-xs font-semibold">
-                  PKR
-                </span>
-                <input
-                  id="prepayment-amount"
-                  type="number"
-                  min="1"
-                  max={remainingPkr}
-                  step="1"
-                  value={amountPkr}
-                  onChange={(e) => {
-                    setAmountPkr(e.target.value);
-                    setHasInteracted(true);
-                  }}
-                  required
-                  className="w-full pl-12 pr-4 py-2 text-xs bg-slate-50 dark:bg-[#0A110D] border border-slate-200 dark:border-[#1A3125] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#00C471]/20 focus:border-[#00C471] text-slate-900 dark:text-slate-100 tabular-nums"
-                />
-              </div>
-            </div>
-          </FormField>
-
-          {/* Balance After Preview */}
-          <div className="p-3 rounded-xl bg-emerald-50/60 dark:bg-[#00C471]/10 border border-emerald-200/60 dark:border-[#00C471]/20 text-xs flex justify-between items-center">
-            <span className="text-emerald-900 dark:text-emerald-300 font-medium">
-              Remaining After Prepayment:
-            </span>
-            <span className="font-bold text-[#00C471] dark:text-[#00C471] tabular-nums">
-              PKR {newBalancePkr.toLocaleString()} {isFullSettlement && '(Closed)'}
-            </span>
-          </div>
-
-          {/* Payment Method with FormField */}
-          <FormField
-            id="prepayment-method"
-            label="Payment Method"
-            required
-            instruction="Select the verified liquidation or receipt channel."
-          >
-            <select
-              id="prepayment-method"
-              value={paymentMethod}
-              onChange={(e) => setPaymentMethod(e.target.value)}
-              className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-[#0A110D] border border-slate-200 dark:border-[#1A3125] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#00C471]/20 focus:border-[#00C471] text-slate-900 dark:text-slate-100 cursor-pointer"
-            >
-              <option value="bank_transfer">Direct Bank Transfer / Wire</option>
-              <option value="cash">Company Cash Receipt</option>
-            </select>
-          </FormField>
-
-          {/* Reference with FormField (State 9) */}
-          <FormField
-            id="prepayment-reference"
-            label="Receipt / Transaction Reference"
-            required
-            error={hasInteracted && isInvalidReference ? 'Reference must be at least 2 characters (e.g. FT-20261027-8910)' : null}
-            instruction="Enter the bank deposit slip, transaction ID, or cash voucher number."
-          >
-            <input
-              id="prepayment-reference"
-              type="text"
-              value={reference}
-              onChange={(e) => {
-                setReference(e.target.value);
-                setHasInteracted(true);
-              }}
-              placeholder="e.g. FT-20261027-8910 or Cash Receipt #45"
-              required
-              maxLength={100}
-              className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-[#0A110D] border border-slate-200 dark:border-[#1A3125] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#00C471]/20 focus:border-[#00C471] text-slate-900 dark:text-slate-100"
-            />
-          </FormField>
-
-          {/* Action buttons */}
-          <div className="flex items-center justify-end space-x-3 pt-3 border-t border-slate-100 dark:border-[#1A3125]">
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={isSubmitting}
-              className="px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#1A3125] rounded-xl transition-colors cursor-pointer"
-            >
-              Cancel
+          <div className="flex gap-1.5 pt-1">
+            <button type="button" className={btn.ghost} onClick={() => setAmountPkr(String(remaining / 100))}>
+              Full balance
             </button>
-            <button
-              type="submit"
-              disabled={isSubmitting || isInvalidAmount || isInvalidReference}
-              className="px-5 py-2 text-xs font-semibold text-white bg-[#00C471] hover:bg-[#00ad64] disabled:opacity-50 disabled:cursor-not-allowed rounded-xl shadow-xs transition-all flex items-center gap-1.5 cursor-pointer"
-            >
-              {isSubmitting ? 'Recording...' : 'Confirm Prepayment'}
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
+            {loan.monthlyInstallment > 0 && loan.monthlyInstallment < remaining && (
+              <button type="button" className={btn.ghost} onClick={() => setAmountPkr(String(loan.monthlyInstallment / 100))}>
+                One installment
+              </button>
+            )}
           </div>
-        </form>
+        </Field>
+
+        <Field label="Received by">
+          <Choice
+            name="prepay-method"
+            value={paymentMethod}
+            onChange={setPaymentMethod}
+            options={[
+              { value: 'bank_transfer', label: 'Bank transfer', icon: Landmark },
+              { value: 'cash', label: 'Cash', icon: Banknote }
+            ]}
+          />
+        </Field>
+
+        <Field label={paymentMethod === 'cash' ? 'Receipt number' : 'Transaction reference'} htmlFor="prepay-ref" error={touched && refError}>
+          <input id="prepay-ref" className={inputCls} value={reference} maxLength={100} onChange={(e) => setReference(e.target.value)} placeholder={paymentMethod === 'cash' ? 'e.g. CR-0045' : 'e.g. FT-20261027-8910'} />
+        </Field>
       </div>
-    </div>
+    </Dialog>
   );
 }
 

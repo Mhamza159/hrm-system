@@ -52,7 +52,8 @@ export function AppLayout() {
             <Topbar onToggleMenu={() => setMobileMenuOpen((prev) => !prev)} />
 
             {/* Scrollable Active Route Viewport */}
-            <main className="flex-1 overflow-y-auto p-6 lg:p-8 bg-[#F8FAFC] dark:bg-[#0A110D]">
+            {/* relative: absolute children (e.g. sr-only text) stay inside this scroller instead of stretching the page */}
+            <main className="relative flex-1 overflow-y-auto p-6 lg:p-8 bg-[#F8FAFC] dark:bg-[#0A110D]">
               <div className="max-w-[1600px] mx-auto space-y-6">
                 <ErrorBoundary>
                   <Outlet />

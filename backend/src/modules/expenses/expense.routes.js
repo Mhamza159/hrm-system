@@ -24,7 +24,9 @@ import {
   expenseIdParamSchema,
   decideExpenseSchema,
   reimburseExpenseSchema,
-  queryExpenseReportSchema
+  queryExpenseReportSchema,
+  queryExpenseAnalyticsSchema,
+  cancelExpenseSchema
 } from './expense.validation.js';
 
 const router = Router();
@@ -64,6 +66,13 @@ router
     validate(createExpenseCategorySchema),
     expenseController.createCategory
   );
+
+// Claims and spend per category this month and year (settings holders). Before '/categories/:id'.
+router.get(
+  '/categories/usage',
+  checkPermission('expense.settings', 'ExpenseCategory'),
+  expenseController.getCategoryUsage
+);
 
 // Archive lifecycle (settings holders only). Declared before '/categories/:id' so 'archived' is not read as an id.
 router.get(
@@ -115,6 +124,13 @@ router.get(
   expenseController.getExpenseMonthlyReport
 );
 
+router.get(
+  '/reports/analytics',
+  validate(queryExpenseAnalyticsSchema),
+  checkPermission('report.view', 'Report'),
+  expenseController.getExpenseAnalytics
+);
+
 // ============================================================================
 // 3. Approvals & Claims Routes (BUILD-GUIDE Rows 11.2, 11.3, 11.4)
 // ============================================================================
@@ -149,6 +165,22 @@ router
     checkPermission('expense.view', 'Expense'),
     expenseController.getExpenseById
   );
+
+// Receipt file, only for people who may see the claim
+router.get(
+  '/:id/receipt',
+  validate(expenseIdParamSchema),
+  checkPermission('expense.view', 'Expense'),
+  expenseController.getReceipt
+);
+
+// The applicant withdraws a claim still in review
+router.post(
+  '/:id/cancel',
+  validate(cancelExpenseSchema),
+  checkPermission('expense.create', 'Expense'),
+  expenseController.cancelExpense
+);
 
 router.patch(
   '/:id/decide',

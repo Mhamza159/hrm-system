@@ -1,264 +1,148 @@
 /**
  * @file ExpenseCategoryModal.jsx
- * @description Dialog for creating and modifying corporate expense policy categories and limits.
- * 
- * SPECIFICATION:
- * - Module: M11 Expense Claims (BUILD-GUIDE Section 16 · Row 11.1)
- * - Design: Forest & Emerald Craft (DESIGN.md & docs/UI-REFERENCE.md)
+ * @description Create or edit an expense category: name and code, what one claim may be, what one
+ * employee may claim per month, whether a receipt is required, and whether it is open for claims.
  */
 
-import React, { useState, useEffect } from 'react';
-import {
-  X,
-  Tag,
-  DollarSign,
-  FileText,
-  AlertCircle,
-  Receipt,
-  Check
-} from 'lucide-react';
+import React, { useEffect, useState } from 'react';
 import { toast } from 'sonner';
-import {
-  useCreateExpenseCategoryMutation,
-  useUpdateExpenseCategoryMutation
-} from '../expensesApi.js';
+import { Tag } from 'lucide-react';
+import { useCreateExpenseCategoryMutation, useUpdateExpenseCategoryMutation } from '../expensesApi.js';
+import { Dialog, Field, btn, inputCls, textareaCls } from '../../../components/common/kit.jsx';
+import { cn } from '../../../lib/utils.js';
+import { pkr } from './expenseUi.jsx';
+
+const EMPTY = { name: '', code: '', description: '', maxLimitPkr: '', monthlyLimitPkr: '', requiresReceipt: true, isActive: true };
+const toPaisa = (v) => (v === '' || v === null ? 0 : Math.round(parseFloat(v) * 100) || 0);
+
+function Toggle({ id, checked, onChange, label, hint }) {
+  return (
+    <label htmlFor={id} className="flex cursor-pointer items-start justify-between gap-4 rounded-lg border border-slate-200 p-3 dark:border-[#1A3125]">
+      <span>
+        <span className="block text-[13px] font-semibold text-slate-900 dark:text-white">{label}</span>
+        <span className="block text-xs text-slate-500 dark:text-slate-400">{hint}</span>
+      </span>
+      <span className="relative mt-0.5 inline-flex shrink-0">
+        <input id={id} type="checkbox" role="switch" checked={checked} onChange={(e) => onChange(e.target.checked)} className="peer sr-only" />
+        <span className="h-5 w-9 rounded-full bg-slate-300 transition-colors peer-checked:bg-[#00C471] peer-focus-visible:ring-2 peer-focus-visible:ring-[#00C471]/40 dark:bg-slate-600" />
+        <span className="absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform peer-checked:translate-x-4" />
+      </span>
+    </label>
+  );
+}
 
 export default function ExpenseCategoryModal({ isOpen, onClose, category = null }) {
   const isEditing = Boolean(category);
-
-  const [formData, setFormData] = useState({
-    name: '',
-    code: '',
-    description: '',
-    maxLimitPkr: '',
-    requiresReceipt: true,
-    isActive: true
-  });
-  const [errorMsg, setErrorMsg] = useState('');
-
-  const [createCategory, { isLoading: isCreating }] = useCreateExpenseCategoryMutation();
-  const [updateCategory, { isLoading: isUpdating }] = useUpdateExpenseCategoryMutation();
-
-  const isLoading = isCreating || isUpdating;
+  const [form, setForm] = useState(EMPTY);
+  const [touched, setTouched] = useState(false);
+  const [createCategory, { isLoading: creating }] = useCreateExpenseCategoryMutation();
+  const [updateCategory, { isLoading: updating }] = useUpdateExpenseCategoryMutation();
+  const busy = creating || updating;
 
   useEffect(() => {
-    if (category) {
-      setFormData({
-        name: category.name || '',
-        code: category.code || '',
-        description: category.description || '',
-        maxLimitPkr: category.maxLimitPaisa ? (category.maxLimitPaisa / 100).toString() : '',
-        requiresReceipt: category.requiresReceipt ?? true,
-        isActive: category.isActive ?? true
-      });
-    } else {
-      setFormData({
-        name: '',
-        code: '',
-        description: '',
-        maxLimitPkr: '',
-        requiresReceipt: true,
-        isActive: true
-      });
-    }
-    setErrorMsg('');
-  }, [category, isOpen]);
+    if (!isOpen) return;
+    setTouched(false);
+    setForm(
+      category
+        ? {
+            name: category.name || '',
+            code: category.code || '',
+            description: category.description || '',
+            maxLimitPkr: category.maxLimitPaisa ? String(category.maxLimitPaisa / 100) : '',
+            monthlyLimitPkr: category.monthlyLimitPaisa ? String(category.monthlyLimitPaisa / 100) : '',
+            requiresReceipt: category.requiresReceipt ?? true,
+            isActive: category.isActive ?? true
+          }
+        : EMPTY
+    );
+  }, [isOpen, category]);
 
-  if (!isOpen) return null;
+  const perClaim = toPaisa(form.maxLimitPkr);
+  const monthly = toPaisa(form.monthlyLimitPkr);
+  const errors = {
+    name: form.name.trim().length < 2 ? 'Give the category a name.' : null,
+    code: form.code.trim().length < 2 ? 'Give it a short code, e.g. TRAVEL.' : null,
+    monthly: monthly > 0 && perClaim > monthly ? 'The monthly limit must be at least the per-claim limit.' : null
+  };
+  const valid = !Object.values(errors).some(Boolean);
+  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    setErrorMsg('');
-
-    if (!formData.name.trim()) {
-      setErrorMsg('Category name is required.');
-      return;
-    }
-    if (!formData.code.trim()) {
-      setErrorMsg('Category uppercase code is required.');
-      return;
-    }
-
-    const maxLimitPaisa = formData.maxLimitPkr ? Math.round(parseFloat(formData.maxLimitPkr) * 100) : 0;
-
+  const submit = async (e) => {
+    e?.preventDefault();
+    setTouched(true);
+    if (!valid) return;
     const payload = {
-      name: formData.name.trim(),
-      code: formData.code.trim().toUpperCase(),
-      description: formData.description.trim(),
-      maxLimitPaisa,
-      requiresReceipt: formData.requiresReceipt,
-      isActive: formData.isActive
+      name: form.name.trim(),
+      code: form.code.trim().toUpperCase(),
+      description: form.description.trim(),
+      maxLimitPaisa: perClaim,
+      monthlyLimitPaisa: monthly,
+      requiresReceipt: form.requiresReceipt,
+      isActive: form.isActive
     };
-
     try {
-      if (isEditing) {
-        await updateCategory({ id: category._id, ...payload }).unwrap();
-        toast.success(`Expense category '${payload.name}' updated successfully.`);
-      } else {
-        await createCategory(payload).unwrap();
-        toast.success(`Expense category '${payload.name}' created successfully.`);
-      }
+      if (isEditing) await updateCategory({ id: category._id, ...payload }).unwrap();
+      else await createCategory(payload).unwrap();
+      toast.success(isEditing ? `${payload.name} updated` : `${payload.name} added`);
       onClose();
     } catch (err) {
-      setErrorMsg(err?.data?.message || 'Failed to save expense category.');
+      toast.error(err?.data?.message || 'The category could not be saved.');
     }
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/15 backdrop-blur-xs animate-in fade-in duration-150">
-      <div className="relative w-full max-w-lg bg-white dark:bg-[#111D17] rounded-2xl shadow-2xl border border-slate-200 dark:border-[#1A3125] overflow-hidden">
-        {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 dark:border-[#1A3125] bg-slate-50/60 dark:bg-[#162720]/40">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-600 dark:text-emerald-400">
-              <Tag className="w-5 h-5" />
-            </div>
-            <div>
-              <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-                {isEditing ? 'Edit Expense Category' : 'Create Expense Category'}
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-[#7E9E8F]">
-                Define spending threshold rules and receipt proof mandates
-              </p>
-            </div>
-          </div>
-          <button
-            onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#162720] transition cursor-pointer"
-          >
-            <X className="w-5 h-5" />
+    <Dialog
+      open={isOpen}
+      onClose={onClose}
+      busy={busy}
+      icon={Tag}
+      title={isEditing ? `Edit ${category.name}` : 'New expense category'}
+      subtitle="Limits apply to new claims; claims already submitted keep the rules they were made under."
+      footer={
+        <>
+          <button type="button" className={btn.quiet} onClick={onClose} disabled={busy}>
+            Cancel
           </button>
+          <button type="submit" form="category-form" className={btn.primary} disabled={busy}>
+            {busy ? 'Saving…' : isEditing ? 'Save changes' : 'Add category'}
+          </button>
+        </>
+      }
+    >
+      <form id="category-form" onSubmit={submit} noValidate className="space-y-5">
+        <div className="grid gap-4 sm:grid-cols-[1.6fr_1fr]">
+          <Field label="Name" htmlFor="cat-name" error={touched && errors.name}>
+            <input id="cat-name" className={inputCls} value={form.name} maxLength={100} onChange={set('name')} placeholder="e.g. Travel and commute" />
+          </Field>
+          <Field label="Code" htmlFor="cat-code" error={touched && errors.code} hint={isEditing ? 'Fixed once created' : undefined}>
+            <input id="cat-code" className={cn(inputCls, 'font-mono uppercase')} value={form.code} maxLength={30} disabled={isEditing} onChange={(e) => setForm((f) => ({ ...f, code: e.target.value.toUpperCase() }))} placeholder="TRAVEL" />
+          </Field>
         </div>
 
-        {/* Form Body */}
-        <form onSubmit={handleSubmit} className="p-6 space-y-4">
-          {errorMsg && (
-            <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/40 flex items-center gap-2.5 text-xs text-rose-700 dark:text-rose-300">
-              <AlertCircle className="w-4 h-4 shrink-0 text-rose-500" />
-              <span>{errorMsg}</span>
-            </div>
-          )}
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                Category Name *
-              </label>
-              <input
-                type="text"
-                placeholder="e.g. Travel & Commute"
-                value={formData.name}
-                onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300 dark:border-[#1A3125] bg-white dark:bg-[#111D17] text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                Category Code *
-              </label>
-              <input
-                type="text"
-                placeholder="e.g. TRAVEL"
-                disabled={isEditing}
-                value={formData.code}
-                onChange={(e) => setFormData({ ...formData, code: e.target.value.toUpperCase() })}
-                className="w-full px-3 py-2 text-sm font-mono uppercase rounded-xl border border-slate-300 dark:border-[#1A3125] bg-white dark:bg-[#111D17] text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 disabled:opacity-60"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-              Max Policy Limit per Claim (PKR)
-            </label>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Limit per claim" htmlFor="cat-limit" hint={perClaim ? `Claims above ${pkr(perClaim)} are refused` : 'Leave empty for no limit'}>
             <div className="relative">
-              <span className="absolute left-3 top-2.5 text-xs font-semibold text-slate-400">PKR</span>
-              <input
-                type="number"
-                min="0"
-                step="100"
-                placeholder="0 for unlimited"
-                value={formData.maxLimitPkr}
-                onChange={(e) => setFormData({ ...formData, maxLimitPkr: e.target.value })}
-                className="w-full pl-12 pr-3 py-2 text-sm font-mono tabular-nums rounded-xl border border-slate-300 dark:border-[#1A3125] bg-white dark:bg-[#111D17] text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
-              />
+              <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-xs font-semibold text-slate-400">PKR</span>
+              <input id="cat-limit" type="number" min="0" step="100" className={cn(inputCls, 'pl-12 tabular-nums')} value={form.maxLimitPkr} onChange={set('maxLimitPkr')} placeholder="No limit" />
             </div>
-            <p className="text-[11px] text-slate-400 dark:text-[#7E9E8F] mt-1">
-              Claims exceeding this ceiling trigger automatic rejection or escalation. Enter 0 for no limit.
-            </p>
-          </div>
+          </Field>
+          <Field label="Limit per employee per month" htmlFor="cat-monthly" error={touched && errors.monthly} hint={monthly ? `${pkr(monthly)} each calendar month` : 'Leave empty for no monthly limit'}>
+            <div className="relative">
+              <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-xs font-semibold text-slate-400">PKR</span>
+              <input id="cat-monthly" type="number" min="0" step="100" className={cn(inputCls, 'pl-12 tabular-nums')} value={form.monthlyLimitPkr} onChange={set('monthlyLimitPkr')} placeholder="No limit" />
+            </div>
+          </Field>
+        </div>
 
-          <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-              Description & Audit Policy
-            </label>
-            <textarea
-              rows="2"
-              placeholder="e.g. Fuel allowance, highway tolls, taxi receipts..."
-              value={formData.description}
-              onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-              className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300 dark:border-[#1A3125] bg-white dark:bg-[#111D17] text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
-            />
-          </div>
+        <Field label="Guidance for employees" htmlFor="cat-desc" optional>
+          <textarea id="cat-desc" rows={2} maxLength={500} className={textareaCls} value={form.description} onChange={set('description')} placeholder="e.g. Taxi, ride-hailing and fuel for client visits. Not daily commute." />
+        </Field>
 
-          {/* Toggle Switches */}
-          <div className="pt-2 border-t border-slate-100 dark:border-[#1A3125] space-y-3">
-            <label className="flex items-center justify-between cursor-pointer p-2 rounded-xl hover:bg-slate-50 dark:hover:bg-[#162720]/40 transition">
-              <div className="space-y-0.5">
-                <span className="text-xs font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
-                  <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                  Receipt Required
-                </span>
-                <p className="text-[11px] text-slate-400 dark:text-[#7E9E8F]">
-                  Strictly rejects any claim submitted without an image/PDF receipt.
-                </p>
-              </div>
-              <input
-                type="checkbox"
-                checked={formData.requiresReceipt}
-                onChange={(e) => setFormData({ ...formData, requiresReceipt: e.target.checked })}
-                className="w-4 h-4 rounded text-emerald-600 accent-[#00C471] cursor-pointer"
-              />
-            </label>
-
-            <label className="flex items-center justify-between cursor-pointer p-2 rounded-xl hover:bg-slate-50 dark:hover:bg-[#162720]/40 transition">
-              <div className="space-y-0.5">
-                <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                  Active Status
-                </span>
-                <p className="text-[11px] text-slate-400 dark:text-[#7E9E8F]">
-                  Active categories appear in employee claim submission dropdown.
-                </p>
-              </div>
-              <input
-                type="checkbox"
-                checked={formData.isActive}
-                onChange={(e) => setFormData({ ...formData, isActive: e.target.checked })}
-                className="w-4 h-4 rounded text-emerald-600 accent-[#00C471] cursor-pointer"
-              />
-            </label>
-          </div>
-
-          {/* Modal Actions */}
-          <div className="flex items-center justify-end gap-2.5 pt-4 border-t border-slate-100 dark:border-[#1A3125]">
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={isLoading}
-              className="h-9 px-4 text-xs font-semibold rounded-xl text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#162720] border border-slate-200/80 dark:border-[#1A3125] transition cursor-pointer"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={isLoading}
-              className="h-9 px-5 text-xs font-semibold rounded-xl bg-[#00C471] hover:bg-[#049856] text-white shadow-xs shadow-emerald-600/20 active:scale-[0.98] transition-all disabled:opacity-50 cursor-pointer"
-            >
-              {isLoading ? 'Saving...' : isEditing ? 'Save Changes' : 'Create Category'}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Toggle id="cat-receipt" checked={form.requiresReceipt} onChange={(v) => setForm((f) => ({ ...f, requiresReceipt: v }))} label="Receipt required" hint="Claims without a receipt are refused." />
+          <Toggle id="cat-active" checked={form.isActive} onChange={(v) => setForm((f) => ({ ...f, isActive: v }))} label="Open for claims" hint="Turn off to stop new claims without archiving." />
+        </div>
+      </form>
+    </Dialog>
   );
 }

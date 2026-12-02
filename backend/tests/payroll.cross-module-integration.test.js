@@ -181,12 +181,27 @@ describe('Module M9 — Cross-Module Integration & Bug Verification', { timeout:
     // Also mark its slip deleted
     await Payslip.updateMany({ payrollRunId: currentRun._id }, { isDeleted: true });
 
+    // An encashment the archived run was holding (not yet paid out)
+    const { LeaveEncashment } = await import('../src/models/leaveEncashment.model.js');
+    const { insertedId: encId } = await LeaveEncashment.collection.insertOne({
+      employeeId: testEmp._id, year: testYear, leaveTypeId: new mongoose.Types.ObjectId(), days: 2,
+      dailyRatePaisa: 200000, totalAmountPaisa: 400000, status: 'processed', paymentStatus: 'in_payroll',
+      payrollRunId: currentRun._id, createdAt: new Date()
+    });
+
     // 2. Generate new payroll run for the same month/year
     const newRun = await executeBatchPayrollCalculation({ month: testMonth, year: testYear, actor: adminUser });
     expect(newRun).toBeDefined();
     expect(newRun.isDeleted).toBe(false);
     expect(newRun.status).toBe('review');
     expect(newRun._id.toString()).not.toBe(currentRun._id.toString());
+
+    // The held encashment moves to the new run and is paid in it, instead of being lost
+    const enc = await LeaveEncashment.findById(encId).lean();
+    expect(String(enc.payrollRunId)).toBe(String(newRun._id));
+    const slip = await Payslip.findOne({ payrollRunId: newRun._id, employeeId: testEmp._id }).lean();
+    expect(slip.earnings.some((e) => e.category === 'encashment' && e.amount === 400000)).toBe(true);
+    await LeaveEncashment.deleteOne({ _id: encId });
   });
 });
 

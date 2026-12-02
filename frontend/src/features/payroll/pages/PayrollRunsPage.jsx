@@ -1,39 +1,14 @@
 /**
  * @file PayrollRunsPage.jsx
- * @description Monthly Batch Payroll Runs dashboard with 4-stage release lifecycle tracking and Archive Bucket.
- * 
- * SPECIFICATION & CRAFT:
- * - Module: M9 Payroll (BUILD-GUIDE Section 12 · Rows 9.7 & 9.8)
- * - Layer: Feature Page (React 18 / Tailwind)
- * - Theme: ELVARA Emerald Design System (Strict adherence to DESIGN.md & docs/UI-REFERENCE.md)
- * - Features: Active Runs vs Archive Bucket switcher tabs, 4 financial overview stat cards,
- *             1px hairline precision data table, soft-archival, revert, permanent delete,
- *             and polished ConfirmDialog modals with zero window.confirm calls.
+ * @description Payroll Overview: the year's payroll at a glance (from the server summary, across all
+ * runs, not just this page) and every monthly run with its stage. payroll.run:all generates runs,
+ * payroll.manage:all archives/restores them, only Super Admin deletes archived runs permanently.
  */
 
 import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import {
-  Calendar,
-  DollarSign,
-  Plus,
-  Play,
-  Users,
-  CheckCircle2,
-  Clock,
-  AlertCircle,
-  Eye,
-  TrendingUp,
-  FileCheck2,
-  Layers,
-  X,
-  Lock,
-  Trash2,
-  Archive,
-  RotateCcw,
-  Search,
-  ShieldCheck
-} from 'lucide-react';
+import { useNavigate, Link } from 'react-router-dom';
+import { toast } from 'sonner';
+import { Play, Users, Archive, RotateCcw, Trash2, ChevronDown, ArrowRight, Wallet, Hourglass, CalendarClock, Receipt, FileText } from 'lucide-react';
 import {
   useGetPayrollRunsQuery,
   useDeletePayrollRunMutation,
@@ -41,552 +16,411 @@ import {
   usePermanentDeletePayrollRunMutation
 } from '../payrollApi.js';
 import { PrePayrollAuditModal } from '../components/PrePayrollAuditModal.jsx';
+import { MONTHS, formatPkr, RunStatusBadge, MonthStamp, Pager } from '../components/PayrollParts.jsx';
+import { PageHeader } from '../../../components/common/PageHeader.jsx';
+import { BackButton } from '../../../components/common/BackButton.jsx';
 import { ConfirmDialog } from '../../../components/common/ConfirmDialog.jsx';
-import { Can } from '../../../components/common/Can.jsx';
-import { toast } from 'sonner';
 import { ScreenSkeleton } from '../../../components/common/ScreenSkeleton.jsx';
 import { RefreshButton } from '../../../components/common/RefreshButton.jsx';
 import { usePermission } from '../../../hooks/usePermission.js';
+import { PermissionDeniedState } from '../../../components/common/PermissionDeniedState.jsx';
 import { cn } from '../../../lib/utils.js';
 
-export function PayrollRunsPage() {
-  const { can, isSuperAdmin } = usePermission();
+const LIMIT = 12;
+
+function SummaryCard({ icon: Icon, label, value, hint, tone = 'slate' }) {
+  const tones = {
+    emerald: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300',
+    amber: 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300',
+    sky: 'bg-sky-50 text-sky-700 dark:bg-sky-950/40 dark:text-sky-300',
+    slate: 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+  };
+  return (
+    <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-xs">
+      <div className="flex items-center gap-2.5">
+        <span className={cn('w-9 h-9 rounded-xl flex items-center justify-center', tones[tone])}>
+          <Icon style={{ width: 18, height: 18 }} />
+        </span>
+        <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">{label}</span>
+      </div>
+      <p className="mt-3 text-2xl font-extrabold tabular-nums text-slate-900 dark:text-white">{value}</p>
+      {hint && <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">{hint}</p>}
+    </div>
+  );
+}
+
+function PayrollRunsView() {
+  const { canScope, isSuperAdmin } = usePermission();
+  const canGenerate = canScope('payroll.run', 'all');
+  const canManage = canScope('payroll.manage', 'all');
   const navigate = useNavigate();
-  const [activeTab, setActiveTab] = useState('active'); // 'active' | 'archived'
+
+  const thisYear = new Date().getFullYear();
+  const [year, setYear] = useState(thisYear);
+  const [tab, setTab] = useState('all'); // all | draft | review | approved | paid | archive
   const [page, setPage] = useState(1);
-  const [statusFilter, setStatusFilter] = useState('');
-  const [yearFilter, setYearFilter] = useState(new Date().getFullYear().toString());
-  const [searchQuery, setSearchQuery] = useState('');
-
-  // Generation Modal State
-  const [isModalOpen, setIsModalOpen] = useState(false);
-
-  // Lifecycle Dialog Targets
+  const [isGenerateOpen, setIsGenerateOpen] = useState(false);
   const [archiveTarget, setArchiveTarget] = useState(null);
-  const [revertTarget, setRevertTarget] = useState(null);
-  const [permanentDeleteTarget, setPermanentDeleteTarget] = useState(null);
+  const [restoreTarget, setRestoreTarget] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
 
-  // Mutations
-  const [deletePayrollRun, { isLoading: isArchiving }] = useDeletePayrollRunMutation();
-  const [restorePayrollRun, { isLoading: isRestoring }] = useRestorePayrollRunMutation();
-  const [permanentDeletePayrollRun, { isLoading: isPermanentDeleting }] = usePermanentDeletePayrollRunMutation();
-
-  const { data, isLoading, isFetching, refetch } = useGetPayrollRunsQuery({
+  const isArchiveTab = tab === 'archive';
+  // currentData: a new tab/year/page never shows the previous list while loading
+  const { currentData: data, isFetching, refetch } = useGetPayrollRunsQuery({
     page,
-    limit: 20,
-    status: activeTab === 'active' && statusFilter ? statusFilter : undefined,
-    year: yearFilter ? parseInt(yearFilter, 10) : undefined,
-    archived: activeTab === 'archived' ? 'true' : 'false'
+    limit: LIMIT,
+    year,
+    status: !isArchiveTab && tab !== 'all' ? tab : undefined,
+    archived: isArchiveTab ? 'true' : 'false'
   });
-
+  const isLoading = isFetching && !data;
   const runs = data?.data || [];
-  const meta = data?.meta || { totalDocs: 0, totalPages: 1 };
-  const activeCount = data?.activeCount ?? (activeTab === 'active' ? (meta.totalDocs || runs.length) : 0);
-  const archivedCount = data?.archivedCount ?? (activeTab === 'archived' ? (meta.totalDocs || runs.length) : 0);
+  const total = data?.meta?.totalDocs ?? runs.length;
+  const summary = data?.summary;
 
-  const months = [
-    { value: 1, label: 'January' },
-    { value: 2, label: 'February' },
-    { value: 3, label: 'March' },
-    { value: 4, label: 'April' },
-    { value: 5, label: 'May' },
-    { value: 6, label: 'June' },
-    { value: 7, label: 'July' },
-    { value: 8, label: 'August' },
-    { value: 9, label: 'September' },
-    { value: 10, label: 'October' },
-    { value: 11, label: 'November' },
-    { value: 12, label: 'December' }
+  const [archiveRun, { isLoading: isArchiving }] = useDeletePayrollRunMutation();
+  const [restoreRun, { isLoading: isRestoring }] = useRestorePayrollRunMutation();
+  const [deleteRun, { isLoading: isDeleting }] = usePermanentDeletePayrollRunMutation();
+
+  const label = (r) => (r ? `${MONTHS[r.month - 1]} ${r.year}` : '');
+  const run = async (promise, success, close) => {
+    try {
+      await promise.unwrap();
+      toast.success(success);
+    } catch (err) {
+      toast.error(err?.data?.message || err?.message || 'Something went wrong');
+    } finally {
+      close();
+    }
+  };
+
+  const changeTab = (id) => {
+    setTab(id);
+    setPage(1);
+  };
+
+  const pendingRuns = summary ? summary.runs.draft + summary.runs.review + summary.runs.approved : 0;
+  const tabs = [
+    { id: 'all', label: 'All runs', count: summary ? pendingRuns + summary.runs.paid : null },
+    { id: 'draft', label: 'Draft', count: summary?.runs.draft },
+    { id: 'review', label: 'In review', count: summary?.runs.review },
+    { id: 'approved', label: 'Approved', count: summary?.runs.approved },
+    { id: 'paid', label: 'Paid', count: summary?.runs.paid },
+    ...(canManage ? [{ id: 'archive', label: 'Archive', count: data?.archivedCount }] : [])
   ];
 
-  // Soft Archive Handler
-  const handleArchiveConfirm = async () => {
-    if (!archiveTarget) return;
-    const mName = months.find((m) => m.value === archiveTarget.month)?.label || `M${archiveTarget.month}`;
-    try {
-      await deletePayrollRun(archiveTarget._id).unwrap();
-      toast.success(`Payroll run for ${mName} ${archiveTarget.year} moved to Archive.`);
-      setArchiveTarget(null);
-      refetch();
-    } catch (err) {
-      toast.error(err?.data?.message || err?.message || 'Failed to archive payroll run');
-    }
-  };
-
-  // Revert Handler
-  const handleRevertConfirm = async () => {
-    if (!revertTarget) return;
-    const mName = months.find((m) => m.value === revertTarget.month)?.label || `M${revertTarget.month}`;
-    try {
-      await restorePayrollRun(revertTarget._id).unwrap();
-      toast.success(`Payroll run for ${mName} ${revertTarget.year} restored to active runs.`);
-      setRevertTarget(null);
-      refetch();
-    } catch (err) {
-      toast.error(err?.data?.message || err?.message || 'Failed to restore payroll run');
-    }
-  };
-
-  // Permanent Delete Handler
-  const handlePermanentDeleteConfirm = async () => {
-    if (!permanentDeleteTarget) return;
-    const mName = months.find((m) => m.value === permanentDeleteTarget.month)?.label || `M${permanentDeleteTarget.month}`;
-    try {
-      await permanentDeletePayrollRun(permanentDeleteTarget._id).unwrap();
-      toast.success(`Payroll run for ${mName} ${permanentDeleteTarget.year} permanently deleted.`);
-      setPermanentDeleteTarget(null);
-      refetch();
-    } catch (err) {
-      toast.error(err?.data?.message || err?.message || 'Failed to permanently delete payroll run');
-    }
-  };
-
-  const getStatusBadge = (status) => {
-    switch (status) {
-      case 'draft':
-        return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 border border-amber-200/80 dark:border-amber-800/50">
-            <Clock className="w-3 h-3 text-amber-600" /> Draft
-          </span>
-        );
-      case 'review':
-        return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-400 border border-blue-200/80 dark:border-blue-800/50">
-            <Eye className="w-3 h-3 text-blue-600" /> Under Review
-          </span>
-        );
-      case 'approved':
-        return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border border-emerald-200/80 dark:border-emerald-800/50">
-            <FileCheck2 className="w-3 h-3 text-emerald-600" /> Approved
-          </span>
-        );
-      case 'paid':
-        return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border border-emerald-200/80 dark:border-emerald-800/50">
-            <CheckCircle2 className="w-3 h-3 text-emerald-600" /> Disbursed (Paid)
-          </span>
-        );
-      default:
-        return (
-          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-800 dark:bg-[#15231C] dark:text-slate-300 border border-slate-200/80 dark:border-[#1A3125]">
-            {status}
-          </span>
-        );
-    }
-  };
-
-  // Quick aggregate metrics
-  if (isLoading && !data) {
-    return (
-      <div className="p-6 max-w-7xl mx-auto space-y-6">
-        <ScreenSkeleton variant="table" />
+  const RunSummary = ({ r }) =>
+    r ? (
+      <div className="flex items-center gap-3">
+        <MonthStamp month={r.month} year={r.year} muted={r.isDeleted} />
+        <div className="min-w-0 text-xs">
+          <p className="text-sm font-semibold text-slate-900 dark:text-white">{label(r)}</p>
+          <p className="text-slate-500">
+            {r.totalEmployees ?? 0} employees · net {formatPkr(r.totalNetPay)}
+          </p>
+          <div className="mt-1">
+            <RunStatusBadge status={r.status} />
+          </div>
+        </div>
       </div>
-    );
-  }
-
-  const totalDisbursedPaisa = runs
-    .filter((r) => r.status === 'paid')
-    .reduce((sum, r) => sum + (r.totalNetPay || 0), 0);
-
-  const activeReviewRuns = runs.filter((r) => r.status === 'review' || r.status === 'draft').length;
-
-  const filteredRuns = searchQuery.trim()
-    ? runs.filter((run) => {
-        const mName = months.find((m) => m.value === run.month)?.label || '';
-        const searchStr = `${mName} ${run.year} ${run.status}`.toLowerCase();
-        return searchStr.includes(searchQuery.toLowerCase());
-      })
-    : runs;
+    ) : null;
 
   return (
-    <div className="p-6 max-w-7xl mx-auto space-y-6">
-      {/* 1. Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="p-2.5 bg-emerald-50 dark:bg-emerald-950/40 text-[#00C471] rounded-2xl border border-emerald-200/60 dark:border-emerald-800/40 shadow-xs">
-            <Layers className="w-6 h-6" />
+    <div className="space-y-6">
+      <BackButton fallback="/" />
+      <PageHeader
+        title="Payroll Overview"
+        subtitle="Monthly payroll runs: from draft to paid, with what was paid out this year."
+        actions={
+          <div className="flex items-center gap-2 flex-wrap">
+            <div className="relative">
+              <select
+                value={year}
+                onChange={(e) => {
+                  setYear(Number(e.target.value));
+                  setPage(1);
+                }}
+                aria-label="Year"
+                className="appearance-none bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200 text-xs font-semibold rounded-xl pl-3 pr-8 h-9 hover:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 shadow-xs cursor-pointer"
+              >
+                {[thisYear + 1, thisYear, thisYear - 1, thisYear - 2, thisYear - 3].map((y) => (
+                  <option key={y} value={y}>
+                    Year {y}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            </div>
+            <RefreshButton onRefresh={refetch} isFetching={isFetching} />
+            {canManage && (
+              <Link
+                to="/payroll/payslip-template"
+                className="inline-flex items-center gap-1.5 px-3 h-9 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 shadow-xs whitespace-nowrap"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                Slip template
+              </Link>
+            )}
+            {canGenerate && (
+              <button
+                type="button"
+                onClick={() => setIsGenerateOpen(true)}
+                className="inline-flex items-center gap-1.5 px-4 h-9 rounded-xl bg-[#00C471] hover:bg-[#049856] text-white text-xs font-bold shadow-sm cursor-pointer whitespace-nowrap"
+              >
+                <Play className="w-3.5 h-3.5 fill-white" />
+                Run payroll
+              </button>
+            )}
           </div>
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-              Monthly Payroll Runs
-            </h1>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              End-to-end 4-stage batch compensation calculation, tax withholding & salary disbursement
-            </p>
+        }
+      />
+
+      {/* Year at a glance (server-side, all runs of the year) */}
+      <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <SummaryCard icon={Wallet} tone="emerald" label={`Paid out in ${year}`} value={formatPkr(summary?.paidNetPaisa, { compact: true })} hint={summary ? `${summary.runs.paid} paid run(s) · net to employees` : ' '} />
+        <SummaryCard icon={Receipt} tone="sky" label="Tax withheld" value={formatPkr(summary?.paidTaxPaisa, { compact: true })} hint="On paid runs this year" />
+        <SummaryCard icon={Hourglass} tone="amber" label="Waiting to be paid" value={formatPkr(summary?.pendingNetPaisa, { compact: true })} hint={`${pendingRuns} run(s) in draft, review or approved`} />
+        <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-xs">
+          <div className="flex items-center gap-2.5">
+            <span className="w-9 h-9 rounded-xl flex items-center justify-center bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+              <CalendarClock style={{ width: 18, height: 18 }} />
+            </span>
+            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Latest run</span>
           </div>
-        </div>
-
-        {/* Right Aligned Controls Bar (All h-9) */}
-        <div className="flex items-center gap-2.5">
-          <RefreshButton onRefresh={refetch} isFetching={isFetching} />
-
-          {(isSuperAdmin || can('payroll.run')) && (
+          {summary?.latest ? (
             <button
               type="button"
-              onClick={() => setIsModalOpen(true)}
-              className="h-9 px-4 inline-flex items-center gap-2 bg-[#00C471] hover:bg-[#049856] text-white rounded-xl text-xs font-semibold shadow-xs shadow-emerald-600/20 active:scale-[0.98] transition-all cursor-pointer"
+              onClick={() => navigate(`/payroll/runs/${summary.latest._id}`)}
+              className="mt-3 group w-full text-left cursor-pointer"
             >
-              <Play className="w-3.5 h-3.5 fill-white" />
-              <span>Generate Payroll Run</span>
+              <p className="text-lg font-extrabold text-slate-900 dark:text-white group-hover:text-emerald-600">{label(summary.latest)}</p>
+              <div className="mt-1 flex items-center gap-2">
+                <RunStatusBadge status={summary.latest.status} />
+                <span className="text-xs text-emerald-600 inline-flex items-center gap-0.5">
+                  Open <ArrowRight className="w-3 h-3" />
+                </span>
+              </div>
             </button>
+          ) : (
+            <p className="mt-3 text-sm text-slate-500">No runs in {year} yet</p>
           )}
         </div>
-      </div>
+      </section>
 
-      {/* 2. Overview Stat Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white dark:bg-[#111D17] p-5 rounded-2xl border border-slate-200/80 dark:border-[#1A3125] shadow-xs flex items-center gap-4">
-          <div className="p-3 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border border-emerald-200/60 dark:border-emerald-800/40 rounded-xl">
-            <Calendar className="w-5 h-5" />
-          </div>
-          <div>
-            <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
-              Total Recorded Runs
-            </p>
-            <p className="text-2xl font-bold text-slate-900 dark:text-white font-mono tabular-nums mt-0.5">
-              {activeCount}
-            </p>
-          </div>
-        </div>
-
-        <div className="bg-white dark:bg-[#111D17] p-5 rounded-2xl border border-slate-200/80 dark:border-[#1A3125] shadow-xs flex items-center gap-4">
-          <div className="p-3 bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 border border-amber-200/60 dark:border-amber-800/40 rounded-xl">
-            <Clock className="w-5 h-5" />
-          </div>
-          <div>
-            <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
-              Draft / Under Review
-            </p>
-            <p className="text-2xl font-bold text-amber-700 dark:text-amber-400 font-mono tabular-nums mt-0.5">
-              {activeReviewRuns}
-            </p>
-          </div>
-        </div>
-
-        <div className="bg-white dark:bg-[#111D17] p-5 rounded-2xl border border-slate-200/80 dark:border-[#1A3125] shadow-xs flex items-center gap-4">
-          <div className="p-3 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border border-emerald-200/60 dark:border-emerald-800/40 rounded-xl">
-            <TrendingUp className="w-5 h-5" />
-          </div>
-          <div>
-            <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
-              Disbursed (Selected Year)
-            </p>
-            <p className="text-xl font-bold text-emerald-700 dark:text-emerald-400 font-mono tabular-nums mt-0.5">
-              PKR {(totalDisbursedPaisa / 100).toLocaleString('en-PK', { maximumFractionDigits: 0 })}
-            </p>
-          </div>
-        </div>
-
-        <div className="bg-white dark:bg-[#111D17] p-5 rounded-2xl border border-slate-200/80 dark:border-[#1A3125] shadow-xs flex items-center gap-4">
-          <div className="p-3 bg-slate-100 dark:bg-[#15231C] text-slate-700 dark:text-slate-300 border border-slate-200/60 dark:border-[#1A3125] rounded-xl">
-            <ShieldCheck className="w-5 h-5" />
-          </div>
-          <div>
-            <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
-              Compliance Standard
-            </p>
-            <p className="text-sm font-semibold text-slate-900 dark:text-white mt-1">
-              FBR / EOBI / PESSI
-            </p>
-          </div>
-        </div>
-      </div>
-
-      {/* 3. Top View Switcher Tabs: Active Runs vs Archive Bucket */}
-      <div className="flex items-center gap-2 border-b border-slate-200/80 dark:border-[#1A3125] pb-3">
-        <button
-          type="button"
-          onClick={() => {
-            setActiveTab('active');
-            setPage(1);
-          }}
-          className={cn(
-            'inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer',
-            activeTab === 'active'
-              ? 'bg-[#00C471] text-white shadow-xs shadow-emerald-600/20'
-              : 'bg-white dark:bg-[#111D17] text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white border border-slate-200/80 dark:border-[#1A3125]'
-          )}
-        >
-          <Layers className="w-3.5 h-3.5" />
-          <span>Active Runs</span>
-          <span className={cn(
-            'ml-1 px-1.5 py-0.2 rounded-full text-[10px] font-bold font-mono',
-            activeTab === 'active' ? 'bg-white/20 text-white' : 'bg-slate-100 dark:bg-[#15231C] text-slate-600 dark:text-slate-400'
-          )}>
-            {activeCount}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            setActiveTab('archived');
-            setPage(1);
-          }}
-          className={cn(
-            'inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer',
-            activeTab === 'archived'
-              ? 'bg-rose-600 text-white shadow-xs shadow-rose-600/20'
-              : 'bg-white dark:bg-[#111D17] text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white border border-slate-200/80 dark:border-[#1A3125]'
-          )}
-        >
-          <Archive className="w-3.5 h-3.5" />
-          <span>Archive Bucket</span>
-          <span className={cn(
-            'ml-1 px-1.5 py-0.2 rounded-full text-[10px] font-bold font-mono',
-            activeTab === 'archived' ? 'bg-white/20 text-white' : 'bg-slate-100 dark:bg-[#15231C] text-slate-600 dark:text-slate-400'
-          )}>
-            {archivedCount}
-          </span>
-        </button>
-      </div>
-
-      {/* 4. Filters & Search Toolbar */}
-      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-white dark:bg-[#111D17] p-4 rounded-2xl border border-slate-200/80 dark:border-[#1A3125] shadow-xs">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-2">
-            <label className="text-[11px] font-semibold text-slate-500 uppercase">Year:</label>
-            <select
-              value={yearFilter}
-              onChange={(e) => setYearFilter(e.target.value)}
-              className="h-9 px-3 bg-slate-50 dark:bg-[#15231C] border border-slate-200/80 dark:border-[#1A3125] rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-2 focus:ring-[#00C471]/30 cursor-pointer"
-            >
-              <option value="">All Years</option>
-              {[2024, 2025, 2026, 2027].map((y) => (
-                <option key={y} value={y}>{y}</option>
-              ))}
-            </select>
-          </div>
-
-          {activeTab === 'active' && (
-            <div className="flex items-center gap-2">
-              <label className="text-[11px] font-semibold text-slate-500 uppercase">Status:</label>
-              <select
-                value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value)}
-                className="h-9 px-3 bg-slate-50 dark:bg-[#15231C] border border-slate-200/80 dark:border-[#1A3125] rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-2 focus:ring-[#00C471]/30 cursor-pointer"
+      <section className="rounded-2xl border border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-slate-900 p-5 shadow-xs space-y-4">
+        <div role="tablist" aria-label="Run stage" className="flex items-center gap-1 overflow-x-auto scrollbar-none p-1 bg-slate-100/80 dark:bg-slate-800/60 rounded-xl w-fit max-w-full">
+          {tabs.map((t) => {
+            const on = tab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={on}
+                onClick={() => changeTab(t.id)}
+                className={cn(
+                  'flex items-center gap-1.5 px-3 h-8 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer',
+                  on
+                    ? t.id === 'archive'
+                      ? 'bg-slate-700 text-white shadow-xs'
+                      : 'bg-[#00C471] text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-white dark:hover:bg-slate-800'
+                )}
               >
-                <option value="">All Stages</option>
-                <option value="draft">Draft</option>
-                <option value="review">Under Review</option>
-                <option value="approved">Approved</option>
-                <option value="paid">Disbursed (Paid)</option>
-              </select>
-            </div>
-          )}
+                {t.label}
+                {t.count != null && (
+                  <span className={cn('min-w-5 px-1.5 rounded-full text-[10px] font-bold tabular-nums leading-4', on ? 'bg-white/25 text-white' : 'bg-slate-200/80 dark:bg-slate-700 text-slate-600 dark:text-slate-300')}>
+                    {t.count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </div>
 
-        {/* Live Search */}
-        <div className="relative w-full sm:w-64">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            placeholder="Search month or year..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full h-9 pl-9 pr-3 text-xs bg-slate-50 dark:bg-[#15231C] border border-slate-200/80 dark:border-[#1A3125] rounded-xl text-slate-800 dark:text-slate-200 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#00C471]/30"
-          />
-        </div>
-      </div>
+        {isArchiveTab && (
+          <p className="text-xs text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2.5">
+            Archived runs are hidden from employees. Restore one to bring it back, or (Super Admin) delete it for good, which also returns its encashments, loan
+            installments and expense claims to the queue.
+          </p>
+        )}
 
-      {/* 5. Runs Table */}
-      <div className="bg-white dark:bg-[#111D17] rounded-2xl border border-slate-200/80 dark:border-[#1A3125] overflow-hidden shadow-xs">
         {isLoading ? (
-          <div className="p-4">
-            <ScreenSkeleton variant="table" title="Payroll Run Batches" message="Loading payroll run history and stage lifecycles..." rows={5} />
-          </div>
-        ) : filteredRuns.length === 0 ? (
-          <div className="py-20 text-center space-y-3">
-            <div className="w-12 h-12 mx-auto rounded-full bg-slate-100 dark:bg-[#15231C] border border-slate-200/80 dark:border-[#1A3125] flex items-center justify-center text-slate-400">
-              {activeTab === 'archived' ? <Archive className="w-6 h-6 text-rose-500" /> : <Calendar className="w-6 h-6" />}
-            </div>
-            <h3 className="text-base font-semibold text-slate-900 dark:text-white">
-              {activeTab === 'archived' ? 'Archive Bucket is Empty' : 'No Payroll Runs Found'}
-            </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto">
-              {activeTab === 'archived'
-                ? 'No archived payroll runs found. Soft-deleted payroll runs appear here and can be reverted or permanently removed.'
-                : 'There are no payroll calculation runs generated for this filter. Click "Generate Payroll Run" to initiate batch calculation.'}
+          <ScreenSkeleton variant="table" title="Payroll runs" message="Loading payroll runs…" rows={4} />
+        ) : runs.length === 0 ? (
+          <div className="py-16 text-center">
+            <span className="w-12 h-12 mx-auto rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 text-[#00C471] flex items-center justify-center">
+              {isArchiveTab ? <Archive className="w-6 h-6" /> : <CalendarClock className="w-6 h-6" />}
+            </span>
+            <h4 className="mt-3 text-sm font-bold text-slate-900 dark:text-white">
+              {isArchiveTab ? 'The archive is empty' : `No ${tab === 'all' ? '' : `${tabs.find((t) => t.id === tab)?.label.toLowerCase()} `}runs in ${year}`}
+            </h4>
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto">
+              {canGenerate && !isArchiveTab ? 'Lock the month’s attendance, then use "Run payroll" to calculate it.' : 'Payroll runs your team creates will show up here.'}
             </p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm text-slate-600 dark:text-slate-300 border-collapse">
-              <thead className="bg-slate-50/75 dark:bg-[#0E1A14] text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider border-b border-slate-200/80 dark:border-[#1A3125]">
-                <tr>
-                  <th className="py-3.5 px-6">Payroll Period</th>
-                  <th className="py-3.5 px-6">Stage / Status</th>
-                  <th className="py-3.5 px-6 text-center">Headcount</th>
-                  <th className="py-3.5 px-6 text-right">Gross Pay</th>
-                  <th className="py-3.5 px-6 text-right">Tax Withheld</th>
-                  <th className="py-3.5 px-6 text-right">Net Disbursement</th>
-                  <th className="py-3.5 px-6 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-[#1A3125]">
-                {filteredRuns.map((run) => {
-                  const monthName = months.find((m) => m.value === run.month)?.label || `M${run.month}`;
-                  return (
-                    <tr
-                      key={run._id}
-                      className="hover:bg-slate-50/60 dark:hover:bg-[#15231C]/50 transition-colors"
-                    >
-                      <td className="py-3.5 px-6">
+          <>
+            <div className="overflow-x-auto rounded-xl border border-slate-200/80 dark:border-slate-800">
+              <table className="w-full min-w-[820px] text-left text-xs">
+                <thead className="bg-slate-50 dark:bg-slate-800/60 text-[11px] font-semibold text-slate-500 dark:text-slate-400 border-b border-slate-200/80 dark:border-slate-800">
+                  <tr>
+                    <th className="py-3 pl-4 pr-3">Month</th>
+                    <th className="py-3 px-3">Stage</th>
+                    <th className="py-3 px-3 text-right">Employees</th>
+                    <th className="py-3 px-3 text-right">Gross</th>
+                    <th className="py-3 px-3 text-right">Tax</th>
+                    <th className="py-3 px-3 text-right">Net pay</th>
+                    <th className="py-3 pl-3 pr-4 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {runs.map((r) => (
+                    <tr key={r._id} className="hover:bg-emerald-50/40 dark:hover:bg-slate-800/40 transition-colors">
+                      <td className="py-3 pl-4 pr-3">
                         <div className="flex items-center gap-3">
-                          <div className={cn(
-                            'w-9 h-9 rounded-xl border flex items-center justify-center font-bold text-xs font-mono',
-                            activeTab === 'archived'
-                              ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-200/60 dark:border-rose-800/40 text-rose-700 dark:text-rose-400'
-                              : 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200/60 dark:border-emerald-800/40 text-emerald-700 dark:text-emerald-400'
-                          )}>
-                            {run.month < 10 ? `0${run.month}` : run.month}
-                          </div>
+                          <MonthStamp month={r.month} year={r.year} muted={isArchiveTab} />
                           <div>
-                            <div className="font-semibold text-slate-900 dark:text-white">
-                              {monthName} {run.year}
-                            </div>
-                            <div className="text-[11px] text-slate-400 dark:text-slate-500">
-                              Created {new Date(run.createdAt).toLocaleDateString()}
-                            </div>
+                            <p className="text-sm font-semibold text-slate-900 dark:text-white">{label(r)}</p>
+                            <p className="text-[11px] text-slate-400">
+                              {r.payDate ? `Pay date ${new Date(r.payDate).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })}` : `Created ${new Date(r.createdAt).toLocaleDateString('en-GB')}`}
+                            </p>
                           </div>
                         </div>
                       </td>
-
-                      <td className="py-3.5 px-6">
-                        {getStatusBadge(run.status)}
+                      <td className="py-3 px-3">
+                        <RunStatusBadge status={r.status} />
                       </td>
-
-                      <td className="py-3.5 px-6 text-center">
-                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-slate-700 dark:text-slate-300 font-mono tabular-nums">
+                      <td className="py-3 px-3 text-right tabular-nums">
+                        <span className="inline-flex items-center gap-1 font-semibold text-slate-700 dark:text-slate-200">
                           <Users className="w-3.5 h-3.5 text-slate-400" />
-                          {run.totalEmployees ?? run.employeeCount ?? 0}
+                          {r.totalEmployees ?? 0}
                         </span>
                       </td>
-
-                      <td className="py-3.5 px-6 text-right font-medium text-slate-800 dark:text-slate-200 font-mono tabular-nums text-xs">
-                        PKR {((run.totalGrossPay || 0) / 100).toLocaleString('en-PK')}
-                      </td>
-
-                      <td className="py-3.5 px-6 text-right font-medium text-rose-600 dark:text-rose-400 font-mono tabular-nums text-xs">
-                        PKR {(((run.totalTaxWithheld ?? run.totalIncomeTax) || 0) / 100).toLocaleString('en-PK')}
-                      </td>
-
-                      <td className="py-3.5 px-6 text-right font-bold text-emerald-700 dark:text-emerald-400 font-mono tabular-nums text-xs">
-                        PKR {((run.totalNetPay || 0) / 100).toLocaleString('en-PK')}
-                      </td>
-
-                      <td className="py-3.5 px-6 text-right">
-                        <div className="flex items-center justify-end gap-2">
-                          {activeTab === 'active' ? (
+                      <td className="py-3 px-3 text-right tabular-nums text-slate-700 dark:text-slate-300">{formatPkr(r.totalGrossPay)}</td>
+                      <td className="py-3 px-3 text-right tabular-nums text-rose-600 dark:text-rose-400">{formatPkr(r.totalTaxWithheld)}</td>
+                      <td className="py-3 px-3 text-right tabular-nums text-sm font-bold text-slate-900 dark:text-white">{formatPkr(r.totalNetPay)}</td>
+                      <td className="py-3 pl-3 pr-4">
+                        <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
+                          {isArchiveTab ? (
+                            canManage && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => setRestoreTarget(r)}
+                                  className="h-8 px-2.5 inline-flex items-center gap-1 rounded-lg border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 text-xs font-semibold cursor-pointer"
+                                >
+                                  <RotateCcw className="w-3.5 h-3.5" /> Restore
+                                </button>
+                                {isSuperAdmin && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setDeleteTarget(r)}
+                                    aria-label={`Delete ${label(r)} permanently`}
+                                    title="Delete permanently"
+                                    className="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-rose-200 dark:border-rose-800/60 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </>
+                            )
+                          ) : (
                             <>
                               <button
                                 type="button"
-                                onClick={() => navigate(`/payroll/runs/${run._id}`)}
-                                className="h-8 px-2.5 inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-[#15231C] hover:bg-slate-200 dark:hover:bg-[#1A3125] border border-slate-200/60 dark:border-[#1A3125] rounded-lg transition-colors cursor-pointer"
+                                onClick={() => navigate(`/payroll/runs/${r._id}`)}
+                                className="h-8 px-3 inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-emerald-400 hover:text-emerald-600 cursor-pointer"
                               >
-                                <Eye className="w-3.5 h-3.5 text-slate-500" />
-                                <span>Details</span>
+                                Open <ArrowRight className="w-3.5 h-3.5" />
                               </button>
-                              {(isSuperAdmin || can('payroll.manage')) && run.status !== 'paid' && (
+                              {canManage && r.status !== 'paid' && (
                                 <button
                                   type="button"
-                                  onClick={() => setArchiveTarget(run)}
-                                  className="h-8 px-2.5 inline-flex items-center gap-1.5 text-xs font-semibold text-rose-700 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/40 border border-rose-200/60 dark:border-rose-800/40 rounded-lg transition-colors cursor-pointer"
-                                  title="Move to Archive"
+                                  onClick={() => setArchiveTarget(r)}
+                                  aria-label={`Archive ${label(r)}`}
+                                  title="Archive"
+                                  className="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-amber-600 hover:border-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/40 cursor-pointer"
                                 >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                  <span>Archive</span>
+                                  <Archive className="w-3.5 h-3.5" />
                                 </button>
-                              )}
-                            </>
-                          ) : (
-                            <>
-                              {(isSuperAdmin || can('payroll.manage')) && (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={() => setRevertTarget(run)}
-                                    className="h-8 px-2.5 inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 border border-emerald-200/60 dark:border-emerald-800/40 rounded-lg transition-colors cursor-pointer"
-                                    title="Restore to Active Policies"
-                                  >
-                                    <RotateCcw className="w-3.5 h-3.5" />
-                                    <span>Revert</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setPermanentDeleteTarget(run)}
-                                    className="h-8 px-2.5 inline-flex items-center gap-1.5 text-xs font-semibold text-rose-700 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/40 border border-rose-200/60 dark:border-rose-800/40 rounded-lg transition-colors cursor-pointer"
-                                    title="Permanently Delete Run"
-                                  >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                    <span>Delete</span>
-                                  </button>
-                                </>
                               )}
                             </>
                           )}
                         </div>
                       </td>
                     </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <Pager page={page} limit={LIMIT} total={total} onPage={setPage} />
+          </>
         )}
-      </div>
+      </section>
 
-      {/* 6. Pre-Payroll Attendance & Leave Audit Console Modal */}
       <PrePayrollAuditModal
-        isOpen={isModalOpen}
-        onClose={() => setIsModalOpen(false)}
+        isOpen={isGenerateOpen}
+        onClose={() => setIsGenerateOpen(false)}
         onSuccess={(createdRunId) => {
           refetch();
-          if (createdRunId) {
-            navigate(`/payroll/runs/${createdRunId}`);
-          }
+          if (createdRunId) navigate(`/payroll/runs/${createdRunId}`);
         }}
       />
 
-      {/* 7. Confirm Dialog: Move Run to Archive */}
       <ConfirmDialog
         isOpen={Boolean(archiveTarget)}
-        onCancel={() => setArchiveTarget(null)}
-        onConfirm={handleArchiveConfirm}
-        title="Archive Payroll Run?"
-        message={`Are you sure you want to move the payroll run for ${months.find((m) => m.value === archiveTarget?.month)?.label || ''} ${archiveTarget?.year} to the Archive? Its payslips will be disabled and hidden from employee self-service, but historical figures remain safely preserved.`}
-        confirmText={isArchiving ? 'Archiving...' : 'Archive Run'}
-        isDestructive={true}
-        confirmVariant="danger"
+        icon={Archive}
+        confirmVariant="warning"
+        title="Archive this payroll run?"
+        message="Its payslips are hidden from employees. If you run payroll for this month again, the encashments it held move to the new run. You can restore it while no other run exists for this month."
+        details={<RunSummary r={archiveTarget} />}
+        confirmText="Archive run"
         isLoading={isArchiving}
+        onCancel={() => setArchiveTarget(null)}
+        onConfirm={() => run(archiveRun(archiveTarget._id), `${label(archiveTarget)} archived`, () => setArchiveTarget(null))}
       />
 
-      {/* 8. Confirm Dialog: Revert Archived Run to Active */}
       <ConfirmDialog
-        isOpen={Boolean(revertTarget)}
-        onCancel={() => setRevertTarget(null)}
-        onConfirm={handleRevertConfirm}
-        title="Revert Payroll Run to Active?"
-        message={`Are you sure you want to restore the payroll run for ${months.find((m) => m.value === revertTarget?.month)?.label || ''} ${revertTarget?.year} back to active runs? Its payslips will be restored to employee self-service immediately.`}
-        confirmText={isRestoring ? 'Restoring...' : 'Revert Run'}
-        isDestructive={false}
-        confirmVariant="default"
+        isOpen={Boolean(restoreTarget)}
+        icon={RotateCcw}
+        title="Restore this payroll run?"
+        message="Its payslips become visible to employees again."
+        details={<RunSummary r={restoreTarget} />}
+        confirmText="Restore run"
         isLoading={isRestoring}
+        onCancel={() => setRestoreTarget(null)}
+        onConfirm={() => run(restoreRun(restoreTarget._id), `${label(restoreTarget)} restored`, () => setRestoreTarget(null))}
       />
 
-      {/* 9. Confirm Dialog: Permanently Delete Run from Archive */}
       <ConfirmDialog
-        isOpen={Boolean(permanentDeleteTarget)}
-        onCancel={() => setPermanentDeleteTarget(null)}
-        onConfirm={handlePermanentDeleteConfirm}
-        title="Permanently Delete Payroll Run?"
-        message={`Are you sure you want to PERMANENTLY delete the payroll run for ${months.find((m) => m.value === permanentDeleteTarget?.month)?.label || ''} ${permanentDeleteTarget?.year}? All child payslips and financial ledger records will be permanently expunged from the database. This action CANNOT be undone.`}
-        confirmText={isPermanentDeleting ? 'Deleting Permanently...' : 'Permanently Delete'}
-        isDestructive={true}
+        isOpen={Boolean(deleteTarget)}
+        icon={Trash2}
         confirmVariant="danger"
-        isLoading={isPermanentDeleting}
+        title="Delete this payroll run forever?"
+        message="All its payslips are deleted. Encashments, loan installments and expense claims it settled go back to the queue for the next run. This cannot be undone."
+        details={<RunSummary r={deleteTarget} />}
+        requireText="DELETE"
+        confirmText="Delete forever"
+        isLoading={isDeleting}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => run(deleteRun(deleteTarget._id), `${label(deleteTarget)} deleted`, () => setDeleteTarget(null))}
       />
     </div>
   );
 }
+
+/** Frontend can() ignores scope, so an own-scope grant would open an empty page backed by 403s. */
+export function PayrollRunsPage() {
+  const { canScope } = usePermission();
+  if (!(canScope('payroll.view', 'all') || canScope('payroll.manage', 'all'))) {
+    return (
+      <div className="p-8">
+        <PermissionDeniedState permission="payroll.view (all)" reason="This page shows company-wide payroll. You need company-wide payroll access." />
+      </div>
+    );
+  }
+  return <PayrollRunsView />;
+}
+
+export default PayrollRunsPage;

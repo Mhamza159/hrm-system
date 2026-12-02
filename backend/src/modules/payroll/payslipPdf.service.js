@@ -56,212 +56,173 @@ export function numberToWords(amount) {
   return convertNumber(integerPart) + ' Rupees Only';
 }
 
+const pkr = (paisa) => ((Number(paisa) || 0) / 100).toLocaleString('en-PK', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+const day = (d) => (d ? new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—');
+const METHOD = { bank_transfer: 'Bank transfer', cash: 'Cash', cheque: 'Cheque' };
+
 /**
- * Generates branded Payslip PDF buffer from a populated payslip record.
- * @param {Object} payslip
+ * Salary slip PDF. Accepts a populated payslip or a view from buildPayslipView (same details as
+ * the on-screen slip).
  * @returns {Promise<Buffer>}
  */
-export async function generatePayslipPdf(payslip) {
-  let company = null;
-  try {
-    company = await SettingService.getSetting('company');
-  } catch {
-    // fallback to defaults if database not reachable
-  }
+export async function generatePayslipPdf(payslipOrView) {
+  const { buildPayslipView } = await import('./payslipView.js');
+  const v = payslipOrView?.period ? payslipOrView : await buildPayslipView(payslipOrView);
 
   return new Promise((resolve, reject) => {
     try {
-      const companyName = company?.name || 'HRM ENTERPRISE SUITE';
-      const legalName = company?.legalName || companyName;
-
       const doc = new PDFDocument({
         size: 'A4',
         margin: 40,
-        info: {
-          Title: `Payslip_${payslip._id}`,
-          Author: `${companyName} Payroll Engine`,
-          Subject: 'Monthly Salary Disbursement Advice'
-        }
+        info: { Title: `Salary slip ${v.period.label} - ${v.employee.name}`, Author: v.company.name, Subject: 'Salary slip' }
       });
-
       const buffers = [];
       doc.on('data', (chunk) => buffers.push(chunk));
       doc.on('end', () => resolve(Buffer.concat(buffers)));
       doc.on('error', (err) => reject(err));
 
-      const emp = payslip.employeeId || {};
-      const monthNames = [
-        'January', 'February', 'March', 'April', 'May', 'June',
-        'July', 'August', 'September', 'October', 'November', 'December'
+      const L = 40;
+      const W = 515;
+      const INK = '#0F172A';
+      const MUTED = '#64748B';
+      const LINE = '#E2E8F0';
+      const BRAND = '#00A862';
+
+      // Watermark for anything that is not a released slip
+      const mark = v.isSample ? 'SAMPLE' : v.status === 'draft' ? 'DRAFT' : '';
+      if (mark) {
+        doc.save().rotate(-30, { origin: [300, 420] }).fontSize(96).fillColor('#E2E8F0').font('Helvetica-Bold').text(mark, 60, 380, { width: 480, align: 'center' }).restore();
+      }
+
+      // 1. Header: company on the left, document title on the right
+      doc.fillColor(INK).font('Helvetica-Bold').fontSize(16).text(v.company.name, L, 40, { width: 330 });
+      doc.font('Helvetica').fontSize(8).fillColor(MUTED);
+      const companyLines = [
+        v.company.legalName && v.company.legalName !== v.company.name ? v.company.legalName : '',
+        v.company.address,
+        [v.company.phone, v.company.email].filter(Boolean).join('  ·  '),
+        v.company.ntn ? `NTN ${v.company.ntn}` : ''
+      ].filter(Boolean);
+      companyLines.forEach((line) => doc.text(line, L, doc.y + 1, { width: 330 }));
+      const headerBottom = doc.y;
+
+      doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(13).text('SALARY SLIP', L + 330, 40, { width: 185, align: 'right' });
+      doc.fillColor(INK).fontSize(11).text(v.period.label, L + 330, 58, { width: 185, align: 'right' });
+      doc.font('Helvetica').fontSize(8).fillColor(MUTED).text(v.reference, L + 330, 74, { width: 185, align: 'right' });
+
+      let y = Math.max(headerBottom, 90) + 10;
+      doc.moveTo(L, y).lineTo(L + W, y).lineWidth(1.5).strokeColor(BRAND).stroke();
+      y += 12;
+
+      // 2. Employee and payment details, two columns of label/value rows
+      const rows = (x, top, title, pairs) => {
+        doc.font('Helvetica-Bold').fontSize(8).fillColor(MUTED).text(title, x, top);
+        let ry = top + 14;
+        pairs.forEach(([label, value]) => {
+          doc.font('Helvetica').fontSize(8).fillColor(MUTED).text(label, x, ry, { width: 90 });
+          doc.font('Helvetica-Bold').fillColor(INK).text(value || '—', x + 92, ry, { width: 150 });
+          ry += 14;
+        });
+        return ry;
+      };
+      const leftEnd = rows(L, y, 'EMPLOYEE', [
+        ['Name', v.employee.name],
+        ['Employee code', v.employee.code],
+        ['Designation', v.employee.designation],
+        ['Department', v.employee.department],
+        ['Date of joining', v.employee.joiningDate ? day(v.employee.joiningDate) : ''],
+        ['CNIC', v.employee.cnic]
+      ]);
+      const rightEnd = rows(L + 270, y, 'PAY DETAILS', [
+        ['Pay period', v.period.start ? `${day(v.period.start)} – ${day(v.period.end)}` : v.period.label],
+        ['Pay date', v.period.payDate ? day(v.period.payDate) : ''],
+        ['Payment method', METHOD[v.payment.method] || v.payment.method],
+        ['Bank', v.payment.bankName],
+        ['Account', v.payment.account],
+        ['Reference', v.payment.reference]
+      ]);
+      y = Math.max(leftEnd, rightEnd) + 8;
+
+      // 3. Attendance strip
+      const att = [
+        ['Working days', v.attendance.workingDays ?? '—'],
+        ['Days present', v.attendance.presentDays ?? '—'],
+        ['Unpaid leave', v.attendance.unpaidLeaveDays],
+        ['Late deductions', v.attendance.lateDeductionDays],
+        ['Overtime hours', v.attendance.overtimeHours]
       ];
-      const monthLabel = `${monthNames[(payslip.month || 1) - 1]} ${payslip.year || ''}`;
-
-      // Masking helpers
-      const rawCnic = safeDecrypt(emp.cnic || '');
-      const maskedCnic = rawCnic.length > 8
-        ? `${rawCnic.slice(0, 5)}-*******-${rawCnic.slice(-1)}`
-        : (rawCnic || 'XXXXX-XXXXXXX-X');
-
-      const rawIban = emp.bankDetails?.accountNumber || '';
-      const maskedIban = rawIban.length > 4
-        ? `••••••••••••${rawIban.slice(-4)}`
-        : '••••••••1234';
-
-      // 1. Header & Branding Banner
-      doc.rect(40, 40, 515, 60).fill('#061A14'); // Deep Forest Black-Green
-
-      doc.fillColor('#00C471') // Emerald Accent
-        .fontSize(18)
-        .font('Helvetica-Bold')
-        .text(companyName.toUpperCase(), 55, 52);
-
-      doc.fillColor('#94A3B8')
-        .fontSize(8)
-        .font('Helvetica')
-        .text(`CONFIDENTIAL SALARY DISBURSEMENT ADVICE · ${legalName.toUpperCase()}`, 55, 75);
-
-      doc.fillColor('#FFFFFF')
-        .fontSize(12)
-        .font('Helvetica-Bold')
-        .text(`PERIOD: ${monthLabel.toUpperCase()}`, 380, 52, { align: 'right' });
-
-      doc.fillColor('#CBD5E1')
-        .fontSize(8)
-        .font('Helvetica')
-        .text(`Status: ${(payslip.status || 'DRAFT').toUpperCase()}`, 380, 72, { align: 'right' });
-
-      let yPos = 115;
-
-      // 2. Employee & Bank Meta Grid
-      doc.rect(40, yPos, 515, 65).fill('#F8FAFC').stroke('#E2E8F0');
-
-      doc.fillColor('#475569').fontSize(8).font('Helvetica-Bold');
-      doc.text('EMPLOYEE DETAILS', 50, yPos + 8);
-      doc.text('PAYMENT & STATUTORY DETAILS', 300, yPos + 8);
-
-      doc.font('Helvetica').fontSize(8).fillColor('#1E293B');
-      // Left Column
-      const empName = emp.name || `${emp.firstName || ''} ${emp.lastName || ''}`.trim();
-      const empCode = emp.employeeCode || emp.employeeId || 'N/A';
-      const desigTitle = emp.designationId?.title || emp.designation?.title || 'Staff';
-      const deptName = emp.departmentId?.name || emp.department?.name || 'General';
-
-      doc.text(`Name: ${empName}`, 50, yPos + 22);
-      doc.text(`Employee Code: ${empCode}`, 50, yPos + 34);
-      doc.text(`Designation: ${desigTitle}`, 50, yPos + 46);
-      doc.text(`Department: ${deptName}`, 50, yPos + 58);
-
-      // Right Column (Cash default or Bank Transfer)
-      const isCash = !payslip.paymentMethod || payslip.paymentMethod === 'cash';
-      if (isCash) {
-        doc.text('Payment Mode: Cash in Hand', 300, yPos + 22);
-        doc.text('Disbursement: Cash Disbursement', 300, yPos + 34);
-        doc.text(`CNIC: ${maskedCnic}`, 300, yPos + 46);
-        doc.text(`Disbursement Date: ${new Date().toLocaleDateString('en-PK')}`, 300, yPos + 58);
-      } else {
-        doc.text('Payment Mode: Bank Transfer', 300, yPos + 22);
-        doc.text(`Bank Name: ${emp.bankDetails?.bankName || payslip.bankName || 'Direct Account'}`, 300, yPos + 34);
-        doc.text(`Account / IBAN: ${maskedIban}`, 300, yPos + 46);
-        doc.text(`CNIC: ${maskedCnic}`, 300, yPos + 58);
-      }
-
-      yPos += 80;
-
-      // 3. Attendance Summary Box
-      if (payslip.attendanceSummary) {
-        doc.rect(40, yPos, 515, 28).fill('#EEF2FF').stroke('#C7D2FE');
-        doc.fillColor('#3730A3').font('Helvetica-Bold').fontSize(8);
-        doc.text(
-          `Working Days: ${payslip.attendanceSummary.workingDays || 30}   |   ` +
-          `Present: ${payslip.attendanceSummary.presentDays || 0}   |   ` +
-          `Unpaid Leaves: ${payslip.attendanceSummary.unpaidLeaves || 0}   |   ` +
-          `Overtime Hours: ${payslip.attendanceSummary.overtimeHours || 0} hrs`,
-          50, yPos + 10
-        );
-        yPos += 38;
-      }
-
-      // 4. Earnings and Deductions Two-Column Sub-Ledger
-      const tableTop = yPos;
-      const colWidth = 250;
-      const colGap = 15;
-
-      // Earnings Table Header
-      doc.rect(40, tableTop, colWidth, 20).fill('#ECFDF5').stroke('#A7F3D0');
-      doc.fillColor('#065F46').font('Helvetica-Bold').fontSize(9);
-      doc.text('EARNINGS', 50, tableTop + 6);
-      doc.text('AMOUNT (PKR)', 40 + colWidth - 85, tableTop + 6, { width: 75, align: 'right' });
-
-      // Deductions Table Header
-      const rightColX = 40 + colWidth + colGap;
-      doc.rect(rightColX, tableTop, colWidth, 20).fill('#FFF1F2').stroke('#FECDD3');
-      doc.fillColor('#9F1239').font('Helvetica-Bold').fontSize(9);
-      doc.text('DEDUCTIONS', rightColX + 10, tableTop + 6);
-      doc.text('AMOUNT (PKR)', rightColX + colWidth - 85, tableTop + 6, { width: 75, align: 'right' });
-
-      let earnY = tableTop + 24;
-      const earnings = payslip.earnings || [];
-      doc.font('Helvetica').fontSize(8).fillColor('#1E293B');
-
-      earnings.forEach((item) => {
-        doc.text(item.name || item.category, 50, earnY);
-        doc.text(((item.amount || 0) / 100).toLocaleString('en-PK'), 40 + colWidth - 85, earnY, { width: 75, align: 'right' });
-        earnY += 16;
+      doc.rect(L, y, W, 34).fillColor('#F8FAFC').fill();
+      const cell = W / att.length;
+      att.forEach(([label, value], i) => {
+        doc.font('Helvetica').fontSize(7).fillColor(MUTED).text(label, L + i * cell, y + 6, { width: cell, align: 'center' });
+        doc.font('Helvetica-Bold').fontSize(10).fillColor(INK).text(String(value), L + i * cell, y + 17, { width: cell, align: 'center' });
       });
+      y += 46;
 
-      let dedY = tableTop + 24;
-      const deductions = payslip.deductions || [];
-      deductions.forEach((item) => {
-        doc.text(item.name || item.category, rightColX + 10, dedY);
-        doc.text(((item.amount || 0) / 100).toLocaleString('en-PK'), rightColX + colWidth - 85, dedY, { width: 75, align: 'right' });
-        dedY += 16;
+      // 4. Earnings | Deductions
+      const colW = 250;
+      const rightX = L + W - colW;
+      const table = (x, title, items, totalLabel, total) => {
+        doc.font('Helvetica-Bold').fontSize(8).fillColor(MUTED).text(title, x, y);
+        doc.text('PKR', x, y, { width: colW, align: 'right' });
+        doc.moveTo(x, y + 12).lineTo(x + colW, y + 12).lineWidth(0.5).strokeColor(LINE).stroke();
+        let ty = y + 18;
+        items.forEach((it) => {
+          doc.font('Helvetica').fontSize(8.5).fillColor(INK).text(it.name, x, ty, { width: colW - 80 });
+          doc.text(pkr(it.amount), x + colW - 80, ty, { width: 80, align: 'right' });
+          ty += 15;
+        });
+        return { end: ty, totalLabel, total, x };
+      };
+      const e = table(L, 'EARNINGS', v.earnings, 'Gross earnings', v.grossPay);
+      const d = table(rightX, 'DEDUCTIONS', v.deductions, 'Total deductions', v.totalDeductions);
+      const totalsY = Math.max(e.end, d.end) + 4;
+      [e, d].forEach((t) => {
+        doc.moveTo(t.x, totalsY).lineTo(t.x + colW, totalsY).lineWidth(0.5).strokeColor(LINE).stroke();
+        doc.font('Helvetica-Bold').fontSize(9).fillColor(INK).text(t.totalLabel, t.x, totalsY + 6);
+        doc.text(pkr(t.total), t.x + colW - 80, totalsY + 6, { width: 80, align: 'right' });
       });
+      y = totalsY + 28;
 
-      const maxLedgerY = Math.max(earnY, dedY, tableTop + 140);
+      // 5. Net pay
+      doc.rect(L, y, W, 50).fillColor('#ECFDF5').fill();
+      doc.rect(L, y, 4, 50).fillColor(BRAND).fill();
+      doc.font('Helvetica').fontSize(8).fillColor('#065F46').text('NET PAY', L + 16, y + 9);
+      doc.font('Helvetica-Bold').fontSize(18).fillColor(INK).text(`${v.company.currency} ${pkr(v.netPay)}`, L + 16, y + 20);
+      doc.font('Helvetica-Oblique').fontSize(8).fillColor('#065F46').text(v.netInWords, L + 250, y + 22, { width: W - 266, align: 'right' });
+      y += 64;
 
-      // Ledger Subtotals
-      doc.rect(40, maxLedgerY, colWidth, 20).fill('#F1F5F9');
-      doc.font('Helvetica-Bold').fontSize(8).fillColor('#065F46');
-      doc.text('TOTAL GROSS PAY', 50, maxLedgerY + 6);
-      doc.text(((payslip.grossPay || 0) / 100).toLocaleString('en-PK'), 40 + colWidth - 85, maxLedgerY + 6, { width: 75, align: 'right' });
+      // 6. Employer contributions and year to date
+      const ec = v.employerContributions;
+      doc.font('Helvetica-Bold').fontSize(8).fillColor(MUTED).text('EMPLOYER CONTRIBUTIONS (not deducted from pay)', L, y);
+      doc.text(`YEAR TO DATE ${v.period.year}${v.ytd?.months ? ` (${v.ytd.months} month${v.ytd.months === 1 ? '' : 's'})` : ''}`, L + 270, y);
+      const kv = (x, ky, pairs) =>
+        pairs.forEach(([label, value], i) => {
+          doc.font('Helvetica').fontSize(8.5).fillColor(INK).text(label, x, ky + 14 + i * 14, { width: 150 });
+          doc.text(pkr(value), x + 150, ky + 14 + i * 14, { width: 95, align: 'right' });
+        });
+      kv(L, y, [
+        ['EOBI (employer)', ec.eobi],
+        ['Provident fund (employer)', ec.providentFund],
+        ['Social security (PESSI)', ec.pessi]
+      ]);
+      kv(L + 270, y, [
+        ['Gross earnings', v.ytd?.gross],
+        ['Income tax withheld', v.ytd?.tax],
+        ['Net pay received', v.ytd?.net]
+      ]);
+      y += 66;
 
-      doc.rect(rightColX, maxLedgerY, colWidth, 20).fill('#F1F5F9');
-      doc.font('Helvetica-Bold').fontSize(8).fillColor('#9F1239');
-      doc.text('TOTAL DEDUCTIONS', rightColX + 10, maxLedgerY + 6);
-      doc.text(((payslip.totalDeductions || 0) / 100).toLocaleString('en-PK'), rightColX + colWidth - 85, maxLedgerY + 6, { width: 75, align: 'right' });
-
-      yPos = maxLedgerY + 30;
-
-      // 5. Net Salary Payable Highlight Box
-      doc.rect(40, yPos, 515, 45).fill('#F0FDF4').stroke('#86EFAC');
-
-      doc.fillColor('#166534').font('Helvetica-Bold').fontSize(10);
-      doc.text('NET SALARY PAYABLE:', 55, yPos + 12);
-
-      const netPkr = (payslip.netPay || 0) / 100;
-      doc.fontSize(14).font('Helvetica-Bold').text(`PKR ${netPkr.toLocaleString('en-PK')}`, 350, yPos + 10, { width: 190, align: 'right' });
-
-      doc.font('Helvetica-Oblique').fontSize(8).fillColor('#15803D');
-      doc.text(`In Words: ${numberToWords(netPkr)}`, 55, yPos + 28);
-
-      yPos += 60;
-
-      // 6. Pakistan Statutory Note & Security Footer
-      doc.rect(40, yPos, 515, 40).fill('#F8FAFC').stroke('#E2E8F0');
-      doc.fillColor('#64748B').font('Helvetica').fontSize(7);
-      doc.text(
-        'Statutory Notes: Income tax withheld in accordance with Income Tax Ordinance, 2001 (Section 149 / First Schedule). ' +
-        'EOBI contribution deposited under Employees Old-Age Benefits Act, 1976. ' +
-        'This electronic pay advice is system generated and does not require a physical signature.',
-        50, yPos + 8, { width: 495 }
+      // 7. Footer
+      doc.moveTo(L, y).lineTo(L + W, y).lineWidth(0.5).strokeColor(LINE).stroke();
+      doc.font('Helvetica').fontSize(7).fillColor(MUTED).text(
+        'Income tax is withheld under section 149 of the Income Tax Ordinance, 2001. EOBI is contributed under the Employees’ Old-Age Benefits Act, 1976. ' +
+          'This is a computer-generated document and needs no signature. Please report any discrepancy to HR within 7 days.',
+        L,
+        y + 8,
+        { width: W }
       );
-
-      // Doc footer with verification tag
-      doc.fontSize(6).fillColor('#94A3B8');
-      doc.text(
-        `Document Reference: SLIP-${payslip._id} · Generated on ${new Date().toISOString()} · Authenticated by HRM Core`,
-        40, 780, { align: 'center' }
-      );
+      doc.fontSize(6.5).fillColor('#94A3B8').text(`${v.reference} · Generated ${new Date(v.generatedAt).toISOString().slice(0, 16).replace('T', ' ')} UTC`, L, 790, { width: W, align: 'center' });
 
       doc.end();
     } catch (err) {

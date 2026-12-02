@@ -32,6 +32,7 @@ import { Navigate } from 'react-router-dom';
 import { useAuth } from '../../../hooks/useAuth.js';
 import { useGetMyPayslipsQuery } from '../payrollApi.js';
 import { PayslipPreviewModal } from '../components/PayslipPreviewModal.jsx';
+import { MySettlementCard } from '../settlement/MySettlementCard.jsx';
 import { ScreenSkeleton } from '../../../components/common/ScreenSkeleton.jsx';
 import { RefreshButton } from '../../../components/common/RefreshButton.jsx';
 import { toast } from 'sonner';
@@ -181,6 +182,8 @@ export function MyPayslipsPage() {
           </button>
         </div>
       </div>
+
+      <MySettlementCard />
 
       {/* 2. Aggregate Metric Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">

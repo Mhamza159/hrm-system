@@ -17,7 +17,7 @@ import { Attendance } from '../../models/attendance.model.js';
 import { Delegation } from '../../models/delegation.model.js';
 import { Department } from '../../models/department.model.js';
 import { LeaveEncashment } from '../../models/leaveEncashment.model.js';
-import { SalaryStructure } from '../../models/salaryStructure.model.js';
+import { findSalaryInEffect } from '../payroll/payrollCycle.js';
 import { SettingService, DEFAULT_SETTINGS } from '../settings/setting.service.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { recordAuditLog } from '../../services/audit.service.js';
@@ -2135,7 +2135,8 @@ export const getEncashmentContext = async (employeeId, year) => {
   const leavePolicy = (await SettingService.getSetting('leavePolicy')) || {};
   const maxDays = leavePolicy.maxEncashableDays || 15;
   const [salary, used] = await Promise.all([
-    SalaryStructure.findOne({ employeeId, status: 'active', isDeleted: false }).select('basicSalary').lean(),
+    // Salary in effect today, not a future-dated revision that is already "active"
+    findSalaryInEffect(employeeId),
     LeaveEncashment.aggregate([
       { $match: { employeeId: new mongoose.Types.ObjectId(String(employeeId)), year, status: { $in: ['pending', 'approved', 'processed'] } } },
       { $group: { _id: null, days: { $sum: '$days' } } }

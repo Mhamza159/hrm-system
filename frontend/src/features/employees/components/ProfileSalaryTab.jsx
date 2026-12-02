@@ -68,7 +68,9 @@ export function ProfileSalaryTab({ employee, canView = false }) {
     );
   }
 
-  const currentStructure = response?.data?.current;
+  const upcomingStructure = response?.data?.upcoming;
+  // A salary that starts later still counts as "has a salary" (Assign would be refused with 409)
+  const currentStructure = response?.data?.current || upcomingStructure;
   const salaryHistory = response?.data?.history || [];
 
   const handleRefresh = async () => {
@@ -135,12 +137,17 @@ export function ProfileSalaryTab({ employee, canView = false }) {
                 <div className="flex items-center gap-2">
                   <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 border border-emerald-200/70 dark:border-emerald-800/40">
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                    Active Package
+                    {currentStructure === upcomingStructure ? 'Starts later' : 'Active Package'}
                   </span>
                   <span className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1">
                     <Calendar className="w-3 h-3 text-slate-400" />
-                    Effective since {formatDate(currentStructure.effectiveFrom)}
+                    {currentStructure === upcomingStructure ? 'Starts on' : 'Effective since'} {formatDate(currentStructure.effectiveFrom)}
                   </span>
+                  {upcomingStructure && currentStructure !== upcomingStructure && (
+                    <span className="text-xs font-semibold text-amber-700 dark:text-amber-300">
+                      Revised to {formatCurrencyPKR(upcomingStructure.grossSalary)} from {formatDate(upcomingStructure.effectiveFrom)}
+                    </span>
+                  )}
                 </div>
                 <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Total Gross Monthly Remuneration</p>
                 <div className="flex items-baseline gap-3">

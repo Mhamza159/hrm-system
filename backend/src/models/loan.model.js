@@ -142,10 +142,21 @@ const loanSchema = new mongoose.Schema(
         'approved',
         'active',
         'rejected',
-        'closed'
+        'closed',
+        'cancelled'
       ],
       default: 'pending_recommendation',
       index: true
+    },
+    // Withdrawn by the applicant before a final decision
+    cancelledAt: { type: Date, default: null },
+    cancelReason: { type: String, trim: true, default: '' },
+    // When the money actually reached the employee. Missing on legacy loans, which were paid on approval.
+    disbursement: {
+      status: { type: String, enum: ['pending', 'disbursed', null], default: null },
+      disbursedAt: { type: Date, default: null },
+      reference: { type: String, trim: true, default: '' },
+      payslipId: { type: mongoose.Schema.Types.ObjectId, ref: 'Payslip', default: null }
     },
     effectiveStartMonth: {
       type: String,

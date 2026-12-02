@@ -34,6 +34,7 @@ export const createExpenseCategorySchema = z.object({
       .int('Max limit must be integer paisa')
       .min(0, 'Max limit cannot be negative')
       .default(0),
+    monthlyLimitPaisa: z.number().int('Monthly limit must be integer paisa').min(0, 'Monthly limit cannot be negative').default(0).optional(),
     requiresReceipt: z.boolean().default(true).optional(),
     isActive: z.boolean().default(true).optional()
   })
@@ -54,6 +55,7 @@ export const updateExpenseCategorySchema = z.object({
       .optional(),
     description: z.string().trim().max(500).optional(),
     maxLimitPaisa: z.number().int().min(0).optional(),
+    monthlyLimitPaisa: z.number().int().min(0).optional(),
     requiresReceipt: z.boolean().optional(),
     isActive: z.boolean().optional()
   })
@@ -94,7 +96,7 @@ export const queryExpenseSchema = z.object({
       page: z.coerce.number().int().min(1).default(1).optional(),
       limit: z.coerce.number().int().min(1).max(100).default(20).optional(),
       status: z
-        .enum(['pending_manager', 'pending_admin', 'approved', 'rejected', 'reimbursed'])
+        .enum(['pending_manager', 'pending_admin', 'approved', 'rejected', 'reimbursed', 'cancelled'])
         .optional(),
       categoryId: z.string().regex(objectIdRegex).optional(),
       employeeId: z.string().regex(objectIdRegex).optional(),
@@ -154,6 +156,22 @@ export const reimburseExpenseSchema = z.object({
       .optional(),
     remarks: z.string().trim().max(500).optional()
   })
+});
+
+export const cancelExpenseSchema = z.object({
+  params: z.object({ id: z.string().regex(objectIdRegex, 'Invalid expense claim ID') }),
+  body: z.object({ reason: z.string().trim().max(300).optional() }).optional().default({})
+});
+
+export const queryExpenseAnalyticsSchema = z.object({
+  query: z
+    .object({
+      from: z.string().regex(/^\d{4}-\d{2}$/, 'From must be YYYY-MM').optional(),
+      to: z.string().regex(/^\d{4}-\d{2}$/, 'To must be YYYY-MM').optional(),
+      departmentId: z.string().regex(objectIdRegex).optional(),
+      categoryId: z.string().regex(objectIdRegex).optional()
+    })
+    .optional()
 });
 
 // ----------------------------------------------------

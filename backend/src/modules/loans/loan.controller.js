@@ -116,6 +116,16 @@ export const prepayLoan = asyncHandler(async (req, res) => {
   );
 });
 
+export const cancelLoan = asyncHandler(async (req, res) => {
+  const result = await loanService.cancelLoan(req.params.id, req.body, req.user, { ip: req.ip, userAgent: req.get('user-agent') });
+  return res.status(200).json(apiResponse(200, result, 'Request withdrawn'));
+});
+
+export const getLedgerAnalytics = asyncHandler(async (req, res) => {
+  const result = await loanService.getLedgerAnalytics(req.query);
+  return res.status(200).json(apiResponse(200, result, 'Loan ledger analytics retrieved successfully'));
+});
+
 export const getLedgerSummary = asyncHandler(async (req, res) => {
   const result = await loanService.getLedgerSummary();
 

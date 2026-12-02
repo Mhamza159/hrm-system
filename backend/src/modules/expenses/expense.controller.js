@@ -112,6 +112,29 @@ export const reimburseExpense = asyncHandler(async (req, res) => {
 // 5. Reports Controller Handler (BUILD-GUIDE Row 11.5)
 // ============================================================================
 
+export const cancelExpense = asyncHandler(async (req, res) => {
+  const result = await expenseService.cancelExpense(req.params.id, req.body, req.user);
+  return res.status(200).json(apiResponse(200, result, 'Expense claim withdrawn'));
+});
+
+export const getReceipt = asyncHandler(async (req, res) => {
+  const file = await expenseService.getReceipt(req.params.id, req.user);
+  res.setHeader('Content-Type', file.mimeType);
+  res.setHeader('Content-Disposition', `inline; filename="${file.fileName}"`);
+  res.setHeader('Cache-Control', 'private, no-store');
+  return file.buffer ? res.send(file.buffer) : res.sendFile(file.filePath);
+});
+
+export const getExpenseAnalytics = asyncHandler(async (req, res) => {
+  const result = await expenseService.getExpenseAnalytics(req.query, req.user);
+  return res.status(200).json(apiResponse(200, result, 'Expense analytics retrieved successfully'));
+});
+
+export const getCategoryUsage = asyncHandler(async (req, res) => {
+  const result = await expenseService.getCategoryUsage();
+  return res.status(200).json(apiResponse(200, result, 'Category usage retrieved successfully'));
+});
+
 export const getExpenseMonthlyReport = asyncHandler(async (req, res) => {
   const result = await expenseService.getExpenseMonthlyReport(req.query, req.user);
   return res.status(200).json(apiResponse(200, result, 'Expense monthly report retrieved successfully'));

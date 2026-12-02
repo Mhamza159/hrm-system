@@ -16,10 +16,15 @@ import {
   generatePayrollRunSchema,
   runIdParamSchema,
   adjustPayslipLineItemSchema,
-  queryPreAuditSchema
+  queryPreAuditSchema,
+  markPayrollPaidSchema
 } from './payroll.validation.js';
 
 const router = Router();
+
+// Sample salary slip with the company profile (template preview)
+router.get('/payslip-template', authenticate, checkPermission('payroll.manage', 'all'), payrollController.getPayslipTemplate);
+router.get('/payslip-template/pdf', authenticate, checkPermission('payroll.manage', 'all'), payrollController.getPayslipTemplatePdf);
 
 // Pre-Payroll Audit & Readiness Preview (Read-Only)
 router.get(
@@ -79,7 +84,7 @@ router.patch(
   '/runs/:id/mark-paid',
   authenticate,
   checkPermission('payroll.approve', 'all'),
-  validate(runIdParamSchema),
+  validate(markPayrollPaidSchema),
   payrollController.markPayrollPaid
 );
 
@@ -118,14 +123,6 @@ router.get(
   checkPermission('payroll.view', 'all'),
   validate(runIdParamSchema),
   payrollController.exportBankAdvice
-);
-
-// 9.13: Process Employee Final Exit Settlement
-router.post(
-  '/final-settlement/:id',
-  authenticate,
-  checkPermission('payroll.manage'),
-  payrollController.processFinalSettlement
 );
 
 // 9.16: Department Manager Team Overtime Guard

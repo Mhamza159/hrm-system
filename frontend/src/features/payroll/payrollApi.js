@@ -22,6 +22,12 @@ export const payrollApi = baseApi.injectEndpoints({
           : [{ type: 'SalaryStructure', id: 'LIST' }]
     }),
 
+    // Payroll cost of active structures + employees with no salary (shares the LIST tag so assign/revise refresh it)
+    getSalarySummary: builder.query({
+      query: () => '/salary-structures/summary',
+      providesTags: [{ type: 'SalaryStructure', id: 'LIST' }]
+    }),
+
     getEmployeeSalaryStructure: builder.query({
       query: (employeeId) => `/salary-structures/employee/${employeeId}`,
       providesTags: (result, error, id) => [{ type: 'SalaryStructure', id }]
@@ -72,6 +78,16 @@ export const payrollApi = baseApi.injectEndpoints({
         { type: 'PayrollRun', id },
         { type: 'Payslip', id: 'LIST' }
       ]
+    }),
+
+    // Salary slip document (company, employee, pay details, YTD); identifiers come masked
+    getPayslipView: builder.query({
+      query: (slipId) => `/payslips/${slipId}`,
+      providesTags: (result, error, slipId) => [{ type: 'Payslip', id: slipId }]
+    }),
+
+    getPayslipTemplate: builder.query({
+      query: () => '/payroll/payslip-template'
     }),
 
     generatePayrollRun: builder.mutation({
@@ -166,46 +182,49 @@ export const payrollApi = baseApi.injectEndpoints({
       providesTags: ['MyPayslips']
     }),
 
-    // 9.13: Final Settlement
-    processFinalSettlement: builder.mutation({
-      query: ({ employeeId, ...body }) => ({
-        url: `/payroll/final-settlement/${employeeId}`,
-        method: 'POST',
-        body
-      }),
-      invalidatesTags: ['SalaryStructure', 'Employee']
+    // Full & final settlements (server computes every amount)
+    getSettlementEligible: builder.query({
+      query: () => '/final-settlements/eligible',
+      providesTags: [{ type: 'FinalSettlement', id: 'ELIGIBLE' }]
+    }),
+    getSettlements: builder.query({
+      query: (params) => ({ url: '/final-settlements', params }),
+      providesTags: [{ type: 'FinalSettlement', id: 'LIST' }]
+    }),
+    getSettlement: builder.query({
+      query: (id) => `/final-settlements/${id}`,
+      providesTags: (r, e, id) => [{ type: 'FinalSettlement', id }]
+    }),
+    getMySettlements: builder.query({
+      query: () => '/final-settlements/mine',
+      providesTags: [{ type: 'FinalSettlement', id: 'MINE' }]
+    }),
+    createSettlement: builder.mutation({
+      query: (body) => ({ url: '/final-settlements', method: 'POST', body }),
+      invalidatesTags: [{ type: 'FinalSettlement', id: 'LIST' }, { type: 'FinalSettlement', id: 'ELIGIBLE' }]
+    }),
+    settlementAction: builder.mutation({
+      // action: recalculate | adjustments | submit | approve | return | reject | hold | resume | cancel | pay
+      query: ({ id, action, ...body }) => ({ url: `/final-settlements/${id}/${action}`, method: 'POST', body }),
+      invalidatesTags: (r, e, { id }) => [{ type: 'FinalSettlement', id }, { type: 'FinalSettlement', id: 'LIST' }, { type: 'FinalSettlement', id: 'ELIGIBLE' }]
+    }),
+    removeSettlementAdjustment: builder.mutation({
+      query: ({ id, lineId }) => ({ url: `/final-settlements/${id}/adjustments/${lineId}`, method: 'DELETE' }),
+      invalidatesTags: (r, e, { id }) => [{ type: 'FinalSettlement', id }, { type: 'FinalSettlement', id: 'LIST' }]
     }),
 
-    // 9.15: Tax Compliance Report
-    getTaxComplianceReport: builder.query({
-      query: (params) => ({
-        url: '/reports/tax-compliance',
-        params
-      })
+    // Payroll reports over a month range (released slips only); runs/payslip changes refresh them
+    getPayrollReportSummary: builder.query({
+      query: (params) => ({ url: '/reports/payroll/summary', params }),
+      providesTags: [{ type: 'PayrollRun', id: 'LIST' }]
     }),
-
-    // 9.15: EOBI Compliance Report
-    getEobiComplianceReport: builder.query({
-      query: (params) => ({
-        url: '/reports/eobi-compliance',
-        params
-      })
+    getPayrollRegister: builder.query({
+      query: (params) => ({ url: '/reports/payroll/register', params }),
+      providesTags: [{ type: 'PayrollRun', id: 'LIST' }]
     }),
-
-    // 9.16: Team Overtime Hours
-    getTeamOvertime: builder.query({
-      query: (params) => ({
-        url: '/payroll/team-overtime',
-        params
-      })
-    }),
-
-    // 9.17: Department Payroll Cost
-    getDepartmentPayrollCost: builder.query({
-      query: (params) => ({
-        url: '/reports/payroll-cost',
-        params
-      })
+    getStatutoryReport: builder.query({
+      query: (params) => ({ url: '/reports/payroll/statutory', params }),
+      providesTags: [{ type: 'PayrollRun', id: 'LIST' }]
     }),
 
     // Pre-Payroll Attendance & Leave Audit Preview
@@ -222,6 +241,7 @@ export const payrollApi = baseApi.injectEndpoints({
 export const {
   useGetSalaryStructuresQuery,
   useGetEmployeeSalaryStructureQuery,
+  useGetSalarySummaryQuery,
   useCreateSalaryStructureMutation,
   useReviseSalaryStructureMutation,
   useGetPayrollRunsQuery,
@@ -234,12 +254,20 @@ export const {
   useRestorePayrollRunMutation,
   usePermanentDeletePayrollRunMutation,
   useGetMyPayslipsQuery,
-  useProcessFinalSettlementMutation,
-  useGetTaxComplianceReportQuery,
-  useGetEobiComplianceReportQuery,
-  useGetTeamOvertimeQuery,
-  useGetDepartmentPayrollCostQuery,
-  useGetPrePayrollAuditQuery
+  useGetSettlementEligibleQuery,
+  useGetSettlementsQuery,
+  useGetSettlementQuery,
+  useGetMySettlementsQuery,
+  useCreateSettlementMutation,
+  useSettlementActionMutation,
+  useRemoveSettlementAdjustmentMutation,
+  useGetPayrollReportSummaryQuery,
+  useGetPayrollRegisterQuery,
+  useLazyGetPayrollRegisterQuery,
+  useGetStatutoryReportQuery,
+  useGetPrePayrollAuditQuery,
+  useGetPayslipViewQuery,
+  useGetPayslipTemplateQuery
 } = payrollApi;
 
 

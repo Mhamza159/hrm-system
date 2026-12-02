@@ -41,6 +41,16 @@ const expenseCategorySchema = new mongoose.Schema(
       },
       default: 0 // 0 indicates uncapped
     },
+    // What one employee may claim in this category per calendar month (0 = no monthly cap)
+    monthlyLimitPaisa: {
+      type: Number,
+      min: [0, 'Monthly limit cannot be negative'],
+      validate: {
+        validator: Number.isInteger,
+        message: 'Monthly limit must be an integer paisa amount'
+      },
+      default: 0
+    },
     requiresReceipt: {
       type: Boolean,
       default: true

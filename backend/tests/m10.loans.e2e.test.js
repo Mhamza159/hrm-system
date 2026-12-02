@@ -37,6 +37,11 @@ import { SalaryStructure } from '../src/models/salaryStructure.model.js';
 import { Loan } from '../src/models/loan.model.js';
 import { seedRolesAndAdmin } from '../src/seed/roles.seed.js';
 
+// Deductions cannot start in a month whose payroll is already released; use months ahead of today
+const ym = (n) => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
+const START = ym(1);
+const NEXT = ym(2);
+
 describe('Module M10 — Multi-Role End-to-End Verification (All 4 Default Roles)', () => {
   let superAdminToken, hrManagerToken, deptManagerToken, employeeToken;
   let superAdminUser, hrManagerUser, deptManagerUser, employeeUser;
@@ -215,7 +220,7 @@ describe('Module M10 — Multi-Role End-to-End Verification (All 4 Default Roles
           amount: 15000000, // 150,000 PKR > 100,000 PKR cap
           repaymentTenureMonths: 1,
           reason: 'Excessive advance request that exceeds policy limits',
-          effectiveStartMonth: '2026-11'
+          effectiveStartMonth: START
         });
 
       expect(res.status).toBe(422);
@@ -231,7 +236,7 @@ describe('Module M10 — Multi-Role End-to-End Verification (All 4 Default Roles
           amount: 5000000, // 50,000 PKR
           repaymentTenureMonths: 2,
           reason: 'Emergency household medical expense advance',
-          effectiveStartMonth: '2026-11'
+          effectiveStartMonth: START
         });
 
       expect(res.status).toBe(201);

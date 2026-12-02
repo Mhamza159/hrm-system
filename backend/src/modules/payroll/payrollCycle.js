@@ -9,6 +9,7 @@
  */
 
 import { PayrollRun } from '../../models/payrollRun.model.js';
+import { SalaryStructure } from '../../models/salaryStructure.model.js';
 import { SettingService } from '../settings/setting.service.js';
 
 const DEFAULT_CYCLE = { cycleType: 'calendar_month', endDay: 31, disbursementDay: 5 };
@@ -75,4 +76,46 @@ export async function resolvePayrollCycle({ month, year }) {
   }
 
   return window;
+}
+
+/**
+ * Salary structures in effect for a payroll cycle: per employee, the latest structure that started
+ * on or before the cycle end. A revision dated after the cycle (e.g. a January raise entered in
+ * December) is not paid in this cycle, and the structure it replaced still is.
+ * shortcut: a change in the middle of a cycle is paid in full for that cycle (no pro-rating).
+ */
+export async function salaryInEffectFilter(cycleEndDate, employeeId = null) {
+  // Only employees who still have an active salary: if every record is superseded/historical the
+  // salary was withdrawn, and history must not be paid out again.
+  const withActiveSalary = await SalaryStructure.distinct('employeeId', {
+    status: 'active',
+    isDeleted: false,
+    ...(employeeId ? { employeeId } : {})
+  });
+  return {
+    isDeleted: false,
+    status: { $in: ['active', 'superseded', 'historical'] },
+    effectiveFrom: { $lte: cycleEndDate },
+    employeeId: { $in: withActiveSalary }
+  };
+}
+
+/**
+ * The salary an employee is actually on at `date` (default: now), as a plain object, or null.
+ * A revision that starts later is `active` already but not in effect yet, so "status: active" is
+ * the wrong question for money.
+ */
+export const findSalaryInEffect = async (employeeId, date = new Date()) =>
+  SalaryStructure.findOne(await salaryInEffectFilter(date, employeeId)).sort({ effectiveFrom: -1, createdAt: -1 }).lean();
+
+export function latestPerEmployee(structures) {
+  const seen = new Set();
+  return [...structures]
+    .sort((a, b) => new Date(b.effectiveFrom) - new Date(a.effectiveFrom) || new Date(b.createdAt) - new Date(a.createdAt))
+    .filter((s) => {
+      const key = String(s.employeeId?._id || s.employeeId);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
 }

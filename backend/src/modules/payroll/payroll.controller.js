@@ -47,6 +47,15 @@ export const getSalaryStructures = asyncHandler(async (req, res) => {
 });
 
 /**
+ * 9.1: Salary coverage summary (payroll cost, employees without a salary)
+ * GET /api/v1/salary-structures/summary
+ */
+export const getSalarySummary = asyncHandler(async (req, res) => {
+  const data = await PayrollService.getSalarySummary();
+  res.status(200).json({ success: true, statusCode: 200, data, message: 'Salary summary retrieved' });
+});
+
+/**
  * 9.2: Get Employee Salary Structure & History
  * GET /api/v1/salary-structures/employee/:id
  */
@@ -112,6 +121,7 @@ export const getPayrollRuns = asyncHandler(async (req, res) => {
     meta: result.meta,
     activeCount: result.activeCount,
     archivedCount: result.archivedCount,
+    summary: result.summary,
     message: 'Payroll runs retrieved successfully'
   });
 });
@@ -129,7 +139,8 @@ export const getPayrollRunById = asyncHandler(async (req, res) => {
     data: {
       run: result.run,
       payslips: result.payslips,
-      meta: result.meta
+      meta: result.meta,
+      checks: result.checks
     },
     run: result.run,
     payslips: result.payslips,
@@ -242,21 +253,6 @@ export const exportBankAdvice = asyncHandler(async (req, res) => {
   res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
   res.setHeader('Content-Length', buffer.length);
   res.status(200).send(buffer);
-});
-
-/**
- * 9.13: Process Employee Final Exit Settlement
- * POST /api/v1/payroll/final-settlement/:id
- */
-export const processFinalSettlement = asyncHandler(async (req, res) => {
-  const result = await PayrollService.processFinalSettlement(req.params.id, req.body, req.user);
-
-  res.status(200).json({
-    success: true,
-    statusCode: 200,
-    data: result,
-    message: 'Employee final exit settlement processed successfully'
-  });
 });
 
 /**
@@ -415,4 +411,43 @@ export const getPayslipById = asyncHandler(async (req, res) => {
     data: payslip,
     message: 'Payslip details retrieved successfully'
   });
+});
+
+/**
+ * Sample salary slip for the template preview
+ * GET /api/v1/payroll/payslip-template
+ */
+export const getPayslipTemplate = asyncHandler(async (req, res) => {
+  res.status(200).json({ success: true, statusCode: 200, data: await PayrollService.getPayslipTemplate() });
+});
+
+/**
+ * Sample salary slip as PDF
+ * GET /api/v1/payroll/payslip-template/pdf
+ */
+export const getPayslipTemplatePdf = asyncHandler(async (req, res) => {
+  const { generatePayslipPdf } = await import('./payslipPdf.service.js');
+  const buffer = await generatePayslipPdf(await PayrollService.getPayslipTemplate());
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', 'inline; filename="Salary_Slip_Sample.pdf"');
+  res.status(200).send(buffer);
+});
+
+/**
+ * Payroll reports (released slips only)
+ * GET /api/v1/reports/payroll/summary | /register | /statutory
+ */
+export const getPayrollReportSummary = asyncHandler(async (req, res) => {
+  const { getPayrollSummary } = await import('./payrollReports.service.js');
+  res.status(200).json({ success: true, statusCode: 200, data: await getPayrollSummary(req.query) });
+});
+
+export const getPayrollRegisterReport = asyncHandler(async (req, res) => {
+  const { getPayrollRegister } = await import('./payrollReports.service.js');
+  res.status(200).json({ success: true, statusCode: 200, data: await getPayrollRegister(req.query) });
+});
+
+export const getStatutoryPayrollReport = asyncHandler(async (req, res) => {
+  const { getStatutoryReport } = await import('./payrollReports.service.js');
+  res.status(200).json({ success: true, statusCode: 200, data: await getStatutoryReport(req.query) });
 });

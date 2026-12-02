@@ -66,7 +66,9 @@ import { PayrollRunsPage } from './features/payroll/pages/PayrollRunsPage.jsx';
 import { PayrollRunDetailPage } from './features/payroll/pages/PayrollRunDetailPage.jsx';
 import { MyPayslipsPage } from './features/payroll/pages/MyPayslipsPage.jsx';
 import { FinalSettlementPage } from './features/payroll/pages/FinalSettlementPage.jsx';
+import { FinalSettlementDetailPage } from './features/payroll/pages/FinalSettlementDetailPage.jsx';
 import { PayrollReportsPage } from './features/payroll/pages/PayrollReportsPage.jsx';
+import { PayslipTemplatePage } from './features/payroll/pages/PayslipTemplatePage.jsx';
 import { MyLoansPage } from './features/loans/pages/MyLoansPage.jsx';
 import { LoanApprovalsPage } from './features/loans/pages/LoanApprovalsPage.jsx';
 import { LoanLedgerPage } from './features/loans/pages/LoanLedgerPage.jsx';
@@ -564,6 +566,14 @@ export default function App() {
             }
           />
           <Route
+            path="payroll/payslip-template"
+            element={
+              <ProtectedRoute requiredPermission="payroll.manage">
+                <PayslipTemplatePage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
             path="payroll/runs/:id"
             element={
               <ProtectedRoute requiredPermission="payroll.view">
@@ -582,8 +592,16 @@ export default function App() {
           <Route
             path="payroll/settlement"
             element={
-              <ProtectedRoute requiredPermission="payroll.manage">
+              <ProtectedRoute requiredPermission="payroll.view">
                 <FinalSettlementPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="payroll/settlement/:id"
+            element={
+              <ProtectedRoute requiredPermission="payroll.view">
+                <FinalSettlementDetailPage />
               </ProtectedRoute>
             }
           />

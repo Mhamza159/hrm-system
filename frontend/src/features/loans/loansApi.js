@@ -114,6 +114,24 @@ export const loansApi = baseApi.injectEndpoints({
     getLoanLedgerSummary: builder.query({
       query: () => '/loans/ledger/summary',
       providesTags: [{ type: 'Loans', id: 'SUMMARY' }]
+    }),
+
+    // Ledger analytics: lending vs recovery by month, exposure, forecast, overdue
+    getLoanLedgerAnalytics: builder.query({
+      query: (params) => ({ url: '/loans/ledger/analytics', params }),
+      providesTags: [{ type: 'Loans', id: 'SUMMARY' }]
+    }),
+
+    // The applicant withdraws a request still under review
+    cancelLoan: builder.mutation({
+      query: ({ id, ...body }) => ({ url: `/loans/${id}/cancel`, method: 'POST', body }),
+      invalidatesTags: (result, error, { id }) => [
+        { type: 'Loan', id },
+        { type: 'Loans', id: 'LIST' },
+        { type: 'Loans', id: 'MY_LIST' },
+        { type: 'Loans', id: 'SUMMARY' },
+        'Loan'
+      ]
     })
   })
 });
@@ -127,5 +145,7 @@ export const {
   useGetLoanScheduleQuery,
   useDecideLoanMutation,
   usePrepayLoanMutation,
-  useGetLoanLedgerSummaryQuery
+  useGetLoanLedgerSummaryQuery,
+  useGetLoanLedgerAnalyticsQuery,
+  useCancelLoanMutation
 } = loansApi;

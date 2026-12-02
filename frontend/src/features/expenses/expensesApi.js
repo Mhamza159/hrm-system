@@ -112,7 +112,7 @@ export const expensesApi = baseApi.injectEndpoints({
         method: "POST",
         body: formData, // multipart/form-data with receipt file
       }),
-      invalidatesTags: [{ type: "Expense", id: "LIST" }, "Expense"],
+      invalidatesTags: [{ type: "Expense", id: "LIST" }, { type: "Expense", id: "APPROVALS" }, { type: "ExpenseCategory", id: "USAGE" }, "Expense", "ExpenseReport"],
     }),
 
     // 11.3: Approval Decisions
@@ -160,6 +160,30 @@ export const expensesApi = baseApi.injectEndpoints({
       }),
       providesTags: ["ExpenseReport"],
     }),
+
+    // Analytics across a range of months: trend, categories, departments, people, payment ageing
+    getExpenseAnalytics: builder.query({
+      query: (params) => ({ url: "/expenses/reports/analytics", params }),
+      providesTags: ["ExpenseReport"],
+    }),
+
+    // Claims and spend per category this month and year (policy owners)
+    getExpenseCategoryUsage: builder.query({
+      query: () => "/expenses/categories/usage",
+      providesTags: [{ type: "ExpenseCategory", id: "USAGE" }],
+    }),
+
+    // The applicant withdraws a claim still in review
+    cancelExpense: builder.mutation({
+      query: ({ id, ...body }) => ({ url: `/expenses/${id}/cancel`, method: "POST", body }),
+      invalidatesTags: (result, error, { id }) => [
+        { type: "Expense", id },
+        { type: "Expense", id: "LIST" },
+        { type: "Expense", id: "APPROVALS" },
+        { type: "ExpenseCategory", id: "USAGE" },
+        "ExpenseReport",
+      ],
+    }),
   }),
 });
 
@@ -178,4 +202,7 @@ export const {
   useDecideExpenseMutation,
   useReimburseExpenseMutation,
   useGetExpenseMonthlyReportQuery,
+  useGetExpenseAnalyticsQuery,
+  useGetExpenseCategoryUsageQuery,
+  useCancelExpenseMutation,
 } = expensesApi;

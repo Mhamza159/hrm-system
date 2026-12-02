@@ -30,7 +30,8 @@ const earningItemSchema = new mongoose.Schema(
         'bonus',
         'arrears',
         'encashment',
-        'reimbursement'
+        'reimbursement',
+        'loan_disbursement'
       ],
       required: true
     },

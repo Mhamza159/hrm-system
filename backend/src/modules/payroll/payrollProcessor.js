@@ -22,11 +22,12 @@ import { Leave } from '../../models/leave.model.js';
 import { LeaveEncashment } from '../../models/leaveEncashment.model.js';
 import { MonthLock } from '../../models/monthLock.model.js';
 import { Loan } from '../../models/loan.model.js';
+import { awaitingPayrollDisbursement, disbursementLine, recoveryLine } from '../loans/loanRecovery.js';
 import { Expense } from '../../models/expense.model.js';
 import { Holiday } from '../../models/holiday.model.js';
 import { SettingService } from '../settings/setting.service.js';
 import { calculateWorkingDaysInRange, getEffectiveWorkDays, isWeeklyOff } from '../../utils/workdayHelper.js';
-import { resolvePayrollCycle } from './payrollCycle.js';
+import { resolvePayrollCycle, salaryInEffectFilter, latestPerEmployee } from './payrollCycle.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { calculateAnnualIncomeTax } from './taxCalculator.js';
 import { calculateStatutoryContributions } from './contributionsCalculator.js';
@@ -66,6 +67,18 @@ export async function executeBatchPayrollCalculation({ month, year, actor }) {
   // Cycle window & pay date come from Settings → Payroll Cycle (with continuity guard)
   const { cycleStartDate, cycleEndDate, payDate } = await resolvePayrollCycle({ month, year });
 
+  // Encashments held by a replaced draft, or by an archived run of this month, are released so the new
+  // run pays them; otherwise they stay 'processed' against a run nobody pays and are never paid.
+  // (An archived run can't be restored while this new run is active, so nothing is paid twice.)
+  const replacedRunIds = (await PayrollRun.find({ month, year, isDeleted: true }).select('_id').lean()).map((r) => r._id);
+  if (existingRun) replacedRunIds.push(existingRun._id);
+  if (replacedRunIds.length) {
+    await LeaveEncashment.updateMany(
+      { payrollRunId: { $in: replacedRunIds }, paymentStatus: { $ne: 'paid' } },
+      { $set: { status: 'approved', paymentStatus: 'unpaid', payrollRunId: null } }
+    );
+  }
+
   // Clean up any stale draft slips if re-running
   if (existingRun) {
     await Payslip.deleteMany({ payrollRunId: existingRun._id });
@@ -84,11 +97,11 @@ export async function executeBatchPayrollCalculation({ month, year, actor }) {
   });
 
   try {
-  // 3. Query all active employees with active salary structures
-  const activeStructures = await SalaryStructure.find({
-    status: 'active',
-    isDeleted: false
-  }).populate('employeeId');
+  // 3. Salary in effect for this cycle (not simply the newest one: a raise dated after the
+  //    cycle must not be paid early)
+  const activeStructures = latestPerEmployee(
+    await SalaryStructure.find(await salaryInEffectFilter(cycleEndDate)).populate('employeeId')
+  );
 
   // Filter to employees who are active or on notice
   const eligibleStructures = activeStructures.filter(
@@ -341,31 +354,23 @@ export async function executeBatchPayrollCalculation({ month, year, actor }) {
     }
     grossPay += expenseReimbursementTotal;
 
-    // --- F. M10 Loans & Salary Advances: Active Monthly Installment Deductions (Slice 10.5) ---
-    const activeLoans = await Loan.find({
-      employeeId: emp._id,
-      status: 'active',
-      'schedule.dueMonth': yearMonth,
-      'schedule.status': 'pending'
-    });
+    // --- F. M10 Loans & Salary Advances (Slice 10.5) ---
+    const activeLoans = await Loan.find({ employeeId: emp._id, status: 'active' });
 
+    // Loans approved for credit through payroll are paid out here, untaxed
+    for (const loan of activeLoans.filter(awaitingPayrollDisbursement)) {
+      const line = disbursementLine(loan);
+      earnings.push(line);
+      grossPay += line.amount;
+    }
+
+    // Installments due this month plus any missed ones, never more than the slip can bear
+    let recoverable = grossPay - deductions.reduce((acc, d) => acc + d.amount, 0);
     for (const loan of activeLoans) {
-      const scheduledInst = loan.schedule.find(
-        (inst) => inst.dueMonth === yearMonth && inst.status === 'pending'
-      );
-      if (scheduledInst && scheduledInst.amount > 0) {
-        const isAdvance = loan.type === 'advance';
-        const deductionAmount = Math.min(scheduledInst.amount, loan.remainingBalance);
-        if (deductionAmount > 0) {
-          deductions.push({
-            name: isAdvance
-              ? `Salary Advance Recovery (${loan.loanId})`
-              : `Loan Installment (${loan.loanId})`,
-            category: isAdvance ? 'advance' : 'loan_installment',
-            amount: deductionAmount,
-            description: `${isAdvance ? 'Advance recovery' : 'Installment'} ${scheduledInst.installmentNumber} of ${loan.repaymentTenureMonths} for ${loan.loanId}`
-          });
-        }
+      const line = recoveryLine(loan, yearMonth, Math.max(0, recoverable));
+      if (line) {
+        deductions.push(line);
+        recoverable -= line.amount;
       }
     }
 

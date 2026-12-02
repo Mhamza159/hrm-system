@@ -30,6 +30,54 @@ const safeDecrypt = (val) => {
   }
 };
 
+const isSuperAdminUser = (user) =>
+  user?.role === 'Super Admin' || Boolean(user?.roles?.some((r) => r === 'Super Admin' || r?.name === 'Super Admin'));
+
+/** True when the user holds `action` with company-wide scope (or is Super Admin / manage:all). */
+const hasCompanyWide = (user, action) =>
+  isSuperAdminUser(user) ||
+  Boolean(
+    user?.roles?.some((r) =>
+      (r?.permissions || []).some(
+        (p) => (p.action === 'manage' && (!p.subject || p.subject === 'all')) || (p.action === action && (!p.scope || p.scope === 'all'))
+      )
+    )
+  );
+
+const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+
+const SLIP_EMPLOYEE_POPULATE = {
+  path: 'employeeId',
+  select: 'name firstName lastName employeeCode employeeId email joiningDate departmentId designationId bankDetails cnic',
+  populate: [
+    { path: 'departmentId', select: 'name' },
+    { path: 'designationId', select: 'title' }
+  ]
+};
+
+/** Payroll staff see any slip; everyone else only their own, and only once it is approved or paid. */
+const loadReadablePayslip = async (slipId, user) => {
+  const payslip = await Payslip.findById(slipId).populate(SLIP_EMPLOYEE_POPULATE);
+  if (!payslip || payslip.isDeleted) throw new ApiError(404, 'Payslip not found');
+  if (hasCompanyWide(user, 'payroll.view') || hasCompanyWide(user, 'payroll.manage')) return payslip;
+  const isOwner = String(payslip.employeeId?._id || '') === String(user.employeeId || '');
+  if (!isOwner) throw new ApiError(403, 'You are not authorized to access this payslip');
+  if (!['approved', 'paid'].includes(payslip.status)) throw new ApiError(404, 'Payslip not found');
+  return payslip;
+};
+
+/** Nobody sets or raises their own pay, except Super Admin. */
+const assertNotOwnSalary = async (employeeId, actor) => {
+  if (!actor || isSuperAdminUser(actor)) return;
+  const own = actor.employeeId
+    ? String(actor.employeeId._id || actor.employeeId)
+    : String((await Employee.findOne({ userId: actor._id }).select('_id').lean())?._id || '');
+  if (own && own === String(employeeId)) {
+    throw new ApiError(403, 'You cannot set or change your own salary. Ask a Super Admin.');
+  }
+};
+
 export class PayrollService {
   /**
    * 9.1: Assign initial salary structure to an employee
@@ -42,6 +90,8 @@ export class PayrollService {
     if (!employee || employee.isDeleted) {
       throw new ApiError(404, 'Employee not found or has been archived');
     }
+
+    await assertNotOwnSalary(employeeId, actor);
 
     // Check if employee already has an active salary structure
     const existingActive = await SalaryStructure.findOne({
@@ -118,10 +168,8 @@ export class PayrollService {
       const empFilter = { isDeleted: false };
       if (departmentId) empFilter.departmentId = departmentId;
       if (search) {
-        empFilter.$or = [
-          { employeeCode: new RegExp(search.trim(), 'i') },
-          { name: new RegExp(search.trim(), 'i') }
-        ];
+        const rx = new RegExp(escapeRegex(search.trim()), 'i');
+        empFilter.$or = [{ employeeCode: rx }, { name: rx }];
       }
       const matchingEmployees = await Employee.find(empFilter).select('_id');
       filter.employeeId = { $in: matchingEmployees.map((e) => e._id) };
@@ -133,7 +181,7 @@ export class PayrollService {
       sort: { effectiveFrom: -1, createdAt: -1 },
       populate: {
         path: 'employeeId',
-        select: 'employeeCode name email departmentId designationId status userId',
+        select: 'employeeCode name email avatar departmentId designationId status userId',
         populate: [
           { path: 'departmentId', select: 'name' },
           { path: 'designationId', select: 'title code grade' },
@@ -141,6 +189,44 @@ export class PayrollService {
         ]
       }
     });
+  }
+
+  /**
+   * 9.1: Salary coverage summary: monthly payroll cost of active structures, and active employees
+   * who have no salary yet (payroll skips them and they can't encash leave).
+   */
+  static async getSalarySummary() {
+    const { salaryInEffectFilter } = await import('./payrollCycle.js');
+    const [totals, assignedIds, activeEmployees] = await Promise.all([
+      // Cost = the salary each person is on today (a future-dated raise is not counted yet)
+      SalaryStructure.aggregate([
+        { $match: await salaryInEffectFilter(new Date()) },
+        { $sort: { effectiveFrom: -1, createdAt: -1 } },
+        { $group: { _id: '$employeeId', gross: { $first: '$grossSalary' }, basic: { $first: '$basicSalary' } } },
+        { $group: { _id: null, count: { $sum: 1 }, gross: { $sum: '$gross' }, basic: { $sum: '$basic' } } }
+      ]),
+      // "Has a salary" = has an active record (even if it starts later), so Assign never hits a 409
+      SalaryStructure.distinct('employeeId', { status: 'active', isDeleted: false }),
+      // Same eligibility as payrollProcessor: everyone except Terminated/Resigned
+      Employee.find({ isDeleted: { $ne: true }, status: { $nin: ['Terminated', 'Resigned'] } })
+        .select('name employeeCode departmentId designationId avatar status')
+        .populate([
+          { path: 'departmentId', select: 'name' },
+          { path: 'designationId', select: 'title' }
+        ])
+        .sort({ name: 1 })
+        .lean()
+    ]);
+    const assigned = new Set(assignedIds.map(String));
+    const unassigned = activeEmployees.filter((e) => !assigned.has(String(e._id)));
+    return {
+      activeStructures: totals[0]?.count || 0,
+      monthlyGrossPaisa: totals[0]?.gross || 0,
+      monthlyBasicPaisa: totals[0]?.basic || 0,
+      activeEmployees: activeEmployees.length,
+      unassignedCount: unassigned.length,
+      unassigned
+    };
   }
 
   /**
@@ -155,12 +241,11 @@ export class PayrollService {
       throw new ApiError(404, 'Employee not found');
     }
 
-    // Role / Ownership Authorization Check (BUG-01 Fix)
-    // Super Admin & HR Manager can view any salary structure; Employees can only view their own
+    // Anyone with company-wide payroll access may view any structure; everyone else only their own.
+    // Decided by permission, not role name, so a custom Payroll role works and a narrowed HR role doesn't leak.
     if (user) {
-      const userRoleNames = (user.roles || []).map((r) => (typeof r === 'object' ? r.name : r));
-      const isHrOrAdmin = userRoleNames.some((r) => ['Super Admin', 'HR Manager'].includes(r));
-      if (!isHrOrAdmin) {
+      const canSeeAll = hasCompanyWide(user, 'payroll.manage') || hasCompanyWide(user, 'payroll.view');
+      if (!canSeeAll) {
         const isOwner =
           employee._id.toString() === user.employeeId?.toString() ||
           employee.email === user.email ||
@@ -171,16 +256,18 @@ export class PayrollService {
       }
     }
 
-    const current = await SalaryStructure.findOne({
-      employeeId,
-      status: 'active',
-      isDeleted: false
-    });
+    // current = what they are paid today; upcoming = a revision that is saved but starts later
+    const { findSalaryInEffect } = await import('./payrollCycle.js');
+    const now = new Date();
+    const [current, upcoming] = await Promise.all([
+      findSalaryInEffect(employeeId, now),
+      SalaryStructure.findOne({ employeeId, status: 'active', isDeleted: false, effectiveFrom: { $gt: now } })
+    ]);
 
     const history = await SalaryStructure.find({
       employeeId,
-      status: { $in: ['historical', 'superseded'] },
-      isDeleted: false
+      isDeleted: false,
+      _id: { $nin: [current?._id, upcoming?._id].filter(Boolean) }
     })
       .sort({ effectiveFrom: -1 })
       .populate('revisedBy', 'name email');
@@ -194,6 +281,7 @@ export class PayrollService {
         designation: employee.designationId?.title || ''
       },
       current,
+      upcoming,
       history
     };
   }
@@ -209,12 +297,21 @@ export class PayrollService {
       throw new ApiError(404, 'Employee not found');
     }
 
+    await assertNotOwnSalary(employeeId, actor);
+
     // Find current active structure
     const currentActive = await SalaryStructure.findOne({
       employeeId,
       status: 'active',
       isDeleted: false
     });
+
+    if (currentActive && new Date(effectiveFrom) <= new Date(currentActive.effectiveFrom)) {
+      throw new ApiError(
+        400,
+        `The new salary must start after the current one (effective ${new Date(currentActive.effectiveFrom).toISOString().slice(0, 10)}).`
+      );
+    }
 
     const basicSalary = Math.round(Number(allowances.basicSalary || 0));
     const houseRentAllowance = Math.round(Number(allowances.houseRentAllowance || 0));
@@ -223,13 +320,8 @@ export class PayrollService {
     const otherAllowances = Math.round(Number(allowances.otherAllowances || 0));
     const grossSalary = basicSalary + houseRentAllowance + medicalAllowance + conveyanceAllowance + otherAllowances;
 
-    // Archive current structure to superseded
-    if (currentActive) {
-      currentActive.status = 'superseded';
-      await currentActive.save();
-    }
-
-    // Insert new active structure with audit trail
+    // Create the new structure first, then supersede the old one: if creation fails the employee
+    // still has an active salary (the reverse order could leave them with none).
     const newStructure = await SalaryStructure.create({
       employeeId,
       effectiveFrom: new Date(effectiveFrom),
@@ -248,6 +340,11 @@ export class PayrollService {
       revisionReason,
       revisedBy: actor?._id || null
     });
+
+    if (currentActive) {
+      currentActive.status = 'superseded';
+      await currentActive.save();
+    }
 
     await recordAuditLog({
       userId: actor?._id,
@@ -300,13 +397,40 @@ export class PayrollService {
       ]
     });
 
-    const [activeCount, archivedCount] = await Promise.all([
+    // Year summary for the overview cards: computed over all active runs of the year, not just this page
+    const summaryMatch = { isDeleted: { $ne: true }, ...(year ? { year: Number(year) } : {}) };
+    const [activeCount, archivedCount, byStatus, latest] = await Promise.all([
       PayrollRun.countDocuments({ isDeleted: { $ne: true } }),
-      PayrollRun.countDocuments({ isDeleted: true })
+      // Same year filter as the archive list, so the tab count matches the rows
+      PayrollRun.countDocuments({ isDeleted: true, ...(year ? { year: Number(year) } : {}) }),
+      PayrollRun.aggregate([
+        { $match: summaryMatch },
+        {
+          $group: {
+            _id: '$status',
+            runs: { $sum: 1 },
+            gross: { $sum: { $ifNull: ['$totalGrossPay', 0] } },
+            net: { $sum: { $ifNull: ['$totalNetPay', 0] } },
+            tax: { $sum: { $ifNull: ['$totalTaxWithheld', 0] } }
+          }
+        }
+      ]),
+      PayrollRun.findOne(summaryMatch).sort({ year: -1, month: -1 }).select('month year status totalNetPay totalEmployees').lean()
     ]);
 
+    const statusMap = Object.fromEntries(byStatus.map((s) => [s._id, s]));
+    const pick = (s, k) => statusMap[s]?.[k] || 0;
     result.activeCount = activeCount;
     result.archivedCount = archivedCount;
+    result.summary = {
+      year: year ? Number(year) : null,
+      runs: { draft: pick('draft', 'runs'), review: pick('review', 'runs'), approved: pick('approved', 'runs'), paid: pick('paid', 'runs') },
+      paidNetPaisa: pick('paid', 'net'),
+      paidGrossPaisa: pick('paid', 'gross'),
+      paidTaxPaisa: pick('paid', 'tax'),
+      pendingNetPaisa: pick('draft', 'net') + pick('review', 'net') + pick('approved', 'net'),
+      latest
+    };
     return result;
   }
 
@@ -333,8 +457,8 @@ export class PayrollService {
     if (search) {
       const matchingEmployees = await Employee.find({
         $or: [
-          { employeeCode: new RegExp(search.trim(), 'i') },
-          { name: new RegExp(search.trim(), 'i') }
+          { employeeCode: new RegExp(escapeRegex(search.trim()), 'i') },
+          { name: new RegExp(escapeRegex(search.trim()), 'i') }
         ]
       }).select('_id');
       slipFilter.employeeId = { $in: matchingEmployees.map((e) => e._id) };
@@ -354,18 +478,41 @@ export class PayrollService {
       }
     });
 
-    const decryptedSlips = paginatedSlips.docs.map((doc) => {
+    const { maskCnic, maskAccount } = await import('./payslipView.js');
+    const hasAccount = (b) => Boolean(b?.iban || b?.accountNumber);
+    // The list only needs masked identifiers; full ones never leave the server
+    const payslips = paginatedSlips.docs.map((doc) => {
       const slip = doc.toObject ? doc.toObject() : { ...doc };
-      if (slip.employeeId?.cnic) {
-        slip.employeeId.cnic = safeDecrypt(slip.employeeId.cnic);
+      if (slip.employeeId) {
+        const b = slip.employeeId.bankDetails;
+        slip.employeeId.cnic = maskCnic(safeDecrypt(slip.employeeId.cnic));
+        slip.employeeId.bankDetails = hasAccount(b)
+          ? { bankName: b.bankName || '', account: maskAccount(safeDecrypt(b.iban) || safeDecrypt(b.accountNumber)) }
+          : null;
       }
       return slip;
     });
 
+    // Review checks across the whole run (not just this page)
+    const all = await Payslip.find({ payrollRunId: run._id, isDeleted: { $ne: true } })
+      .select('netPay employeeId')
+      .populate({ path: 'employeeId', select: 'bankDetails' })
+      .lean();
+    const prevMonth = run.month === 1 ? 12 : run.month - 1;
+    const prevYear = run.month === 1 ? run.year - 1 : run.year;
+    const previous = await PayrollRun.findOne({ month: prevMonth, year: prevYear, isDeleted: { $ne: true } })
+      .select('month year status totalNetPay totalGrossPay totalEmployees')
+      .lean();
+
     return {
       run,
-      payslips: decryptedSlips,
-      meta: paginatedSlips.meta
+      payslips,
+      meta: paginatedSlips.meta,
+      checks: {
+        zeroOrNegativeNet: all.filter((s) => (s.netPay || 0) <= 0).length,
+        withoutBankAccount: all.filter((s) => !hasAccount(s.employeeId?.bankDetails)).length,
+        previous
+      }
     };
   }
 
@@ -531,14 +678,22 @@ export class PayrollService {
       throw new ApiError(409, 'Only approved payroll runs can be marked as paid.');
     }
 
+    const paidAt = paymentData.paidAt ? new Date(paymentData.paidAt) : new Date();
+    if (paidAt > new Date()) throw new ApiError(400, 'Disbursement date cannot be in the future.');
+
     run.status = 'paid';
     run.paidBy = actor._id;
-    run.paidAt = new Date();
+    run.paidAt = paidAt;
     if (paymentData.paymentMethod) run.paymentMethod = paymentData.paymentMethod;
+    if (paymentData.disbursementReference) run.disbursementReference = paymentData.disbursementReference.trim();
+    if (paymentData.notes) run.notes = paymentData.notes.trim();
     await run.save();
 
-    // Mark all slips in run as paid
-    await Payslip.updateMany({ payrollRunId: run._id }, { status: 'paid' });
+    // Every slip carries the method so it states how it was paid
+    await Payslip.updateMany(
+      { payrollRunId: run._id },
+      { status: 'paid', ...(paymentData.paymentMethod ? { paymentMethod: paymentData.paymentMethod } : {}) }
+    );
 
     // Slice 10.5: Settle active loan & advance installments deducted in this payroll run
     try {
@@ -546,52 +701,31 @@ export class PayrollService {
       const padMonth = String(run.month).padStart(2, '0');
       const yearMonth = `${run.year}-${padMonth}`;
 
+      const { applyRecovery, loanIdFromLine } = await import('../loans/loanRecovery.js');
+      const paidOn = run.paidAt || new Date();
+
       const payslips = await Payslip.find({ payrollRunId: run._id }).lean();
       for (const slip of payslips) {
-        const loanDeductions = (slip.deductions || []).filter(
-          (d) => d.category === 'loan_installment' || d.category === 'advance'
-        );
+        const reference = `PAYROLL-${yearMonth}-${slip._id.toString().slice(-6)}`;
 
-        for (const item of loanDeductions) {
-          const match = item.name?.match(/\(([^)]+)\)/);
-          const loanQuery = {
-            employeeId: slip.employeeId,
-            status: 'active',
-            'schedule.dueMonth': yearMonth
-          };
-          if (match && match[1]) {
-            loanQuery.loanId = match[1];
-          }
+        // Loans credited through this slip have now reached the employee
+        for (const item of (slip.earnings || []).filter((e) => e.category === 'loan_disbursement')) {
+          await Loan.updateOne(
+            { employeeId: slip.employeeId, loanId: loanIdFromLine(item), 'disbursement.status': 'pending' },
+            { $set: { 'disbursement.status': 'disbursed', 'disbursement.disbursedAt': paidOn, 'disbursement.payslipId': slip._id, 'disbursement.reference': reference } }
+          );
+        }
 
-          const loan = await Loan.findOne(loanQuery);
+        for (const item of (slip.deductions || []).filter((d) => d.category === 'loan_installment' || d.category === 'advance')) {
+          const loanId = loanIdFromLine(item);
+          const loan = loanId ? await Loan.findOne({ employeeId: slip.employeeId, loanId, status: 'active' }) : null;
+          // Skip if this slip was already applied (a retried payment must not recover twice)
+          if (!loan || loan.repayments.some((r) => r.reference === reference)) continue;
 
-          if (loan) {
-            const inst = loan.schedule.find(
-              (s) => s.dueMonth === yearMonth && s.status === 'pending'
-            );
-            if (inst) {
-              inst.status = 'deducted';
-              inst.paidAt = run.paidAt || new Date();
-              inst.payslipId = slip._id;
-              inst.notes = `Deducted via Payroll ${yearMonth}`;
-            }
-
-            loan.remainingBalance = Math.max(0, loan.remainingBalance - item.amount);
-            loan.totalRepaid = (loan.totalRepaid || 0) + item.amount;
-            loan.repayments.push({
-              amount: item.amount,
-              paymentMethod: 'payroll',
-              reference: `PAYROLL-${yearMonth}-${slip._id.toString().slice(-6)}`,
-              paidAt: run.paidAt || new Date(),
-              recordedBy: actor._id
-            });
-
-            if (loan.remainingBalance === 0) {
-              loan.status = 'closed';
-            }
-
-            await loan.save();
-          }
+          const amount = Math.min(item.amount, loan.remainingBalance);
+          applyRecovery(loan, amount, { ym: yearMonth, payslipId: slip._id, paidAt: paidOn, note: `Deducted via Payroll ${yearMonth}` });
+          loan.repayments.push({ amount, paymentMethod: 'payroll', reference, paidAt: paidOn, recordedBy: actor._id });
+          await loan.save();
         }
       }
     } catch (loanErr) {
@@ -782,42 +916,11 @@ export class PayrollService {
    * 9.10: Generate Payslip PDF Buffer with Authorization Check
    */
   static async getPayslipPdf(slipId, user) {
-    const { Payslip } = await import('../../models/payslip.model.js');
     const { generatePayslipPdf } = await import('./payslipPdf.service.js');
-
-    const payslip = await Payslip.findById(slipId).populate({
-      path: 'employeeId',
-      select: 'name firstName lastName employeeCode employeeId email departmentId designationId bankDetails cnic',
-      populate: [
-        { path: 'departmentId', select: 'name' },
-        { path: 'designationId', select: 'title' }
-      ]
-    });
-
-    if (!payslip) {
-      throw new ApiError(404, 'Payslip not found');
-    }
-
-    // Role/Ownership Authorization:
-    // HR Manager or Super Admin can view any slip. Regular Employee can only view their own slip.
-    const userRoleNames = (user.roles || []).map((r) => (typeof r === 'object' ? r.name : r));
-    const isHrOrAdmin = userRoleNames.some((r) => ['Super Admin', 'HR Manager'].includes(r));
-
-    if (!isHrOrAdmin) {
-      const isOwner =
-        payslip.employeeId?._id?.toString() === user.employeeId?.toString() ||
-        payslip.employeeId?.email === user.email;
-
-      if (!isOwner) {
-        throw new ApiError(403, 'You are not authorized to access this payslip');
-      }
-    }
-
-    const pdfBuffer = await generatePayslipPdf(payslip);
-    const empCode = payslip.employeeId?.employeeId || 'EMP';
-    const filename = `Payslip_${payslip.year}_${payslip.month}_${empCode}.pdf`;
-
-    return { buffer: pdfBuffer, filename };
+    const { buildPayslipView } = await import('./payslipView.js');
+    const view = await buildPayslipView(await loadReadablePayslip(slipId, user));
+    const buffer = await generatePayslipPdf(view);
+    return { buffer, filename: `Salary_Slip_${view.reference}.pdf` };
   }
 
   /**
@@ -826,104 +929,6 @@ export class PayrollService {
   static async exportBankAdvice(runId, bankFormat) {
     const { generateBankAdviceSheet } = await import('./bankSheet.service.js');
     return await generateBankAdviceSheet(runId, bankFormat);
-  }
-
-  /**
-   * 9.13: Employee Final Exit Settlement Calculation & Clearance
-   */
-  static async processFinalSettlement(employeeId, body, actor) {
-    const employee = await Employee.findById(employeeId);
-    if (!employee) {
-      throw new ApiError(404, 'Employee not found');
-    }
-
-    const { SalaryStructure } = await import('../../models/salaryStructure.model.js');
-    const { calculateGratuityPaisa } = await import('./contributionsCalculator.js');
-
-    const salaryStructure = await SalaryStructure.findOne({
-      employeeId: employee._id,
-      status: 'active'
-    });
-
-    if (!salaryStructure) {
-      throw new ApiError(400, 'Employee does not have an active salary structure assigned');
-    }
-
-    const exitDate = body.exitDate ? new Date(body.exitDate) : new Date();
-    const joiningDate = employee.joiningDate || employee.dateOfJoining || new Date('2023-01-01');
-
-    // Calculate completed service years
-    const diffMs = exitDate - joiningDate;
-    const completedYears = Math.max(0, Math.floor(diffMs / (365.25 * 24 * 60 * 60 * 1000)));
-
-    const basicSalary = salaryStructure.basicSalary || salaryStructure.baseSalary || 0;
-    const payableDays = Math.min(30, Math.max(0, Number(body.payableDays || 0)));
-    const encashableDays = Math.max(0, Number(body.encashableLeaveDays || 0));
-
-    const proRatedSalary = Math.round((basicSalary / 30) * payableDays);
-    const leaveEncashment = Math.round((basicSalary / 30) * encashableDays);
-    const gratuity = calculateGratuityPaisa(basicSalary, completedYears);
-
-    const grossSettlement = proRatedSalary + leaveEncashment + gratuity;
-
-    const loanDeduction = Math.round(Number(body.loanDeductionPaisa || (Number(body.loanDeduction || 0) * 100)));
-    const advanceDeduction = Math.round(Number(body.advanceDeductionPaisa || (Number(body.advanceDeduction || 0) * 100)));
-    const totalDeductions = loanDeduction + advanceDeduction;
-
-    const netSettlement = Math.max(0, grossSettlement - totalDeductions);
-
-    // Update Employee status if requested
-    if (body.updateStatus !== false) {
-      employee.status = body.separationType === 'Terminated' ? 'Terminated' : 'Resigned';
-      employee.statusReason = body.reason || 'Final settlement processed and cleared';
-      await employee.save();
-    }
-
-    // Multi-Channel Notification: Alert employee of final exit settlement clearance
-    try {
-      const { notify } = await import('../../services/notify.service.js');
-      if (employee.userId) {
-        await notify(employee.userId, {
-          type: 'payroll',
-          title: 'Exit Settlement Processed & Cleared',
-          body: `Your final settlement and service gratuity calculation has been finalized. Net settlement: PKR ${(netSettlement / 100).toLocaleString('en-PK')}.`,
-          link: '/payroll/my-payslips',
-          metadata: { employeeId: employee._id },
-          channels: ['inApp', 'email']
-        });
-      }
-    } catch (notifErr) {
-      console.warn(`[payroll.service] Non-fatal notification failure on final settlement: ${notifErr.message}`);
-    }
-
-    const settlementData = {
-      lastBasicSalaryPaisa: basicSalary,
-      gratuityYears: completedYears,
-      payableDays,
-      proRatedSalaryPaisa: proRatedSalary,
-      encashableDays,
-      leaveEncashmentPaisa: leaveEncashment,
-      gratuityPaisa: gratuity,
-      grossSettlementPaisa: grossSettlement,
-      loanDeductionPaisa: loanDeduction,
-      advanceDeductionPaisa: advanceDeduction,
-      totalDeductionsPaisa: totalDeductions,
-      netSettlementPaisa: netSettlement
-    };
-
-    return {
-      employee: {
-        _id: employee._id,
-        name: employee.name || `${employee.firstName || ''} ${employee.lastName || ''}`.trim(),
-        employeeCode: employee.employeeCode || employee.employeeId,
-        joiningDate,
-        exitDate,
-        completedYears,
-        status: employee.status
-      },
-      settlement: settlementData,
-      ...settlementData
-    };
   }
 
   /**
@@ -956,7 +961,7 @@ export class PayrollService {
     // 1. Fiscal Tax Year: July 1 (year - 1) to June 30 (year)
     let paidSlips = await Payslip.find({
       employeeId: employee._id,
-      status: { $in: ['draft', 'review', 'approved', 'paid'] },
+      status: { $in: ['approved', 'paid'] },
       isDeleted: { $ne: true },
       $or: [
         { year: year - 1, month: { $gte: 7 } },
@@ -968,7 +973,7 @@ export class PayrollService {
     if (paidSlips.length === 0) {
       paidSlips = await Payslip.find({
         employeeId: employee._id,
-        status: { $in: ['draft', 'review', 'approved', 'paid'] },
+        status: { $in: ['approved', 'paid'] },
         isDeleted: { $ne: true },
         year
       }).sort({ year: 1, month: 1 });
@@ -994,6 +999,7 @@ export class PayrollService {
 
     const slips = await Payslip.find({
       status: { $in: ['approved', 'paid'] },
+      isDeleted: { $ne: true },
       $or: [
         { year: taxYear - 1, month: { $gte: 7 } },
         { year: taxYear, month: { $lte: 6 } }
@@ -1036,7 +1042,8 @@ export class PayrollService {
 
     const slips = await Payslip.find({
       year,
-      status: { $in: ['approved', 'paid'] }
+      status: { $in: ['approved', 'paid'] },
+      isDeleted: { $ne: true }
     });
 
     let totalEmployeeEobi = 0;
@@ -1045,7 +1052,7 @@ export class PayrollService {
 
     slips.forEach((s) => {
       const eeEobi = s.eobiEmployee || 0;
-      const erEobi = eeEobi * 5; // 1% EE, 5% ER
+      const erEobi = s.eobiEmployer || 0;
 
       totalEmployeeEobi += eeEobi;
       totalEmployerEobi += erEobi;
@@ -1126,7 +1133,8 @@ export class PayrollService {
 
     const matchFilter = {
       year,
-      status: { $in: ['draft', 'approved', 'paid'] }
+      status: { $in: ['approved', 'paid'] },
+      isDeleted: { $ne: true }
     };
     if (query.month) {
       matchFilter.month = Number(query.month);
@@ -1276,18 +1284,16 @@ export class PayrollService {
     // 2. Define date boundaries
     const { cycleStartDate, cycleEndDate } = await resolvePayrollCycle({ month, year });
 
-    // 3. Query active salary structures
-    const activeStructures = await SalaryStructure.find({
-      status: 'active',
-      isDeleted: false
-    }).populate({
+    // 3. Salary in effect for this cycle, same rule as the payroll run itself
+    const { salaryInEffectFilter, latestPerEmployee } = await import('./payrollCycle.js');
+    const activeStructures = latestPerEmployee(await SalaryStructure.find(await salaryInEffectFilter(cycleEndDate)).populate({
       path: 'employeeId',
       select: 'name employeeCode email status isDeleted avatar departmentId designationId',
       populate: [
         { path: 'departmentId', select: 'name' },
         { path: 'designationId', select: 'title' }
       ]
-    });
+    }));
 
     const eligibleStructures = activeStructures.filter(
       (s) => s.employeeId && !s.employeeId.isDeleted && s.employeeId.status !== 'Terminated' && s.employeeId.status !== 'Resigned'
@@ -1426,32 +1432,23 @@ export class PayrollService {
 
       // C2. Query active loan & salary advance installments due this month
       const { Loan } = await import('../../models/loan.model.js');
-      const activeLoans = await Loan.find({
-        employeeId: emp._id,
-        status: 'active',
-        'schedule.dueMonth': yearMonth,
-        'schedule.status': 'pending'
-      });
+      const { recoveryFor } = await import('../loans/loanRecovery.js');
+      const activeLoans = await Loan.find({ employeeId: emp._id, status: 'active' }).lean();
 
+      // Same rule as the processor: this month's installment plus any missed ones
       let loanDeductionPaisa = 0;
       const loanRecoveries = [];
       for (const loan of activeLoans) {
-        const scheduledInst = loan.schedule.find(
-          (inst) => inst.dueMonth === yearMonth && inst.status === 'pending'
-        );
-        if (scheduledInst && scheduledInst.amount > 0) {
-          const isAdvance = loan.type === 'advance';
-          const deductionAmount = Math.min(scheduledInst.amount, loan.remainingBalance);
-          if (deductionAmount > 0) {
-            loanDeductionPaisa += deductionAmount;
-            loanRecoveries.push({
-              loanId: loan.loanId,
-              type: loan.type,
-              amountPaisa: deductionAmount,
-              installmentNumber: scheduledInst.installmentNumber,
-              totalTenure: loan.repaymentTenureMonths
-            });
-          }
+        const r = recoveryFor(loan, yearMonth);
+        if (r.amount > 0) {
+          loanDeductionPaisa += r.amount;
+          loanRecoveries.push({
+            loanId: loan.loanId,
+            type: loan.type,
+            amountPaisa: r.amount,
+            installmentNumber: r.installments[r.installments.length - 1],
+            totalTenure: loan.repaymentTenureMonths
+          });
         }
       }
 
@@ -1602,6 +1599,18 @@ export class PayrollService {
       throw new ApiError(409, `Cannot restore: An active payroll run for month ${run.month}/${run.year} already exists.`);
     }
 
+    // A newer run for this month (even archived) took over this run's encashments when it was
+    // generated; restoring the old one would pay them twice.
+    const newerRun = await PayrollRun.exists({
+      _id: { $ne: run._id },
+      month: run.month,
+      year: run.year,
+      createdAt: { $gt: run.createdAt }
+    });
+    if (newerRun) {
+      throw new ApiError(409, `Cannot restore: a newer payroll run for ${run.month}/${run.year} replaced this one. Restore the newer run instead.`);
+    }
+
     run.isDeleted = false;
     run.deletedAt = null;
     run.deletedBy = null;
@@ -1667,36 +1676,25 @@ export class PayrollService {
 
     // Revert any loan installments
     const { Loan } = await import('../../models/loan.model.js');
+    const { revertRecovery, loanIdFromLine } = await import('../loans/loanRecovery.js');
     const payslips = await Payslip.find({ payrollRunId: run._id });
     for (const slip of payslips) {
-      const loanDeductions = (slip.deductions || []).filter(
-        (d) => d.category === 'loan_installment' || d.category === 'advance'
+      // A payroll-credited loan goes back to waiting for the next payroll
+      await Loan.updateMany(
+        { 'disbursement.payslipId': slip._id },
+        { $set: { 'disbursement.status': 'pending', 'disbursement.disbursedAt': null, 'disbursement.payslipId': null, 'disbursement.reference': '' } }
       );
-      for (const item of loanDeductions) {
-        const match = item.name?.match(/\(([^)]+)\)/);
-        if (match && match[1]) {
-          const loan = await Loan.findOne({ loanId: match[1] });
-          if (loan) {
-            const padMonth = String(run.month).padStart(2, '0');
-            const ym = `${run.year}-${padMonth}`;
-            const inst = loan.schedule.find(
-              (s) => s.payslipId?.toString() === slip._id.toString() || (s.dueMonth === ym && s.status === 'deducted')
-            );
-            if (inst) {
-              inst.status = 'pending';
-              inst.paidAt = null;
-              inst.payslipId = null;
-              inst.notes = '';
-            }
-            loan.remainingBalance += item.amount;
-            loan.totalRepaid = Math.max(0, (loan.totalRepaid || 0) - item.amount);
-            loan.repayments = (loan.repayments || []).filter((r) => !r.reference?.includes(slip._id.toString().slice(-6)));
-            if (loan.status === 'closed') {
-              loan.status = 'active';
-            }
-            await loan.save();
-          }
-        }
+
+      for (const item of (slip.deductions || []).filter((d) => d.category === 'loan_installment' || d.category === 'advance')) {
+        const loanId = loanIdFromLine(item);
+        const loan = loanId ? await Loan.findOne({ loanId }) : null;
+        const tag = slip._id.toString().slice(-6);
+        const applied = loan?.repayments?.find((r) => r.paymentMethod === 'payroll' && r.reference?.endsWith(tag));
+        // Only undo what this slip actually recovered (draft runs never touched the loan)
+        if (!applied) continue;
+        revertRecovery(loan, slip._id, applied.amount);
+        loan.repayments = loan.repayments.filter((r) => r !== applied);
+        await loan.save();
       }
 
       // Revert any expense claims
@@ -1750,48 +1748,14 @@ export class PayrollService {
    * Get single payslip by ID with deep employee population
    */
   static async getPayslipById(slipId, user) {
-    const { Payslip } = await import('../../models/payslip.model.js');
-    const payslip = await Payslip.findById(slipId).populate([
-      { path: 'payrollRunId', select: 'status payDate paymentMethod month year' },
-      {
-        path: 'employeeId',
-        select: 'name firstName lastName employeeCode employeeId email departmentId designationId bankDetails cnic',
-        populate: [
-          { path: 'departmentId', select: 'name' },
-          { path: 'designationId', select: 'title' }
-        ]
-      }
-    ]);
+    const { buildPayslipView } = await import('./payslipView.js');
+    return buildPayslipView(await loadReadablePayslip(slipId, user));
+  }
 
-    if (!payslip) {
-      throw new ApiError(404, 'Payslip not found');
-    }
-
-    const userRoleNames = (user.roles || []).map((r) => (typeof r === 'object' ? r.name : r));
-    const isHrOrAdmin = userRoleNames.some((r) => ['Super Admin', 'HR Manager'].includes(r));
-    if (!isHrOrAdmin) {
-      const isOwner =
-        payslip.employeeId?._id?.toString() === user.employeeId?.toString() ||
-        payslip.employeeId?.email === user.email;
-      if (!isOwner) {
-        throw new ApiError(403, 'You are not authorized to access this payslip');
-      }
-    }
-
-    const slipObj = payslip.toObject ? payslip.toObject() : { ...payslip };
-    if (slipObj.employeeId) {
-      if (slipObj.employeeId.cnic) {
-        slipObj.employeeId.cnic = safeDecrypt(slipObj.employeeId.cnic);
-      }
-      if (slipObj.employeeId.bankDetails?.iban) {
-        slipObj.employeeId.bankDetails.iban = safeDecrypt(slipObj.employeeId.bankDetails.iban);
-      }
-      if (slipObj.employeeId.bankDetails?.accountNumber) {
-        slipObj.employeeId.bankDetails.accountNumber = safeDecrypt(slipObj.employeeId.bankDetails.accountNumber);
-      }
-    }
-
-    return slipObj;
+  /** A sample salary slip with the real company profile, to preview the template. */
+  static async getPayslipTemplate() {
+    const { buildSamplePayslipView } = await import('./payslipView.js');
+    return buildSamplePayslipView();
   }
 
 }

@@ -4,7 +4,6 @@
  * compliance audit reports, team overtime privacy guards, and departmental payroll cost analytics.
  * 
  * Slices Verified:
- * - 9.13-TEST: Employee Final Exit Settlement & Gratuity Calculation (BUILD-GUIDE 9.13)
  * - 9.14-TEST: Form IT-3 Annual Tax Withholding Certificate Generation (BUILD-GUIDE 9.14)
  * - 9.15-TEST: Statutory FBR Withholding & EOBI Compliance Audit Reports (BUILD-GUIDE 9.15)
  * - 9.16-TEST: Department Manager Team Overtime Guard (BUILD-GUIDE 9.16)
@@ -326,49 +325,7 @@ describe('Module M9 — Phase 4: Exit Settlements, Certificates, Reports & Overt
     await Department.deleteMany({ _id: testDept?._id });
   }, 35000);
 
-  // ---------------------------------------------------------------------------
-  // Slice 9.13: Employee Final Exit Settlement & Gratuity Calculation
-  // ---------------------------------------------------------------------------
-  it('9.13-TEST: POST /api/v1/payroll/final-settlement/:id processes gratuity and exit clearance', async () => {
-    const res = await request(app)
-      .post(`/api/v1/payroll/final-settlement/${settlingEmployeeDoc._id}`)
-      .set('Authorization', `Bearer ${hrManagerToken}`)
-      .send({
-        exitDate: new Date().toISOString().split('T')[0],
-        payableDays: 15,
-        encashableLeaveDays: 8,
-        loanDeduction: 20000,
-        advanceDeduction: 0,
-        separationType: 'Resigned',
-        reason: 'Relocating to another city'
-      });
-
-    expect(res.status).toBe(200);
-    expect(res.body.success).toBe(true);
-    expect(res.body.data).toBeDefined();
-
-    const settlement = res.body.data;
-    // Base salary was PKR 150,000 (15000000 paisa)
-    // 3 completed years -> gratuity = 150,000 * 3 = PKR 450,000 (45000000 paisa)
-    expect(settlement.gratuityYears).toBe(3);
-    expect(settlement.gratuityPaisa).toBe(45000000);
-
-    // Pro-rated salary for 15 days = (150,000 / 30) * 15 = PKR 75,000 (7500000 paisa)
-    expect(settlement.proRatedSalaryPaisa).toBe(7500000);
-
-    // Leave encashment for 8 days = (150,000 / 30) * 8 = PKR 40,000 (4000000 paisa)
-    expect(settlement.leaveEncashmentPaisa).toBe(4000000);
-
-    // Gross settlement = 75,000 + 40,000 + 450,000 = PKR 565,000 (56500000 paisa)
-    expect(settlement.grossSettlementPaisa).toBe(56500000);
-
-    // Net settlement = 565,000 - 20,000 loan = PKR 545,000 (54500000 paisa)
-    expect(settlement.netSettlementPaisa).toBe(54500000);
-
-    // Check employee status updated to Resigned
-    const updatedEmp = await Employee.findById(settlingEmployeeDoc._id);
-    expect(updatedEmp.status).toBe('Resigned');
-  });
+  // 9.13 (final settlement) is covered by tests/payroll.final-settlement.test.js
 
   // ---------------------------------------------------------------------------
   // Slice 9.14: Form IT-3 Annual Tax Withholding Certificate

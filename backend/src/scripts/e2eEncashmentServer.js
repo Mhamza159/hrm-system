@@ -15,6 +15,8 @@ if (!uri.includes('hrm_e2e_encashment')) {
 }
 env.MONGO_URI = uri;
 env.PORT = 5055;
+// Receipts uploaded by e2e runs stay on local disk, never in the real Cloudinary account
+env.CLOUDINARY_CLOUD_NAME = '';
 env.CLIENT_URL = 'http://localhost:5180';
 
 const { createRequire } = await import('module');
@@ -81,11 +83,53 @@ const person = async (key, name, roleName, basicPkr) => {
 
 await person('sa', 'Sana Admin', 'Super Admin', 300000);
 const hr = await person('hr', 'Hira HR', 'HR Manager', 150000);
-await person('emp', 'Ehsan Employee', 'Employee', 90000);
+const empP = await person('emp', 'Ehsan Employee', 'Employee', 90000);
 const col = await person('colleague', 'Kamran Colleague', 'Employee', 60000);
 await person('mgr', 'Maria Manager', 'Department Manager', 120000);
 await person('noenc', 'Nadia NoEncash', 'E2E No Encash', 70000);
 await person('narrow', 'Nabeel Narrowed', 'E2E Narrowed Approver', 80000);
+// Payroll e2e: someone with no salary yet, and two runs this year (one paid, one draft)
+await person('newbie', 'Nida Newbie', 'Employee', null);
+// Exit settlement e2e: on notice with an accepted resignation, last day in 10 days, 20 notice days short
+const leaver = await person('leaver', 'Lina Leaver', 'Employee', 80000);
+await Employee.updateOne({ _id: leaver.emp._id }, { status: 'Notice' });
+const { default: Resignation } = await import(B('src/models/resignation.model.js'));
+const lwd = new Date(Date.now() + 10 * 86400000);
+await Resignation.create({ employeeId: leaver.emp._id, submissionDate: new Date(), intendedLastWorkingDay: lwd, officialLastWorkingDay: lwd, status: 'accepted', noticePeriodDays: 30, decidedAt: new Date(), decidedBy: hr.user._id });
+const { PayrollRun } = await import(B('src/models/payrollRun.model.js'));
+const runBase = (m) => ({
+  month: m, year, isDeleted: false, createdAt: new Date(), generatedBy: hr.user._id,
+  cycleStartDate: new Date(Date.UTC(year, m - 1, 1)), cycleEndDate: new Date(Date.UTC(year, m, 0)), payDate: new Date(Date.UTC(year, m, 1))
+});
+const { insertedIds: runIds } = await PayrollRun.collection.insertMany([
+  { ...runBase(1), status: 'paid', totalEmployees: 6, totalGrossPay: 87000000, totalNetPay: 80000000, totalTaxWithheld: 4000000,
+    paidAt: new Date(Date.UTC(year, 1, 1)), paidBy: hr.user._id, paymentMethod: 'bank_transfer', disbursementReference: 'IBFT-E2E-0001' },
+  { ...runBase(2), status: 'draft', totalEmployees: 6, totalGrossPay: 87000000, totalNetPay: 79000000, totalTaxWithheld: 4100000 },
+  { ...runBase(3), status: 'approved', totalEmployees: 1, totalGrossPay: 13500000, totalNetPay: 10000000, totalTaxWithheld: 600000,
+    approvedAt: new Date(), approvedBy: hr.user._id }
+]);
+// Ehsan's slips in each run, with masked-on-read CNIC and bank account
+const { Payslip } = await import(B('src/models/payslip.model.js'));
+const { encrypt } = await import(B('src/utils/crypto.js'));
+await Employee.updateOne(
+  { _id: empP.emp._id },
+  { cnic: encrypt('3520212345671'), bankDetails: { bankName: 'Meezan Bank', iban: encrypt('PK36MEZN0000001234567890') } }
+);
+const slip = (i, status) => ({
+  payrollRunId: runIds[i], employeeId: empP.emp._id, month: i + 1, year, status,
+  earnings: [
+    { name: 'Basic Salary', category: 'basic', amount: 9000000 },
+    { name: 'House Rent Allowance', category: 'house_rent', amount: 4050000 },
+    { name: 'Medical Allowance', category: 'medical', amount: 450000 }
+  ],
+  deductions: [
+    { name: 'Income Tax (FBR)', category: 'tax', amount: 600000 },
+    { name: 'EOBI (Employee 1%)', category: 'eobi', amount: 37000 }
+  ],
+  grossPay: 13500000, totalDeductions: 637000, netPay: 12863000, taxWithheld: 600000, eobiEmployee: 37000, eobiEmployer: 185000,
+  attendanceSummary: { workingDays: 22, presentDays: 21, unpaidLeaves: 0, overtimeHours: 0 }
+});
+await Payslip.create([slip(0, 'paid'), slip(1, 'draft'), slip(2, 'approved')]);
 
 // Pending claims for HR to act on, plus HR's own (which HR must not be able to approve)
 const ask = (emp, days, remarks, userDoc) =>
@@ -94,6 +138,13 @@ await ask(col.emp, 2, 'E2E claim to approve', col.user);
 await ask(col.emp, 1, 'E2E claim to reject', col.user);
 await ask(hr.emp, 1, 'HR own claim', hr.user);
 console.log('Seeded encashments:', await LeaveEncashment.countDocuments(), '| balances:', await LeaveBalance.countDocuments());
+
+// Expenses e2e: a receipt-required category with limits, and one where a receipt is optional
+const { ExpenseCategory } = await import(B('src/models/expenseCategory.model.js'));
+await ExpenseCategory.create([
+  { name: 'Travel', code: 'TRAVEL', description: 'Taxi and fuel for client visits', maxLimitPaisa: 2000000, monthlyLimitPaisa: 3000000, requiresReceipt: true },
+  { name: 'Team meals', code: 'MEALS', description: 'Meals with clients or the team', maxLimitPaisa: 0, monthlyLimitPaisa: 0, requiresReceipt: false }
+]);
 
 await mongoose.disconnect();
 await import(B('src/server.js'));

@@ -1,299 +1,286 @@
 /**
  * @file ExpenseDetailDrawer.jsx
- * @description Full claim record in a side drawer: amounts, claim details, receipt, applicant,
- * approval trail and reimbursement. Used by My Expenses and Expense Approvals.
- * `actions(expense)` renders the footer (e.g. Review / Reimburse buttons for approvers).
+ * @description One claim in full: amounts and progress, the receipt (loaded through the private
+ * endpoint), what it was for, who claimed it, the review trail and the payment. Offers only what the
+ * server says the viewer may do: withdraw (own claim in review), review, or pay.
+ * `actions(expense)` may still render a custom footer.
  */
 
-import React, { useEffect } from 'react';
-import { X, FileText, ExternalLink } from 'lucide-react';
-import { useGetExpenseByIdQuery } from '../expensesApi.js';
+import React, { useState } from 'react';
+import { toast } from 'sonner';
+import { motion, useReducedMotion } from 'motion/react';
+import { CheckCircle2, CircleDashed, CreditCard, ExternalLink, FileText, Gavel, Undo2, XCircle } from 'lucide-react';
+import { useGetExpenseByIdQuery, useCancelExpenseMutation } from '../expensesApi.js';
 import { PersonRow } from '../../../components/common/Person.jsx';
-import { ExpenseStatusBadge, pkr, formatDay, formatDateTime } from './expenseUi.jsx';
+import { Dialog, CountUp, btn, inputCls } from '../../../components/common/kit.jsx';
+import { springs } from '../../../lib/motion.js';
+import { cn } from '../../../lib/utils.js';
+import { ExpenseStatusBadge, ClaimJourney, PolicyFlags, useReceipt, isPdf, pkr, formatDay, formatDateTime, PENDING } from './expenseUi.jsx';
 
-const STAGE_LABELS = {
+const STAGE = {
+  submission: 'Submitted',
   manager_recommendation: 'Recommended by manager',
   manager_approval: 'Approved by manager',
   manager_rejection: 'Rejected by manager',
-  manager_escalation: 'Escalated to executive',
-  admin_approval: 'Approved by executive',
-  admin_rejection: 'Rejected by executive',
+  manager_escalation: 'Forwarded for final approval',
+  admin_approval: 'Approved',
+  admin_rejection: 'Rejected',
+  payroll_queued: 'Added to the next payroll',
+  payroll_disbursement: 'Paid with salary',
+  payroll_rollback: 'Taken out of payroll',
+  reimbursement: 'Paid directly',
+  withdrawal: 'Withdrawn by the applicant'
 };
+const ICON = { approved: CheckCircle2, recommended: CheckCircle2, reimbursed: CheckCircle2, submitted: CheckCircle2, payroll_attached: CircleDashed, escalated: CircleDashed, rejected: XCircle, withdrawn: XCircle };
+const COLOR = { rejected: 'text-red-500', withdrawn: 'text-slate-400', escalated: 'text-violet-500', payroll_attached: 'text-cyan-500' };
 
-const DECISION_TONE = {
-  approved: 'bg-[#00C471]',
-  recommended: 'bg-[#00C471]',
-  escalated: 'bg-amber-500',
-  rejected: 'bg-red-500',
-};
-
-const isImage = (url = '', mime = '') => mime.startsWith('image/') || /\.(png|jpe?g|webp|gif)(\?|$)/i.test(url);
-
-function Section({ title, children }) {
-  return (
-    <section className="space-y-3">
-      <h4 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">{title}</h4>
-      {children}
-    </section>
-  );
-}
-
-function Fields({ items }) {
-  return (
-    <dl className="grid grid-cols-1 gap-x-6 gap-y-4 rounded-xl border border-[#EAECF0] p-4 sm:grid-cols-2 dark:border-[#1A3125]">
-      {items.map(({ label, value, mono }) => (
-        <div key={label} className="min-w-0">
-          <dt className="text-[11px] text-slate-500 dark:text-slate-400">{label}</dt>
-          <dd className={`mt-0.5 truncate text-[13px] font-medium text-slate-900 dark:text-slate-100 ${mono ? 'font-mono tabular-nums' : ''}`}>
-            {value || '—'}
-          </dd>
-        </div>
-      ))}
-    </dl>
-  );
-}
-
-function Trail({ expense }) {
-  const applicantName = expense.applicant?.employeeName || 'Applicant';
-  const steps = [
-    { key: 'submitted', title: 'Claim submitted', who: applicantName, at: expense.createdAt, tone: 'bg-[#00C471]' },
-    ...(expense.approvalHistory || []).map((h, i) => ({
-      key: h._id || i,
-      title: STAGE_LABELS[h.stage] || h.stage,
-      who: h.actor?.name,
-      role: h.actor?.role,
-      at: h.timestamp,
-      comments: h.comments,
-      tone: DECISION_TONE[h.decision] || 'bg-slate-400',
-    })),
-  ];
-  if (expense.reimbursement?.disbursedAt) {
-    steps.push({
-      key: 'reimbursed',
-      title: 'Reimbursed',
-      who: expense.reimbursement.disbursedByPerson?.name,
-      role: expense.reimbursement.disbursedByPerson?.role,
-      at: expense.reimbursement.disbursedAt,
-      comments: expense.reimbursement.remarks,
-      tone: 'bg-cyan-500',
-    });
+function Receipt({ claim }) {
+  const { url, loading, error } = useReceipt(claim);
+  if (!claim.receiptUrl) {
+    return <p className="rounded-lg border border-dashed border-slate-200 px-4 py-6 text-center text-xs text-slate-500 dark:border-[#1A3125]">No receipt attached{claim.categoryId?.requiresReceipt ? '' : '; this category does not require one'}.</p>;
   }
-  const waiting = ['pending_manager', 'pending_admin'].includes(expense.status);
-
   return (
-    <ol className="rounded-xl border border-[#EAECF0] p-4 dark:border-[#1A3125]">
-      {[...steps, ...(waiting ? [{ key: 'waiting', pending: true }] : [])].map((s, i, all) => (
-        <li key={s.key} className="relative flex gap-3 pb-5 last:pb-0">
-          {i < all.length - 1 && (
-            <span className="absolute start-[5px] top-4 h-[calc(100%-0.5rem)] w-px bg-[#EAECF0] dark:bg-[#1A3125]" aria-hidden="true" />
-          )}
-          <span
-            className={`relative mt-1 h-[11px] w-[11px] shrink-0 rounded-full ${s.pending ? 'border-2 border-violet-400 bg-white dark:bg-[#111D17]' : s.tone}`}
-            aria-hidden="true"
-          />
-          {s.pending ? (
-            <p className="text-[13px] font-medium text-violet-700 dark:text-violet-400">
-              {expense.status === 'pending_admin' ? 'Awaiting executive decision' : 'Awaiting manager decision'}
-            </p>
-          ) : (
+    <div className="overflow-hidden rounded-lg border border-slate-200 dark:border-[#1A3125]">
+      <div className="grid min-h-40 place-items-center bg-slate-50 dark:bg-[#0A110D]">
+        {loading ? (
+          <div className="h-40 w-full animate-pulse bg-slate-100 dark:bg-[#13221B]" aria-label="Loading receipt" />
+        ) : error ? (
+          <p className="px-4 py-10 text-xs text-slate-500">The receipt could not be loaded.</p>
+        ) : isPdf(claim) ? (
+          <iframe src={url} title={`Receipt for ${claim.claimNumber}`} className="h-72 w-full" />
+        ) : (
+          <img src={url} alt={`Receipt for ${claim.claimNumber}`} className="max-h-80 w-full object-contain" />
+        )}
+      </div>
+      <div className="flex items-center justify-between gap-3 border-t border-slate-200 px-4 py-2.5 dark:border-[#1A3125]">
+        <span className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+          <FileText className="h-4 w-4 text-slate-400" /> {isPdf(claim) ? 'PDF receipt' : 'Receipt image'}
+        </span>
+        {url && (
+          <a href={url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:underline dark:text-emerald-300">
+            Open full size <ExternalLink className="h-3.5 w-3.5" />
+          </a>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Trail({ claim }) {
+  const steps = (claim.approvalHistory || []).map((h, i) => ({ ...h, key: i }));
+  const waiting = PENDING.includes(claim.status);
+  return (
+    <ol>
+      {steps.map((s, i) => {
+        const Icon = ICON[s.decision] || CheckCircle2;
+        const last = i === steps.length - 1 && !waiting;
+        return (
+          <li key={s.key} className="relative flex gap-3 pb-5 last:pb-0">
+            {!last && <span className="absolute left-[9px] top-6 h-[calc(100%-1.25rem)] w-px bg-slate-200 dark:bg-[#1A3125]" aria-hidden="true" />}
+            <Icon className={cn('mt-0.5 h-[19px] w-[19px] shrink-0', COLOR[s.decision] || 'text-[#00C471]')} aria-hidden="true" />
             <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
-                <p className="text-[13px] font-semibold text-slate-900 dark:text-slate-100">{s.title}</p>
-                <time className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">{formatDateTime(s.at)}</time>
+              <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+                <p className="text-[13px] font-semibold text-slate-900 dark:text-white">{STAGE[s.stage] || s.stage}</p>
+                <time className="text-xs tabular-nums text-slate-500 dark:text-slate-400">{formatDateTime(s.timestamp)}</time>
               </div>
-              {s.who && (
-                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                  {s.who}
-                  {s.role && <span className="text-slate-400 dark:text-slate-500"> · {s.role}</span>}
+              {(s.actor?.name || s.stage === 'submission') && (
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {s.actor?.name || claim.applicant?.employeeName}
+                  {s.actor?.role ? `, ${s.actor.role}` : ''}
                 </p>
               )}
-              {s.comments && (
-                <p className="mt-2 whitespace-pre-line rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600 dark:bg-[#0A110D] dark:text-slate-300">
-                  {s.comments}
-                </p>
-              )}
+              {s.comments && s.stage !== 'submission' && <p className="mt-1.5 whitespace-pre-line rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600 dark:bg-[#0A110D] dark:text-slate-300">{s.comments}</p>}
             </div>
-          )}
+          </li>
+        );
+      })}
+      {waiting && (
+        <li className="flex gap-3">
+          <span className="mt-0.5 grid h-[19px] w-[19px] shrink-0 place-items-center">
+            <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-violet-500 motion-reduce:animate-none" />
+          </span>
+          <p className="text-[13px] font-medium text-violet-700 dark:text-violet-300">{claim.status === 'pending_admin' ? 'Waiting for final approval' : 'Waiting for the manager’s review'}</p>
         </li>
-      ))}
+      )}
     </ol>
   );
 }
 
-export default function ExpenseDetailDrawer({ expenseId, onClose, actions }) {
-  const { data, isLoading, isError } = useGetExpenseByIdQuery(expenseId, { skip: !expenseId });
-  const expense = data?.data;
+const TABS = [
+  { key: 'receipt', label: 'Receipt' },
+  { key: 'trail', label: 'Review trail' },
+  { key: 'details', label: 'Details' }
+];
 
-  useEffect(() => {
-    if (!expenseId) return undefined;
-    const onKey = (e) => e.key === 'Escape' && onClose();
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [expenseId, onClose]);
+export default function ExpenseDetailDrawer({ expenseId, onClose, actions, onReview, onReimburse }) {
+  const reduce = useReducedMotion();
+  const [tab, setTab] = useState('receipt');
+  const [withdrawing, setWithdrawing] = useState(false);
+  const [why, setWhy] = useState('');
+  const { currentData, isError } = useGetExpenseByIdQuery(expenseId, { skip: !expenseId });
+  const [cancelExpense, { isLoading: cancelling }] = useCancelExpenseMutation();
+  const claim = currentData?.data;
+  const perms = claim?.permissions || {};
+  const emp = claim?.employeeId || {};
 
-  if (!expenseId) return null;
+  const close = () => {
+    setTab('receipt');
+    setWithdrawing(false);
+    setWhy('');
+    onClose();
+  };
+  const withdraw = async () => {
+    try {
+      await cancelExpense({ id: claim._id, reason: why.trim() || undefined }).unwrap();
+      toast.success(`${claim.claimNumber} withdrawn`);
+      close();
+    } catch (err) {
+      toast.error(err?.data?.message || 'The claim could not be withdrawn.');
+    }
+  };
 
-  const emp = expense?.employeeId || {};
-  const category = expense?.categoryId || {};
-  const footer = expense && actions ? actions(expense) : null;
-
-  return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="expense-drawer-title"
-      className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6 bg-black/15 backdrop-blur-xs animate-in fade-in duration-200"
-      onClick={onClose}
-    >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[90vh] w-full max-w-2xl flex-col rounded-2xl border border-[#EAECF0] bg-white shadow-2xl overflow-hidden animate-in zoom-in-95 duration-200 dark:border-[#1A3125] dark:bg-[#111D17]"
-      >
-        <header className="shrink-0 flex items-start justify-between gap-4 border-b border-[#EAECF0] px-6 py-5 dark:border-[#1A3125]">
-          <div className="min-w-0">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Expense claim</p>
-            <h3 id="expense-drawer-title" className="mt-0.5 font-mono text-base font-semibold text-slate-900 dark:text-white">
-              {expense?.claimNumber || '…'}
-            </h3>
-            {expense && (
-              <div className="mt-2 flex flex-wrap items-center gap-2">
-                <ExpenseStatusBadge status={expense.status} reimbursement={expense.reimbursement} />
-                <span className="text-xs text-slate-500 dark:text-slate-400">{category.name || 'Uncategorised'}</span>
+  const custom = claim && actions ? actions(claim) : null;
+  const footer =
+    claim &&
+    (custom ||
+      ((perms.canCancel || (onReview && perms.decisions?.length) || (onReimburse && perms.canReimburse)) && (
+        <>
+          {perms.canCancel && !withdrawing && (
+            <button type="button" className={cn(btn.quiet, 'mr-auto text-red-700 dark:text-red-300')} onClick={() => setWithdrawing(true)}>
+              <Undo2 className="h-3.5 w-3.5" /> Withdraw claim
+            </button>
+          )}
+          {withdrawing && (
+            <div className="mr-auto flex w-full flex-col gap-2 sm:flex-row sm:items-center">
+              <input aria-label="Reason for withdrawing (optional)" className={cn(inputCls, 'h-9 sm:flex-1')} placeholder="Why are you withdrawing it? (optional)" value={why} maxLength={300} onChange={(e) => setWhy(e.target.value)} />
+              <div className="flex gap-2">
+                <button type="button" className={btn.quiet} onClick={() => setWithdrawing(false)}>
+                  Keep it
+                </button>
+                <button type="button" className={btn.danger} onClick={withdraw} disabled={cancelling}>
+                  {cancelling ? 'Withdrawing…' : 'Withdraw'}
+                </button>
               </div>
-            )}
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close"
-            className="-me-1.5 rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-[#1A3125] dark:hover:text-slate-200"
-          >
-            <X className="h-5 w-5" aria-hidden="true" />
-          </button>
-        </header>
-
-        <div className="flex-1 space-y-7 overflow-y-auto px-6 py-6">
-          {isLoading ? (
-            <div className="space-y-3" aria-hidden="true">
-              {[0, 1, 2].map((i) => (
-                <div key={i} className="h-24 animate-pulse rounded-xl bg-slate-100 dark:bg-[#13221B]" />
-              ))}
             </div>
-          ) : isError || !expense ? (
-            <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700 dark:border-red-900/50 dark:bg-red-950/20 dark:text-red-400">
-              This claim could not be loaded. It may be outside your access scope.
+          )}
+          {onReview && perms.decisions?.length > 0 && (
+            <button type="button" className={btn.primary} onClick={() => onReview(claim)}>
+              <Gavel className="h-3.5 w-3.5" /> Review claim
+            </button>
+          )}
+          {onReimburse && perms.canReimburse && (
+            <button type="button" className={btn.primary} onClick={() => onReimburse(claim)}>
+              <CreditCard className="h-3.5 w-3.5" /> {claim.reimbursement?.method === 'payroll' ? 'Pay directly instead' : 'Pay out'}
+            </button>
+          )}
+        </>
+      )));
+
+  const paid = claim?.status === 'reimbursed' ? claim.approvedAmount ?? claim.amount : 0;
+  return (
+    <Dialog
+      open={Boolean(expenseId)}
+      onClose={close}
+      busy={cancelling}
+      width="max-w-3xl"
+      title={claim ? `${claim.categoryId?.name || 'Expense'} claim` : 'Expense claim'}
+      subtitle={
+        claim && (
+          <span className="flex flex-wrap items-center gap-2 pt-1">
+            <span className="font-mono text-xs font-semibold text-slate-700 dark:text-slate-300">{claim.claimNumber}</span>
+            <ExpenseStatusBadge status={claim.status} reimbursement={claim.reimbursement} />
+            <PolicyFlags flags={claim.policyFlags} />
+          </span>
+        )
+      }
+      footer={footer}
+    >
+      {isError ? (
+        <p className="py-10 text-center text-sm text-slate-500">This claim could not be loaded. It may be outside what you can see.</p>
+      ) : !claim ? (
+        <div className="space-y-3" aria-busy="true" aria-label="Loading">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="h-20 animate-pulse rounded-xl bg-slate-100 dark:bg-[#13221B]" />
+          ))}
+        </div>
+      ) : (
+        <div className="space-y-6">
+          <section className="grid gap-5 md:grid-cols-[1fr_1.2fr] md:items-center">
+            <div>
+              <p className="text-xs text-slate-500 dark:text-slate-400">{claim.status === 'reimbursed' ? 'Paid' : ['approved'].includes(claim.status) ? 'Approved' : 'Claimed'}</p>
+              <p className="text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
+                PKR <CountUp value={(['approved', 'reimbursed'].includes(claim.status) ? claim.approvedAmount ?? claim.amount : claim.amount) / 100} format={(v) => v.toLocaleString('en-PK')} />
+              </p>
+              {claim.approvedAmount != null && claim.approvedAmount < claim.amount && ['approved', 'reimbursed', 'pending_admin'].includes(claim.status) && (
+                <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">
+                  {pkr(claim.amount - claim.approvedAmount)} of the {pkr(claim.amount)} claimed was not approved.
+                </p>
+              )}
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Spent {formatDay(claim.expenseDate)}, submitted {formatDay(claim.createdAt)}</p>
+            </div>
+            <ClaimJourney claim={claim} />
+          </section>
+
+          {claim.duplicate && (
+            <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200">
+              Same amount, category and day as {claim.duplicate.claimNumber} ({pkr(claim.duplicate.amount)}, {formatDay(claim.duplicate.expenseDate)}, now {claim.duplicate.status}). Check it is not the same expense.
             </p>
-          ) : (
-            <>
-              <Section title="Amounts">
-                <div className="grid grid-cols-3 divide-x divide-[#EAECF0] rounded-xl border border-[#EAECF0] rtl:divide-x-reverse dark:divide-[#1A3125] dark:border-[#1A3125]">
-                  {[
-                    { label: 'Claimed', value: pkr(expense.amount), tone: 'text-slate-900 dark:text-white' },
-                    {
-                      label: 'Authorised',
-                      value: expense.approvedAmount ? pkr(expense.approvedAmount) : '—',
-                      tone: expense.approvedAmount ? 'text-teal-700 dark:text-teal-400' : 'text-slate-400',
-                    },
-                    {
-                      label: 'Paid out',
-                      value: expense.status === 'reimbursed' ? pkr(expense.approvedAmount || expense.amount) : '—',
-                      tone: expense.status === 'reimbursed' ? 'text-cyan-700 dark:text-cyan-400' : 'text-slate-400',
-                    },
-                  ].map((s) => (
-                    <div key={s.label} className="px-4 py-3.5">
-                      <p className="text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400">{s.label}</p>
-                      <p className={`mt-1 font-mono text-[15px] font-semibold tabular-nums ${s.tone}`}>{s.value}</p>
-                    </div>
-                  ))}
-                </div>
-              </Section>
+          )}
 
-              <Section title="Claim details">
-                <Fields
-                  items={[
-                    { label: 'Expense date', value: formatDay(expense.expenseDate) },
-                    { label: 'Submitted on', value: formatDateTime(expense.createdAt) },
-                    { label: 'Category', value: category.code ? `${category.name} (${category.code})` : category.name },
-                    { label: 'Category limit', value: category.maxLimitPaisa ? pkr(category.maxLimitPaisa) : 'No limit', mono: Boolean(category.maxLimitPaisa) },
-                  ]}
-                />
-                {expense.description && (
-                  <div className="rounded-xl border border-[#EAECF0] px-4 py-3 dark:border-[#1A3125]">
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">Description</p>
-                    <p className="mt-0.5 whitespace-pre-line text-[13px] text-slate-800 dark:text-slate-200">{expense.description}</p>
-                  </div>
-                )}
-              </Section>
+          <p className="whitespace-pre-line rounded-lg bg-slate-50 px-4 py-3 text-[13px] text-slate-800 dark:bg-[#0A110D] dark:text-slate-200">{claim.description}</p>
 
-              <Section title="Receipt">
-                {expense.receiptUrl ? (
-                  <div className="overflow-hidden rounded-xl border border-[#EAECF0] dark:border-[#1A3125]">
-                    {isImage(expense.receiptUrl, expense.receiptMimeType) && (
-                      <img src={expense.receiptUrl} alt={`Receipt for ${expense.claimNumber}`} className="max-h-72 w-full bg-slate-50 object-contain dark:bg-[#0A110D]" />
-                    )}
-                    <div className="flex items-center justify-between gap-3 border-t border-[#EAECF0] px-4 py-3 first:border-t-0 dark:border-[#1A3125]">
-                      <span className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
-                        <FileText className="h-4 w-4 text-slate-400" aria-hidden="true" />
-                        {expense.receiptMimeType === 'application/pdf' || /\.pdf(\?|$)/i.test(expense.receiptUrl) ? 'PDF receipt' : 'Receipt image'}
-                      </span>
-                      <a
-                        href={expense.receiptUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="flex items-center gap-1 text-xs font-semibold text-emerald-600 hover:text-emerald-700 dark:text-emerald-400"
-                      >
-                        Open
-                        <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                      </a>
-                    </div>
-                  </div>
-                ) : (
-                  <p className="rounded-xl border border-dashed border-[#EAECF0] px-4 py-5 text-center text-xs text-slate-500 dark:border-[#1A3125] dark:text-slate-400">
-                    No receipt attached.
-                  </p>
-                )}
-              </Section>
-
-              <Section title="Applicant">
-                <div className="space-y-4 rounded-xl border border-[#EAECF0] p-4 dark:border-[#1A3125]">
-                  <PersonRow person={expense.applicant} size="lg" />
-                  <dl className="grid grid-cols-1 gap-x-6 gap-y-3 border-t border-[#EAECF0] pt-4 sm:grid-cols-2 dark:border-[#1A3125]">
-                    <div>
-                      <dt className="text-[11px] text-slate-500 dark:text-slate-400">Employee ID</dt>
-                      <dd className="mt-0.5 font-mono text-[13px] font-medium text-slate-900 dark:text-slate-100">{emp.employeeCode || '—'}</dd>
-                    </div>
-                    <div className="min-w-0">
-                      <dt className="text-[11px] text-slate-500 dark:text-slate-400">Work email</dt>
-                      <dd className="mt-0.5 truncate text-[13px] font-medium text-slate-900 dark:text-slate-100">{emp.email || '—'}</dd>
-                    </div>
+          <div>
+            <div role="tablist" aria-label="Claim details" className="flex gap-5 border-b border-slate-200 dark:border-[#1A3125]">
+              {TABS.map((t) => {
+                const on = tab === t.key;
+                return (
+                  <button
+                    key={t.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={on}
+                    onClick={() => setTab(t.key)}
+                    className={cn('relative pb-2.5 text-[13px] font-semibold transition-colors cursor-pointer', on ? 'text-slate-900 dark:text-white' : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200')}
+                  >
+                    {t.label}
+                    {on && <motion.span layoutId="expense-tab" transition={reduce ? { duration: 0 } : springs.snappy} className="absolute inset-x-0 -bottom-px h-0.5 rounded-full bg-[#00C471]" />}
+                  </button>
+                );
+              })}
+            </div>
+            <motion.div key={tab} role="tabpanel" initial={{ opacity: 0, y: reduce ? 0 : 6 }} animate={{ opacity: 1, y: 0 }} transition={springs.snappy} className="pt-4">
+              {tab === 'receipt' && <Receipt claim={claim} />}
+              {tab === 'trail' && <Trail claim={claim} />}
+              {tab === 'details' && (
+                <div className="space-y-5">
+                  <PersonRow person={claim.applicant} size="lg" />
+                  <dl className="grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2">
+                    {[
+                      ['Employee ID', emp.employeeCode],
+                      ['Work email', emp.email],
+                      ['Category', claim.categoryId ? `${claim.categoryId.name} (${claim.categoryId.code})` : null],
+                      ['Category limit', claim.categoryId?.maxLimitPaisa ? `${pkr(claim.categoryId.maxLimitPaisa)} a claim` : 'No per-claim limit'],
+                      ['Claimed', pkr(claim.amount)],
+                      ['Approved', claim.approvedAmount != null && ['approved', 'reimbursed'].includes(claim.status) ? pkr(claim.approvedAmount) : null],
+                      ['Paid', paid ? `${pkr(paid)} ${claim.reimbursement?.method === 'payroll' ? 'with salary' : 'directly'}${claim.reimbursement?.disbursedAt ? ` on ${formatDay(claim.reimbursement.disbursedAt)}` : ''}` : claim.reimbursement?.method === 'payroll' ? 'Waiting for the next payroll' : null],
+                      ['Payment reference', claim.reimbursement?.paymentReference],
+                      ['Paid by', claim.reimbursement?.disbursedByPerson?.name],
+                      ['Withdrawn', claim.cancelledAt ? `${formatDay(claim.cancelledAt)}${claim.cancelReason ? `: ${claim.cancelReason}` : ''}` : null]
+                    ]
+                      .filter(([, v]) => v)
+                      .map(([k, v]) => (
+                        <div key={k} className="min-w-0">
+                          <dt className="text-xs text-slate-500 dark:text-slate-400">{k}</dt>
+                          <dd className="mt-0.5 break-words text-[13px] font-medium text-slate-900 dark:text-slate-100">{v}</dd>
+                        </div>
+                      ))}
                   </dl>
                 </div>
-              </Section>
-
-              <Section title="Approval trail">
-                <Trail expense={expense} />
-              </Section>
-
-              {expense.reimbursement?.method && (
-                <Section title="Reimbursement">
-                  <Fields
-                    items={[
-                      { label: 'Method', value: expense.reimbursement.method === 'payroll' ? 'Added to next payroll' : 'Direct transfer' },
-                      { label: 'Payment reference', value: expense.reimbursement.paymentReference, mono: true },
-                      { label: 'Paid on', value: expense.reimbursement.disbursedAt ? formatDay(expense.reimbursement.disbursedAt) : 'Not yet paid' },
-                      { label: 'Processed by', value: expense.reimbursement.disbursedByPerson?.name },
-                    ]}
-                  />
-                </Section>
               )}
-            </>
-          )}
+            </motion.div>
+          </div>
         </div>
-
-        {footer && (
-          <footer className="shrink-0 flex items-center justify-end gap-3 border-t border-[#EAECF0] px-6 py-4 dark:border-[#1A3125]">{footer}</footer>
-        )}
-      </div>
-    </div>
+      )}
+    </Dialog>
   );
 }

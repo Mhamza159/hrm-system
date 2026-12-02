@@ -49,11 +49,13 @@ export const queryLoansSchema = z.object({
           'approved',
           'active',
           'rejected',
-          'closed'
+          'closed',
+          'cancelled'
         ])
         .optional(),
       type: z.enum(['loan', 'advance']).optional(),
-      employeeId: z.string().optional(),
+      employeeId: z.string().regex(/^[0-9a-fA-F]{24}$/).optional(),
+      departmentId: z.string().regex(/^[0-9a-fA-F]{24}$/).optional(),
       search: z.string().trim().optional()
     })
     .optional()
@@ -87,8 +89,23 @@ export const approvalDecisionSchema = z.object({
     disbursementMethod: z
       .enum(['bank_transfer', 'cash', 'payroll_addition'])
       .optional()
-      .default('bank_transfer')
+      .default('bank_transfer'),
+    // Bank or voucher reference when the money is paid out directly
+    disbursementReference: z.string().trim().max(100).optional()
   })
+});
+
+const loanIdParam = z.object({
+  id: z.string({ required_error: 'Loan ID is required' }).regex(/^[0-9a-fA-F]{24}$/, 'Invalid Loan ID parameter. Must be a 24-character hexadecimal ObjectId')
+});
+
+export const cancelLoanSchema = z.object({
+  params: loanIdParam,
+  body: z.object({ reason: z.string().trim().max(300).optional() }).optional().default({})
+});
+
+export const ledgerAnalyticsSchema = z.object({
+  query: z.object({ months: z.coerce.number().int().min(3).max(24).optional() }).optional()
 });
 
 export const earlyPrepaymentSchema = z.object({

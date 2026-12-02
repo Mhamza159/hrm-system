@@ -22,6 +22,11 @@ import { compileAmortizationSchedule } from '../src/modules/loans/loanPolicy.js'
 import { env } from '../src/config/env.js';
 import jwt from 'jsonwebtoken';
 
+// Deductions cannot start in a month whose payroll is already released; use months ahead of today
+const ym = (n) => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
+const START = ym(1);
+const NEXT = ym(2);
+
 describe('Module M10 — Loans & Salary Advances Integration Suite', () => {
   let superAdminToken;
   let hrToken;
@@ -224,7 +229,7 @@ describe('Module M10 — Loans & Salary Advances Integration Suite', () => {
           type: 'advance',
           amount: 15000000, // 150,000 PKR exceeds 100,000 PKR gross cap
           repaymentTenureMonths: 2,
-          effectiveStartMonth: '2026-11',
+          effectiveStartMonth: START,
           reason: 'Excessive advance request testing policy breach'
         });
 
@@ -242,7 +247,7 @@ describe('Module M10 — Loans & Salary Advances Integration Suite', () => {
           type: 'advance',
           amount: 6000000, // 60,000 PKR
           repaymentTenureMonths: 2,
-          effectiveStartMonth: '2026-11',
+          effectiveStartMonth: START,
           reason: 'Emergency home repair expense'
         });
 
@@ -270,7 +275,7 @@ describe('Module M10 — Loans & Salary Advances Integration Suite', () => {
           type: 'advance',
           amount: 2000000,
           repaymentTenureMonths: 1,
-          effectiveStartMonth: '2026-12',
+          effectiveStartMonth: NEXT,
           reason: 'Second duplicate advance while first is pending'
         });
 
@@ -334,8 +339,8 @@ describe('Module M10 — Loans & Salary Advances Integration Suite', () => {
       expect(res.status).toBe(200);
       expect(res.body.success).toBe(true);
       expect(res.body.data).toHaveLength(2);
-      expect(res.body.data[0].dueMonth).toBe('2026-11');
-      expect(res.body.data[1].dueMonth).toBe('2026-12');
+      expect(res.body.data[0].dueMonth).toBe(START);
+      expect(res.body.data[1].dueMonth).toBe(NEXT);
       expect(res.body.data[0].status).toBe('pending');
     });
   });

@@ -48,6 +48,7 @@ import onboardingRoutes, { resignationRouter, offboardingRouter, exitInterviewRo
 import * as onboardingController from './modules/onboarding/onboarding.controller.js';
 import { streamServiceLetterSchema } from './modules/onboarding/onboarding.validation.js';
 import reportsRoutes from './modules/reports/reports.routes.js';
+import finalSettlementRoutes from './modules/payroll/finalSettlement.routes.js';
 import auditRoutes from './modules/audit/audit.routes.js';
 import fileRoutes from './modules/files/file.routes.js';
 import { clientRouter, projectRouter, timesheetRouter, projectReportsRouter } from './modules/projects/project.routes.js';
@@ -130,6 +131,8 @@ app.use(sanitize);
 app.use(cookieParser());
 
 // Static file serving for uploads (logos, documents)
+// Expense receipts are private: served only through GET /api/v1/expenses/:id/receipt
+app.use('/uploads/expenses', (req, res) => res.status(404).end());
 app.use('/uploads', express.static(path.resolve(process.cwd(), 'uploads')));
 
 // 6. Health Check Liveness Probe (M0 Row 0.13)
@@ -157,6 +160,7 @@ app.use('/api/v1/holidays', holidayRoutes);
 app.use('/api/v1/leaves', leaveRoutes);
 app.use('/api/v1/salary-structures', salaryStructureRoutes);
 app.use('/api/v1/payroll', payrollRoutes);
+app.use('/api/v1/final-settlements', finalSettlementRoutes);
 app.use('/api/v1/loans', loanRoutes);
 app.use('/api/v1/expenses', expenseRoutes);
 app.use('/api/v1/expense-categories', (req, res, next) => {
@@ -181,6 +185,9 @@ app.get('/api/v1/payslips/:id/pdf', authenticate, checkPermission('payroll.view'
 app.get('/api/v1/payslips/:id', authenticate, checkPermission('payroll.view', 'own'), payrollController.getPayslipById);
 app.get('/api/v1/reports/tax-compliance', authenticate, checkPermission('payroll.view', 'all'), payrollController.getTaxComplianceReport);
 app.get('/api/v1/reports/eobi-compliance', authenticate, checkPermission('payroll.view', 'all'), payrollController.getEobiComplianceReport);
+app.get('/api/v1/reports/payroll/summary', authenticate, checkPermission('payroll.view', 'all'), payrollController.getPayrollReportSummary);
+app.get('/api/v1/reports/payroll/register', authenticate, checkPermission('payroll.view', 'all'), payrollController.getPayrollRegisterReport);
+app.get('/api/v1/reports/payroll/statutory', authenticate, checkPermission('payroll.view', 'all'), payrollController.getStatutoryPayrollReport);
 app.get('/api/v1/reports/payroll-cost', authenticate, checkPermission('payroll.view', 'all'), payrollController.getDepartmentPayrollCostAnalytics);
 app.get('/api/v1/reports/leaves', authenticate, checkPermission('report.export', 'team'), leaveController.exportLeaveReport);
 app.use('/api/v1/clients', clientRouter);

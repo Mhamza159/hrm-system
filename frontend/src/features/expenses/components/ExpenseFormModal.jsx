@@ -1,350 +1,229 @@
 /**
  * @file ExpenseFormModal.jsx
- * @description Modal dialog for employee expense claim submissions with mandatory receipt proof.
- * 
- * SPECIFICATION:
- * - Module: M11 Expense Claims (BUILD-GUIDE Section 16 · Row 11.2)
- * - Receipt Mandate: Submissions without a verifiable image/PDF receipt are strictly blocked.
- * - Precision: Amount entered in PKR and submitted as positive integer paisa (1 PKR = 100 paisa).
+ * @description Submit an expense claim: pick the category (its limits and receipt rule show up front),
+ * the amount (checked against the per-claim and monthly limits), the date, what it was for, and the
+ * receipt (drag and drop, image or PDF up to 5 MB). Amounts are typed in PKR and sent in paisa.
  */
 
-import React, { useState, useRef } from 'react';
-import {
-  X,
-  UploadCloud,
-  FileText,
-  AlertCircle,
-  Receipt,
-  Calendar,
-  CheckCircle,
-  FileCheck2,
-  Trash2,
-  Check
-} from 'lucide-react';
-import {
-  useGetExpenseCategoriesQuery,
-  useApplyExpenseMutation
-} from '../expensesApi.js';
+import React, { useEffect, useRef, useState } from 'react';
+import { toast } from 'sonner';
+import { AlertTriangle, FileText, ReceiptText, Trash2, UploadCloud } from 'lucide-react';
+import { useGetExpenseCategoriesQuery, useApplyExpenseMutation } from '../expensesApi.js';
+import { cn } from '../../../lib/utils.js';
+import { Dialog, Field, btn, inputCls, textareaCls } from '../../../components/common/kit.jsx';
+import { LimitMeter, pkr, todayIso } from './expenseUi.jsx';
 
-export default function ExpenseFormModal({ isOpen, onClose }) {
-  const [categoryId, setCategoryId] = useState('');
-  const [amountPkr, setAmountPkr] = useState('');
-  const [expenseDate, setExpenseDate] = useState(
-    new Date().toISOString().split('T')[0]
-  );
-  const [description, setDescription] = useState('');
-  const [receiptFile, setReceiptFile] = useState(null);
-  const [receiptPreview, setReceiptPreview] = useState(null);
-  const [errorMsg, setErrorMsg] = useState('');
+const TYPES = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
+const MAX_BYTES = 5 * 1024 * 1024;
+const LATE_DAYS = 90;
+const EMPTY = { categoryId: '', amountPkr: '', expenseDate: todayIso(), description: '' };
 
-  const fileInputRef = useRef(null);
-
-  const { data: categoriesData } = useGetExpenseCategoriesQuery();
+export default function ExpenseFormModal({ isOpen, onClose, usedThisMonth = {} }) {
+  const { data: categoriesData } = useGetExpenseCategoriesQuery(undefined, { skip: !isOpen });
   const [applyExpense, { isLoading }] = useApplyExpenseMutation();
+  const [form, setForm] = useState(EMPTY);
+  const [file, setFile] = useState(null);
+  const [preview, setPreview] = useState(null);
+  const [dragging, setDragging] = useState(false);
+  const [touched, setTouched] = useState(false);
+  const [serverError, setServerError] = useState('');
+  const fileRef = useRef(null);
 
-  const categories = categoriesData?.data?.filter((c) => c.isActive) || [];
-  const selectedCategory = categories.find((c) => c._id === categoryId);
+  useEffect(() => {
+    if (!isOpen) return;
+    setForm({ ...EMPTY, expenseDate: todayIso() });
+    setFile(null);
+    setPreview(null);
+    setTouched(false);
+    setServerError('');
+  }, [isOpen]);
 
-  if (!isOpen) return null;
+  useEffect(() => () => preview && URL.revokeObjectURL(preview), [preview]);
 
-  const handleFileChange = (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const categories = (categoriesData?.data || []).filter((c) => c.isActive);
+  const cat = categories.find((c) => c._id === form.categoryId);
+  const amount = Math.round((parseFloat(form.amountPkr) || 0) * 100);
+  const used = cat ? usedThisMonth[cat._id] || 0 : 0;
+  // The monthly meter counts this month's claims; a claim dated in another month is checked by the server
+  const sameMonth = form.expenseDate.slice(0, 7) === todayIso().slice(0, 7);
+  const ageDays = Math.floor((Date.now() - new Date(`${form.expenseDate}T00:00:00`).getTime()) / 86400000);
 
-    const allowedTypes = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
-    if (!allowedTypes.includes(file.mimetype || file.type)) {
-      setErrorMsg('Invalid file format. Please upload JPEG, PNG, WEBP image or PDF document.');
-      return;
-    }
+  const errors = {
+    category: !cat ? 'Choose what the expense was for.' : null,
+    amount:
+      amount <= 0
+        ? 'Enter the amount you spent.'
+        : cat?.maxLimitPaisa > 0 && amount > cat.maxLimitPaisa
+          ? `${cat.name} claims are limited to ${pkr(cat.maxLimitPaisa)} each.`
+          : cat?.monthlyLimitPaisa > 0 && sameMonth && used + amount > cat.monthlyLimitPaisa
+            ? `Only ${pkr(Math.max(0, cat.monthlyLimitPaisa - used))} of your monthly ${cat.name} limit is left.`
+            : null,
+    date: !form.expenseDate ? 'Enter when you spent it.' : form.expenseDate > todayIso() ? 'The date cannot be in the future.' : null,
+    description: form.description.trim().length < 5 ? 'Say what it was for (at least 5 characters).' : null,
+    receipt: cat?.requiresReceipt && !file ? `A receipt is required for ${cat.name}.` : null
+  };
+  const valid = !Object.values(errors).some(Boolean);
+  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
 
-    if (file.size > 5 * 1024 * 1024) {
-      setErrorMsg('Receipt file exceeds maximum 5MB size limit.');
-      return;
-    }
-
-    setReceiptFile(file);
-    setErrorMsg('');
-
-    if (file.type.startsWith('image/')) {
-      const reader = new FileReader();
-      reader.onload = (event) => setReceiptPreview(event.target.result);
-      reader.readAsDataURL(file);
-    } else {
-      setReceiptPreview(null);
-    }
+  const pick = (f) => {
+    if (!f) return;
+    if (!TYPES.includes(f.type)) return toast.error('Use a JPG, PNG, WEBP image or a PDF.');
+    if (f.size > MAX_BYTES) return toast.error('The receipt must be 5 MB or smaller.');
+    setFile(f);
+    setPreview(f.type.startsWith('image/') ? URL.createObjectURL(f) : null);
+  };
+  const clearFile = () => {
+    setFile(null);
+    setPreview(null);
+    if (fileRef.current) fileRef.current.value = '';
   };
 
-  const handleRemoveFile = () => {
-    setReceiptFile(null);
-    setReceiptPreview(null);
-    if (fileInputRef.current) {
-      fileInputRef.current.value = '';
-    }
-  };
-
-  const handleSubmit = async (e) => {
+  const submit = async (e) => {
     e.preventDefault();
-    setErrorMsg('');
-
-    if (!categoryId) {
-      setErrorMsg('Please select an expense category.');
-      return;
-    }
-
-    const pkrNum = parseFloat(amountPkr);
-    if (!pkrNum || pkrNum <= 0) {
-      setErrorMsg('Please enter a valid expense amount in PKR.');
-      return;
-    }
-
-    const amountPaisa = Math.round(pkrNum * 100);
-
-    if (selectedCategory?.maxLimitPaisa > 0 && amountPaisa > selectedCategory.maxLimitPaisa) {
-      setErrorMsg(
-        `Amount exceeds the maximum limit for ${selectedCategory.name} (PKR ${(selectedCategory.maxLimitPaisa / 100).toLocaleString('en-PK')}).`
-      );
-      return;
-    }
-
-    // BUILD-GUIDE Row 11.2 Mandate: Bina raseed reject!
-    if (selectedCategory?.requiresReceipt && !receiptFile) {
-      setErrorMsg('Receipt proof is strictly mandatory for this category (Raseed Lazmi).');
-      return;
-    }
-
-    if (!description.trim() || description.trim().length < 5) {
-      setErrorMsg('Please provide a descriptive reason (at least 5 characters).');
-      return;
-    }
-
-    const formData = new FormData();
-    formData.append('categoryId', categoryId);
-    formData.append('amount', amountPaisa.toString());
-    formData.append('expenseDate', expenseDate);
-    formData.append('description', description.trim());
-    if (receiptFile) {
-      formData.append('receipt', receiptFile);
-    }
-
+    setTouched(true);
+    setServerError('');
+    if (!valid) return;
+    const body = new FormData();
+    body.append('categoryId', form.categoryId);
+    body.append('amount', String(amount));
+    body.append('expenseDate', form.expenseDate);
+    body.append('description', form.description.trim());
+    if (file) body.append('receipt', file);
     try {
-      await applyExpense(formData).unwrap();
-      handleClose();
+      const res = await applyExpense(body).unwrap();
+      toast.success(`Claim ${res?.data?.claimNumber || ''} submitted`, { description: 'You will be notified when it is reviewed.' });
+      onClose();
     } catch (err) {
-      setErrorMsg(err?.data?.message || 'Failed to submit expense claim.');
+      setServerError(err?.data?.message || 'The claim could not be submitted. Try again.');
     }
-  };
-
-  const handleClose = () => {
-    setCategoryId('');
-    setAmountPkr('');
-    setDescription('');
-    setReceiptFile(null);
-    setReceiptPreview(null);
-    setErrorMsg('');
-    onClose();
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/15 backdrop-blur-xs animate-in fade-in duration-150">
-      <div className="relative w-full max-w-lg bg-white dark:bg-[#111D17] rounded-2xl shadow-2xl border border-slate-200 dark:border-[#1A3125] overflow-hidden max-h-[90vh] flex flex-col">
-        {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 dark:border-[#1A3125] bg-slate-50/50 dark:bg-[#111D17]/50">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/40 flex items-center justify-center text-emerald-600 dark:text-emerald-400">
-              <Receipt className="w-5 h-5" />
-            </div>
-            <div>
-              <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-                Submit Expense Claim
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Attach verifiable receipt proof for out-of-pocket reimbursements
-              </p>
-            </div>
-          </div>
-          <button
-            onClick={handleClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
-          >
-            <X className="w-5 h-5" />
+    <Dialog
+      open={isOpen}
+      onClose={onClose}
+      busy={isLoading}
+      icon={ReceiptText}
+      width="max-w-2xl"
+      title="New expense claim"
+      subtitle="Claim back what you spent on company business."
+      footer={
+        <>
+          <button type="button" className={btn.quiet} onClick={onClose} disabled={isLoading}>
+            Cancel
           </button>
-        </div>
+          <button type="submit" form="expense-form" className={btn.primary} disabled={isLoading}>
+            {isLoading ? 'Submitting…' : amount > 0 ? `Submit ${pkr(amount)}` : 'Submit claim'}
+          </button>
+        </>
+      }
+    >
+      <form id="expense-form" onSubmit={submit} noValidate className="space-y-5">
+        {serverError && (
+          <p role="alert" className="flex gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" /> {serverError}
+          </p>
+        )}
 
-        {/* Scrollable Form */}
-        <form onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto">
-          {errorMsg && (
-            <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/40 flex items-center gap-2.5 text-xs text-rose-700 dark:text-rose-300">
-              <AlertCircle className="w-4 h-4 shrink-0 text-rose-500" />
-              <span>{errorMsg}</span>
+        <Field label="Category" error={touched && errors.category}>
+          {categories.length === 0 ? (
+            <p className="rounded-lg border border-dashed border-slate-200 px-4 py-5 text-center text-xs text-slate-500 dark:border-[#1A3125]">No expense categories are set up yet. Ask HR to add them.</p>
+          ) : (
+            <div role="radiogroup" aria-label="Category" className="grid max-h-56 gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
+              {categories.map((c) => {
+                const on = form.categoryId === c._id;
+                return (
+                  <label
+                    key={c._id}
+                    className={cn(
+                      'flex cursor-pointer flex-col gap-1 rounded-lg border p-3 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-[#00C471]/40',
+                      on ? 'border-[#00C471] bg-emerald-50/60 dark:bg-[#00C471]/10' : 'border-slate-200 hover:border-slate-300 dark:border-[#1A3125] dark:hover:border-[#24402F]'
+                    )}
+                  >
+                    <input type="radio" name="expense-category" value={c._id} checked={on} onChange={set('categoryId')} className="sr-only" />
+                    <span className="flex items-center justify-between gap-2">
+                      <span className="text-[13px] font-semibold text-slate-900 dark:text-white">{c.name}</span>
+                      <span className="font-mono text-[11px] text-slate-400">{c.code}</span>
+                    </span>
+                    <span className="text-xs text-slate-500 dark:text-slate-400">
+                      {c.maxLimitPaisa ? `Up to ${pkr(c.maxLimitPaisa)} a claim` : 'No per-claim limit'}
+                      {c.monthlyLimitPaisa ? `, ${pkr(c.monthlyLimitPaisa)} a month` : ''}
+                      {c.requiresReceipt ? ', receipt needed' : ''}
+                    </span>
+                  </label>
+                );
+              })}
             </div>
           )}
+        </Field>
 
-          {/* Category Dropdown with Policy Limits */}
-          <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-              Expense Category *
-            </label>
-            <select
-              value={categoryId}
-              onChange={(e) => setCategoryId(e.target.value)}
-              className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300 dark:border-[#1A3125] bg-white dark:bg-[#13221B] text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
-            >
-              <option value="">-- Select Corporate Category --</option>
-              {categories.map((cat) => (
-                <option key={cat._id} value={cat._id}>
-                  {cat.name} ({cat.code}) — Cap: {cat.maxLimitPaisa > 0 ? `PKR ${(cat.maxLimitPaisa / 100).toLocaleString('en-PK')}` : 'No Limit'}
-                </option>
-              ))}
-            </select>
-            {selectedCategory && (
-              <div className="mt-1.5 flex items-center justify-between text-[11px] px-2 py-1 rounded-lg bg-emerald-50/60 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300">
-                <span>Policy Cap: {selectedCategory.maxLimitPaisa > 0 ? `PKR ${(selectedCategory.maxLimitPaisa / 100).toLocaleString('en-PK')}` : 'Discretionary'}</span>
-                {selectedCategory.requiresReceipt && (
-                  <span className="font-semibold text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1"><Check className="w-3.5 h-3.5" /> Receipt</span>
-                )}
-              </div>
-            )}
-          </div>
-
-          {/* Amount & Date */}
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                Amount (PKR) *
-              </label>
-              <div className="relative">
-                <span className="absolute left-3 top-2 text-xs font-semibold text-slate-400">PKR</span>
-                <input
-                  type="number"
-                  min="1"
-                  step="0.01"
-                  placeholder="e.g. 2500"
-                  value={amountPkr}
-                  onChange={(e) => setAmountPkr(e.target.value)}
-                  className="w-full pl-12 pr-3 py-2 text-sm rounded-xl border border-slate-300 dark:border-[#1A3125] bg-white dark:bg-[#13221B] text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
-                />
-              </div>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Amount" htmlFor="expense-amount" error={touched && errors.amount}>
+            <div className="relative">
+              <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-xs font-semibold text-slate-400">PKR</span>
+              <input id="expense-amount" type="number" inputMode="decimal" min="1" step="0.01" value={form.amountPkr} onChange={set('amountPkr')} placeholder="2,500" className={cn(inputCls, 'pl-12 text-base font-semibold tabular-nums')} />
             </div>
+          </Field>
+          <Field label="Spent on" htmlFor="expense-date" error={touched && errors.date}>
+            <input id="expense-date" type="date" max={todayIso()} value={form.expenseDate} onChange={set('expenseDate')} className={inputCls} />
+          </Field>
+        </div>
 
-            <div>
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                Expense Date *
-              </label>
-              <input
-                type="date"
-                value={expenseDate}
-                max={new Date().toISOString().split('T')[0]}
-                onChange={(e) => setExpenseDate(e.target.value)}
-                className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300 dark:border-[#1A3125] bg-white dark:bg-[#13221B] text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
-              />
-            </div>
-          </div>
+        {cat?.monthlyLimitPaisa > 0 && sameMonth && <LimitMeter used={used} limit={cat.monthlyLimitPaisa} adding={amount} label={`${cat.name} this month`} />}
+        {ageDays > LATE_DAYS && (
+          <p className="flex gap-2 text-xs text-amber-800 dark:text-amber-300">
+            <AlertTriangle className="h-4 w-4 shrink-0" /> This was spent {ageDays} days ago. You can still claim it, but your reviewer will see it was submitted late.
+          </p>
+        )}
 
-          {/* Description */}
-          <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-              Purpose & Business Justification *
-            </label>
-            <textarea
-              rows="2"
-              placeholder="e.g. Fuel expenses for client site meeting in Gulberg..."
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300 dark:border-[#1A3125] bg-white dark:bg-[#13221B] text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
-            />
-          </div>
+        <Field label="What was it for?" htmlFor="expense-description" error={touched && errors.description} hint={`${form.description.length}/500`}>
+          <textarea id="expense-description" rows={2} maxLength={500} value={form.description} onChange={set('description')} placeholder="e.g. Taxi to the client office in Gulberg for the contract signing" className={textareaCls} />
+        </Field>
 
-          {/* Receipt Proof Upload */}
-          <div>
-            <div className="flex items-center justify-between mb-1">
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                Receipt Proof (Image or PDF) *
-              </label>
-              {selectedCategory?.requiresReceipt && (
-                <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
-                  <Check className="w-3 h-3" /> Receipt Mandatory
+        <Field label="Receipt" optional={cat && !cat.requiresReceipt} error={touched && errors.receipt}>
+          <input ref={fileRef} type="file" accept=".jpg,.jpeg,.png,.webp,.pdf" className="sr-only" id="expense-receipt" aria-label="Receipt file" onChange={(e) => pick(e.target.files?.[0])} />
+          {file ? (
+            <div className="flex items-center gap-3 rounded-lg border border-emerald-200 bg-emerald-50/50 p-3 dark:border-emerald-900/60 dark:bg-emerald-950/20">
+              {preview ? (
+                <img src={preview} alt="Receipt preview" className="h-14 w-14 shrink-0 rounded-md object-cover ring-1 ring-emerald-200 dark:ring-emerald-900" />
+              ) : (
+                <span className="grid h-14 w-14 shrink-0 place-items-center rounded-md bg-white text-emerald-700 ring-1 ring-emerald-200 dark:bg-[#111D17] dark:ring-emerald-900">
+                  <FileText className="h-6 w-6" />
                 </span>
               )}
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-[13px] font-semibold text-slate-900 dark:text-white">{file.name}</p>
+                <p className="text-xs text-slate-500">{(file.size / 1024).toFixed(0)} KB</p>
+              </div>
+              <button type="button" onClick={clearFile} className={btn.ghost} aria-label="Remove receipt">
+                <Trash2 className="h-3.5 w-3.5" /> Remove
+              </button>
             </div>
-
-            <input
-              type="file"
-              ref={fileInputRef}
-              accept=".jpg,.jpeg,.png,.webp,.pdf"
-              onChange={handleFileChange}
-              className="hidden"
-            />
-
-            {!receiptFile ? (
-              <div
-                onClick={() => fileInputRef.current?.click()}
-                className="border-2 border-dashed border-slate-300 dark:border-[#1A3125] hover:border-emerald-500 dark:hover:border-emerald-500 rounded-2xl p-5 text-center cursor-pointer transition bg-slate-50/50 dark:bg-[#13221B]/60"
-              >
-                <UploadCloud className="w-8 h-8 mx-auto text-slate-400 group-hover:text-emerald-500 mb-2" />
-                <p className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                  Click to upload receipt photo or PDF
-                </p>
-                <p className="text-[11px] text-slate-400 mt-0.5">
-                  PNG, JPG, WEBP, or PDF up to 5MB (Bina raseed reject hoga)
-                </p>
-              </div>
-            ) : (
-              <div className="p-3 rounded-2xl bg-emerald-50/60 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/40 flex items-center justify-between">
-                <div className="flex items-center gap-3 overflow-hidden">
-                  {receiptPreview ? (
-                    <img
-                      src={receiptPreview}
-                      alt="Receipt Preview"
-                      className="w-12 h-12 object-cover rounded-lg border border-emerald-300 dark:border-emerald-700 shadow-sm shrink-0"
-                    />
-                  ) : (
-                    <div className="w-12 h-12 rounded-lg bg-emerald-100 dark:bg-emerald-900/50 flex items-center justify-center text-emerald-600 dark:text-emerald-400 shrink-0">
-                      <FileText className="w-6 h-6" />
-                    </div>
-                  )}
-                  <div className="overflow-hidden">
-                    <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
-                      {receiptFile.name}
-                    </p>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      {(receiptFile.size / 1024).toFixed(1)} KB • Attached
-                    </p>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={handleRemoveFile}
-                  className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-100 dark:hover:bg-rose-950/50 transition shrink-0"
-                  title="Remove Receipt"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              </div>
-            )}
-          </div>
-
-          {/* Action Buttons */}
-          <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100 dark:border-[#1A3125]">
-            <button
-              type="button"
-              onClick={handleClose}
-              disabled={isLoading}
-              className="px-4 py-2 text-xs font-medium rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+          ) : (
+            <label
+              htmlFor="expense-receipt"
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragging(true);
+              }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragging(false);
+                pick(e.dataTransfer.files?.[0]);
+              }}
+              className={cn(
+                'flex cursor-pointer flex-col items-center gap-1.5 rounded-lg border-2 border-dashed px-4 py-6 text-center transition-colors',
+                dragging ? 'border-[#00C471] bg-emerald-50/60 dark:bg-[#00C471]/10' : 'border-slate-200 hover:border-[#00C471]/60 dark:border-[#1A3125]'
+              )}
             >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={isLoading}
-              className="px-5 py-2 text-xs font-semibold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm shadow-emerald-600/20 transition disabled:opacity-50 flex items-center gap-1.5"
-            >
-              {isLoading ? 'Uploading & Submitting...' : 'Submit Claim'}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+              <UploadCloud className={cn('h-7 w-7', dragging ? 'text-[#00C471]' : 'text-slate-400')} />
+              <span className="text-[13px] font-semibold text-slate-800 dark:text-slate-200">Drop the receipt here, or choose a file</span>
+              <span className="text-xs text-slate-500">Photo or PDF, up to 5 MB</span>
+            </label>
+          )}
+        </Field>
+      </form>
+    </Dialog>
   );
 }
-

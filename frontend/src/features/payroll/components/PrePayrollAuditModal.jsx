@@ -37,6 +37,129 @@ import { useGetPrePayrollAuditQuery, useGeneratePayrollRunMutation } from '../pa
 import { useLockMonthMutation } from '../../attendance/attendanceApi.js';
 import { toast } from 'sonner';
 
+const pkr = (paisa) => `PKR ${Math.round((Number(paisa) || 0) / 100).toLocaleString('en-PK')}`;
+const sumOf = (list, key) => list.reduce((a, e) => a + (Number(e[key]) || 0), 0);
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+/** Step 2: how the month's payroll adds up, who needs a look, and what happens after generating. */
+function RunConfirmation({ audit, employees, totals }) {
+  const [y, m] = String(audit.yearMonth || '').split('-').map(Number);
+  const period = m ? `${MONTH_NAMES[m - 1]} ${y}` : audit.yearMonth;
+
+  const earnings = [
+    ['Base salaries', sumOf(employees, 'baseGrossPaisa')],
+    ['Approved overtime', sumOf(employees, 'overtimePayPaisa')],
+    ['Leave encashment', sumOf(employees, 'encashmentPayPaisa')],
+    ['Expense reimbursements', sumOf(employees, 'expenseReimbursementPaisa')]
+  ].filter(([, v], i) => i === 0 || v > 0);
+  const known = [
+    ['Income tax', sumOf(employees, 'taxWithheldPaisa')],
+    ['EOBI (employee share)', sumOf(employees, 'eobiPaisa')],
+    ['Provident fund', sumOf(employees, 'providentFundPaisa')],
+    ['Unpaid leave', sumOf(employees, 'unpaidLeavePaisa')],
+    ['Late arrivals', sumOf(employees, 'latePenaltyPaisa')],
+    ['Loan installments', sumOf(employees, 'loanDeductionPaisa')]
+  ];
+  const knownTotal = known.reduce((a, [, v]) => a + v, 0);
+  // Guards against the audit adding a deduction type this list does not name yet
+  const other = (totals.totalDeductionsPaisa || 0) - knownTotal;
+  const deductions = [...known, ['Other', other]].filter(([, v]) => v > 0);
+
+  const watch = [
+    { n: employees.filter((e) => (e.projectedNetPaisa ?? 1) <= 0).length, text: 'would receive no net pay', tone: 'text-rose-700 dark:text-rose-400' },
+    { n: employees.filter((e) => (e.unpaidLeaveDays || 0) > 0).length, text: 'have unpaid leave deducted', tone: 'text-amber-700 dark:text-amber-400' },
+    { n: employees.filter((e) => (e.latePenaltyDays || 0) > 0).length, text: 'have late-arrival deductions', tone: 'text-amber-700 dark:text-amber-400' },
+    { n: employees.filter((e) => (e.loanDeductionPaisa || 0) > 0).length, text: 'repay a loan installment', tone: 'text-slate-700 dark:text-slate-300' }
+  ].filter((w) => w.n > 0);
+
+  const Row = ({ label, value, sign }) => (
+    <div className="flex items-center justify-between py-1.5 text-sm">
+      <span className="text-slate-600 dark:text-slate-300">{label}</span>
+      <span className={sign === '-' ? 'tabular-nums text-rose-600 dark:text-rose-400' : 'tabular-nums text-slate-900 dark:text-white'}>
+        {sign === '-' ? '− ' : sign === '+' ? '+ ' : ''}
+        {pkr(value)}
+      </span>
+    </div>
+  );
+
+  return (
+    <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+      <div className="max-w-4xl mx-auto grid lg:grid-cols-[minmax(0,1fr)_17rem] gap-6">
+        <section className="rounded-xl border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#111D17]">
+          <div className="px-5 pt-4 pb-3 border-b border-slate-100 dark:border-[#1A3125] flex items-start justify-between gap-3">
+            <div>
+              <h3 className="text-base font-bold text-slate-900 dark:text-white">{period} payroll</h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {employees.length} employees, attendance locked. This is how the run will add up.
+              </p>
+            </div>
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800/60">
+              <Lock className="w-3 h-3" /> Locked
+            </span>
+          </div>
+          <div className="px-5 py-3">
+            <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 mb-0.5">Earnings</p>
+            {earnings.map(([label, v], i) => (
+              <Row key={label} label={label} value={v} sign={i === 0 ? '' : '+'} />
+            ))}
+            <div className="flex items-center justify-between py-1.5 text-sm font-semibold border-t border-dashed border-slate-200 dark:border-slate-700 mt-1">
+              <span className="text-slate-800 dark:text-slate-100">Gross pay</span>
+              <span className="tabular-nums text-slate-900 dark:text-white">{pkr(totals.totalGrossPaisa)}</span>
+            </div>
+            <p className="text-xs font-semibold text-rose-700 dark:text-rose-400 mt-3 mb-0.5">Deductions</p>
+            {deductions.length === 0 && <p className="text-sm text-slate-400 py-1.5">None</p>}
+            {deductions.map(([label, v]) => (
+              <Row key={label} label={label} value={v} sign="-" />
+            ))}
+          </div>
+          <div className="mx-3 mb-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-100 dark:border-emerald-900/50 px-4 py-3 flex items-center justify-between">
+            <span className="text-sm font-semibold text-emerald-900 dark:text-emerald-200">Net to employees</span>
+            <span className="text-xl font-extrabold tabular-nums text-slate-900 dark:text-white">{pkr(totals.totalNetPaisa)}</span>
+          </div>
+        </section>
+
+        <aside className="space-y-4">
+          <section className="rounded-xl border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#111D17] p-4">
+            <h4 className="text-sm font-bold text-slate-900 dark:text-white">Worth a look</h4>
+            {watch.length === 0 ? (
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Nothing unusual this month.
+              </p>
+            ) : (
+              <ul className="mt-2 space-y-1.5 text-xs">
+                {watch.map((w) => (
+                  <li key={w.text} className={w.tone}>
+                    <b className="tabular-nums">{w.n}</b> {w.n === 1 ? 'employee' : 'employees'} {w.text}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <p className="mt-2 text-[11px] text-slate-400">Each can be adjusted on the run before approval.</p>
+          </section>
+          <section className="rounded-xl border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#111D17] p-4">
+            <h4 className="text-sm font-bold text-slate-900 dark:text-white">After you generate</h4>
+            <ol className="mt-2 space-y-2.5 text-xs">
+              {[
+                ['Review', 'Slips open for checks and adjustments. Employees cannot see them yet.'],
+                ['Approve & freeze', 'Figures lock and slips are released to employees.'],
+                ['Disburse', 'Record the payment; loans and expense claims are settled.']
+              ].map(([t, d], i) => (
+                <li key={t} className="flex gap-2.5">
+                  <span className="w-5 h-5 shrink-0 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 grid place-items-center text-[10px] font-bold">{i + 1}</span>
+                  <span>
+                    <b className="text-slate-800 dark:text-slate-100">{t}</b>
+                    <span className="block text-slate-500 dark:text-slate-400">{d}</span>
+                  </span>
+                </li>
+              ))}
+            </ol>
+          </section>
+        </aside>
+      </div>
+    </div>
+  );
+}
+
 export function PrePayrollAuditModal({ isOpen, onClose, onSuccess }) {
   const now = new Date();
   const [selectedMonth, setSelectedMonth] = useState(now.getMonth() + 1);
@@ -600,62 +723,7 @@ export function PrePayrollAuditModal({ isOpen, onClose, onSuccess }) {
             )}
           </div>
         ) : (
-          /* Step 2: Final Confirmation */
-          <div className="flex-1 overflow-y-auto p-6 space-y-6 max-w-xl mx-auto my-auto text-center">
-            <div className="w-16 h-16 rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mx-auto shadow-sm">
-              <CheckCircle2 className="w-8 h-8" />
-            </div>
-
-            <div className="space-y-1">
-              <h3 className="text-lg font-bold text-slate-900 dark:text-white">
-                Confirm & Generate Payroll Run for {audit.yearMonth}
-              </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                You have audited the attendance records and penalties for {employees.length} employees.
-              </p>
-            </div>
-
-            <div className="p-4 rounded-xl bg-slate-50 dark:bg-[#162820] border border-slate-200 dark:border-[#1A3125] text-left space-y-2.5 text-xs">
-              <div className="flex items-center justify-between text-slate-600 dark:text-slate-300">
-                <span>Total Employees Audited:</span>
-                <span className="font-bold text-slate-900 dark:text-white">{employees.length} Staff</span>
-              </div>
-              <div className="flex items-center justify-between text-slate-600 dark:text-slate-300">
-                <span>Total Projected Gross:</span>
-                <span className="font-semibold text-slate-900 dark:text-white">
-                  PKR {((projectedTotals.totalGrossPaisa || 0) / 100).toLocaleString()}
-                </span>
-              </div>
-              <div className="flex items-center justify-between text-slate-600 dark:text-slate-300">
-                <span>Total Approved Overtime Additions:</span>
-                <span className="font-semibold text-indigo-600 dark:text-indigo-400">
-                  +PKR {((projectedTotals.totalOvertimePaisa || 0) / 100).toLocaleString()}
-                </span>
-              </div>
-              {projectedTotals.totalExpensesPaisa > 0 && (
-                <div className="flex items-center justify-between text-slate-600 dark:text-slate-300">
-                  <span>Total Expense Claims Attached:</span>
-                  <span className="font-semibold text-emerald-600 dark:text-emerald-400">
-                    +PKR {((projectedTotals.totalExpensesPaisa || 0) / 100).toLocaleString()}
-                  </span>
-                </div>
-              )}
-              <div className="flex items-center justify-between text-slate-600 dark:text-slate-300">
-                <span>Total Deductions (Lates, Unpaid, Tax, EOBI):</span>
-                <span className="font-semibold text-rose-600 dark:text-rose-400">
-                  -PKR {((projectedTotals.totalDeductionsPaisa || 0) / 100).toLocaleString()}
-                </span>
-              </div>
-              <div className="border-t border-slate-200 dark:border-slate-700 pt-2 flex items-center justify-between text-sm font-bold text-emerald-600 dark:text-emerald-400">
-                <span>Total Net Disbursable Outflow:</span>
-                <span>PKR {((projectedTotals.totalNetPaisa || 0) / 100).toLocaleString()}</span>
-              </div>
-            </div>
-
-            <p className="text-[11px] text-slate-400 dark:text-slate-500">
-              Generating will create draft payslips in review status. You can still adjust individual line items before Super Admin final approval.
-            </p>
-          </div>
+          <RunConfirmation audit={audit} employees={employees} totals={projectedTotals} />
         )}
 
         {/* Modal Footer Controls */}
@@ -690,7 +758,7 @@ export function PrePayrollAuditModal({ isOpen, onClose, onSuccess }) {
                   className="inline-flex items-center gap-1.5 px-5 py-2 text-xs font-bold rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white shadow-md transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   title={!isMonthLocked ? 'Please lock attendance for this month first' : 'Proceed to confirmation'}
                 >
-                  <span>Proceed to Run Confirmation</span>
+                  <span>Continue</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
               </div>
@@ -716,12 +784,12 @@ export function PrePayrollAuditModal({ isOpen, onClose, onSuccess }) {
                 {isGenerating ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Calculating Official Payroll...</span>
+                    <span>Calculating payroll…</span>
                   </>
                 ) : (
                   <>
                     <Sparkles className="w-4 h-4" />
-                    <span>Confirm & Generate Official Payroll</span>
+                    <span>Generate payroll run</span>
                   </>
                 )}
               </button>
