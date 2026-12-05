@@ -1,426 +1,511 @@
 /**
  * @file MyReviewPage.jsx
- * @description Employee self-appraisal view, KPI self-scoring, goals editor, and finalized scorecard portal.
- * Strictly adheres to Forest & Emerald design system (DESIGN.md & UI-REFERENCE.md).
- * 
- * SPECIFICATION:
- * - Module: M19 Performance & Appraisal (BUILD-GUIDE Section 22 · Row 19.4)
+ * @description The employee's own appraisal: pick a cycle, follow the stage stepper, rate every KPI
+ * (no pre-filled ratings), manage goals before submitting, then read the result, peer feedback,
+ * the peer feedback inbox and the rating history.
  */
 
-import React, { useState, useEffect, useMemo } from 'react';
-import { Target, CheckCircle2, Clock, AlertCircle, Send, Star, ShieldCheck, Award, TrendingUp, Layers } from 'lucide-react';
-import { useGetReviewsQuery, useSubmitSelfReviewMutation } from '../performanceApi.js';
+import React, { useEffect, useMemo, useState } from 'react';
+import { motion } from 'motion/react';
+import { useSelector } from 'react-redux';
+import { Award, Target, Send, Gauge, UserCheck, Inbox, History, AlertCircle, Lock, ClipboardList, CalendarClock, FileText } from 'lucide-react';
+import { toast } from 'sonner';
+import { useGetReviewsQuery, useSubmitSelfReviewMutation, useGetMyPeerRequestsQuery, useGetEmployeePerformanceHistoryQuery } from '../performanceApi.js';
 import { ScreenSkeleton } from '../../../components/common/ScreenSkeleton.jsx';
 import { RefreshButton } from '../../../components/common/RefreshButton.jsx';
+import { ConfirmDialog } from '../../../components/common/ConfirmDialog.jsx';
 import { GoalsEditor } from '../components/GoalsEditor.jsx';
-import { ConfirmModal } from '../components/ConfirmModal.jsx';
-import { toast } from 'sonner';
+import { KpiGrid, KpiTile, Section, StatusPill } from '../../projects/components/reportKit.jsx';
+import { tabBarCls, tabCls } from '../../projects/components/projectParts.jsx';
+import { btn, cardCls, inputCls, textareaCls, Progress } from '../../../components/common/kit.jsx';
+import { useSafeMotion } from '../../../lib/motion.js';
+import {
+  RatingInput,
+  StageStepper,
+  ResultCard,
+  SelfVsManagerChart,
+  PerformanceHistory,
+  PeerFeedbackReceived,
+  PeerInbox,
+  ScoringExplainer,
+  weightedScore,
+  ratingLabel,
+  ratingState,
+  fmtScore,
+  fmtDate,
+  countdownText,
+  periodLabel,
+  STAGE_LABEL
+} from '../components/myReviewKit.jsx';
+
+const cn = (...c) => c.filter(Boolean).join(' ');
+const idOf = (v) => (v && typeof v === 'object' ? v._id || v.id : v);
+// Stable empty list: GoalsEditor resets its state whenever initialGoals changes identity
+const NO_GOALS = [];
+const isAwaitingSelf =(s) => s === 'Active' || s === 'Self_Review';
+
+/** Newest cycle first (by start date, then by when the review was created) */
+const byNewest = (a, b) =>
+  new Date(b.cycleId?.startDate || b.createdAt || 0) - new Date(a.cycleId?.startDate || a.createdAt || 0);
 
 export const MyReviewPage = () => {
-  const { data: reviewsData, isLoading, isFetching, refetch } = useGetReviewsQuery();
-  const reviews = reviewsData?.data || [];
-  const activeReview = reviews[0]; // Primary active/latest appraisal
+  const enter = useSafeMotion();
+  const authEmployeeId = useSelector((s) => idOf(s.auth?.user?.employeeId));
+  const { data: res, isLoading, isFetching, error, refetch } = useGetReviewsQuery({ mine: true });
+  const reviews = useMemo(() => [...(res?.data || [])].sort(byNewest), [res]);
 
-  const [submitSelfReview, { isLoading: isSubmitting }] = useSubmitSelfReviewMutation();
+  const [selectedId, setSelectedId] = useState(null);
+  const [tab, setTab] = useState('review');
+  const review = reviews.find((r) => r._id === selectedId) || reviews.find((r) => r.cycleId?.status === 'Active') || reviews[0];
 
-  const [kpiRatings, setKpiRatings] = useState({});
-  const [goalRatings, setGoalRatings] = useState({});
-  const [overallSummary, setOverallSummary] = useState('');
-  const [confirmSubmit, setConfirmSubmit] = useState(false);
+  const myEmployeeId = idOf(review?.employeeId) || authEmployeeId;
+  const { data: peerRes } = useGetMyPeerRequestsQuery();
+  const { data: historyRes } = useGetEmployeePerformanceHistoryQuery(myEmployeeId, { skip: !myEmployeeId });
+  const peerPending = (peerRes?.data || []).filter((r) => !r.submitted).length;
+  const lastFinal = historyRes?.data?.[0]?.finalAppraisal?.finalRating ?? null;
 
-  // Prepopulate ratings if review is already fetched
-  useEffect(() => {
-    if (activeReview) {
-      const initialKpi = {};
-      activeReview.kpis?.forEach((k) => {
-        initialKpi[k._id] = { rating: k.selfRating || 4, comments: k.selfComments || '' };
-      });
-      setKpiRatings(initialKpi);
-
-      const initialGoal = {};
-      activeReview.goals?.forEach((g) => {
-        initialGoal[g._id] = { rating: g.selfRating || 4, comments: g.selfComments || '' };
-      });
-      setGoalRatings(initialGoal);
-
-      setOverallSummary(activeReview.selfReview?.overallSummary || '');
-    }
-  }, [activeReview]);
-
-  // Live dynamic self-score calculation
-  const calculatedSelfScore = useMemo(() => {
-    if (!activeReview?.kpis?.length) return 0;
-    let totalScore = 0;
-    let totalWeight = 0;
-
-    activeReview.kpis.forEach((k) => {
-      const rating = kpiRatings[k._id]?.rating || 4;
-      totalScore += rating * k.weightage;
-      totalWeight += k.weightage;
-    });
-
-    return totalWeight > 0 ? Number((totalScore / totalWeight).toFixed(2)) : 0;
-  }, [activeReview, kpiRatings]);
-
-  if (isLoading && !reviewsData) {
+  if (isLoading && !res) return <ScreenSkeleton variant="cards" />;
+  if (error && !res) {
     return (
-      <div className="p-6 max-w-5xl mx-auto space-y-6">
-        <ScreenSkeleton variant="cards" />
-      </div>
+      <EmptyCard icon={AlertCircle} title="Could not load your review">
+        {error?.data?.message || 'Something went wrong. Refresh to try again.'}
+      </EmptyCard>
     );
   }
 
-  if (!activeReview) {
-    return (
-      <div className="p-8 max-w-3xl mx-auto text-center bg-white dark:bg-slate-900 rounded-2xl border border-dashed border-slate-300 dark:border-slate-800 my-12 animate-in fade-in duration-150">
-        <div className="h-12 w-12 rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-400 mx-auto flex items-center justify-center mb-3">
-          <Target className="h-6 w-6" />
-        </div>
-        <h2 className="text-lg font-bold text-slate-900 dark:text-white">No Active Appraisal Review</h2>
-        <p className="text-xs text-slate-500 max-w-md mx-auto mt-1 mb-4">
-          There are currently no active appraisal review cycles assigned to your profile. When HR launches a cycle for your department, your scorecard will appear here.
-        </p>
-      </div>
-    );
-  }
-
-  const isSubmitted = Boolean(activeReview.selfReview?.submitted);
-  const isFinalized = activeReview.status === 'Finalized';
-  const cycle = activeReview.cycleId;
-
-  const now = new Date();
-  const deadline = cycle?.selfReviewDeadline ? new Date(cycle.selfReviewDeadline) : null;
-  const isPastDeadline = deadline && now > deadline;
-  const daysLeft = deadline ? Math.max(0, Math.ceil((deadline - now) / (1000 * 60 * 60 * 24))) : 0;
-
-  const handleKpiScore = (kpiId, rating) => {
-    if (isSubmitted || isFinalized) return;
-    setKpiRatings({
-      ...kpiRatings,
-      [kpiId]: { ...kpiRatings[kpiId], rating }
-    });
-  };
-
-  const handleKpiComment = (kpiId, comments) => {
-    if (isSubmitted || isFinalized) return;
-    setKpiRatings({
-      ...kpiRatings,
-      [kpiId]: { ...kpiRatings[kpiId], comments }
-    });
-  };
-
-  const handleSubmitSelfReview = async () => {
-    if (isPastDeadline) {
-      toast.error('The self-review deadline for this cycle has passed');
-      return;
-    }
-
-    const payloadKpiRatings = activeReview.kpis.map((k) => ({
-      kpiId: k._id,
-      rating: kpiRatings[k._id]?.rating || 4,
-      comments: kpiRatings[k._id]?.comments || ''
-    }));
-
-    const payloadGoalRatings = (activeReview.goals || []).map((g) => ({
-      goalId: g._id,
-      rating: goalRatings[g._id]?.rating || 4,
-      comments: goalRatings[g._id]?.comments || ''
-    }));
-
-    try {
-      await submitSelfReview({
-        id: activeReview._id,
-        kpiRatings: payloadKpiRatings,
-        goalRatings: payloadGoalRatings,
-        overallSummary
-      }).unwrap();
-
-      toast.success(
-        `Self-appraisal submitted successfully! (Calculated Score: ${calculatedSelfScore} / 5)`
-      );
-      setConfirmSubmit(false);
-    } catch (err) {
-      toast.error(err?.data?.message || 'Failed to submit self-review');
-    }
-  };
+  const tabs = [
+    ['review', 'My appraisal', ClipboardList],
+    ['inbox', `Peer feedback inbox${peerPending ? ` (${peerPending})` : ''}`, Inbox],
+    ['history', 'History', History]
+  ];
 
   return (
-    <div className="p-6 max-w-5xl mx-auto space-y-6 animate-in fade-in duration-150">
-      {/* Top Banner */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+    <motion.div className="space-y-6" initial={enter.initial} animate={enter.animate} transition={enter.transition}>
+      <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200/80 dark:border-emerald-800 text-emerald-700 dark:text-emerald-400">
-              <Award className="h-6 w-6" />
+          <h1 className="flex items-center gap-2 text-xl font-bold tracking-tight text-slate-900 dark:text-white">
+            <Award className="h-5 w-5 text-[#00C471]" aria-hidden="true" /> My review
+          </h1>
+          <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">Rate yourself on your KPIs, follow your review through each stage, and see your results.</p>
+        </div>
+        <div className="flex items-center gap-2">
+          {reviews.length > 1 && (
+            <label className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+              <span className="whitespace-nowrap">Cycle</span>
+              <select className={cn(inputCls, 'h-9 w-56 text-xs')} value={review?._id || ''} onChange={(e) => setSelectedId(e.target.value)}>
+                {reviews.map((r) => (
+                  <option key={r._id} value={r._id}>
+                    {r.cycleId?.title || 'Untitled cycle'} · {STAGE_LABEL[r.status] || r.status}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <RefreshButton onRefresh={refetch} isFetching={isFetching} />
+        </div>
+      </header>
+
+      <KpiGrid cols="sm:grid-cols-2 xl:grid-cols-5">
+        <KpiTile icon={ClipboardList} label="Current stage" value={review ? STAGE_LABEL[review.status] || review.status : '—'} hint={review ? 'Where this review is right now.' : 'No review has been opened for you yet.'} tone="slate" />
+        <SelfScoreTile review={review} />
+        <KpiTile
+          icon={UserCheck}
+          label="Manager score"
+          value={review?.managerReview?.submitted ? fmtScore(review.managerReview.calculatedScore) : '—'}
+          hint={review?.managerReview?.submitted ? 'Weighted average of your manager’s KPI ratings.' : 'Shows once your manager submits their review.'}
+          tone="blue"
+          status={review?.managerReview?.submitted ? ratingState(review.managerReview.calculatedScore) : undefined}
+          statusText={review?.managerReview?.submitted ? ratingLabel(review.managerReview.calculatedScore) : undefined}
+        />
+        <KpiTile icon={Inbox} label="Peer requests pending" value={peerPending} hint="Colleagues waiting for your feedback." tone="violet" status={peerPending ? 'warning' : undefined} statusText={peerPending ? 'Action needed' : undefined} />
+        <KpiTile
+          icon={Award}
+          label="Last final rating"
+          value={lastFinal == null ? '—' : `${lastFinal} / 5`}
+          hint="From your most recent finalized cycle."
+          tone="amber"
+          status={lastFinal == null ? undefined : ratingState(lastFinal)}
+          statusText={lastFinal == null ? undefined : ratingLabel(lastFinal)}
+        />
+      </KpiGrid>
+
+      <div className={tabBarCls} role="tablist" aria-label="My review sections">
+        {tabs.map(([k, label, Icon]) => (
+          <button key={k} type="button" role="tab" aria-selected={tab === k} className={tabCls(tab === k)} onClick={() => setTab(k)}>
+            <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'review' &&
+        (review ? (
+          <ReviewPanel key={review._id} review={review} />
+        ) : (
+          <EmptyCard icon={Target} title="No appraisal for you yet">
+            When HR launches a review cycle that includes you, your review will appear here.
+          </EmptyCard>
+        ))}
+      {tab === 'inbox' && <PeerInbox />}
+      {tab === 'history' &&
+        (myEmployeeId ? (
+          <PerformanceHistory employeeId={myEmployeeId} />
+        ) : (
+          <EmptyCard icon={History} title="No history to show">Your account is not linked to an employee record.</EmptyCard>
+        ))}
+
+      <ScoringExplainer />
+    </motion.div>
+  );
+};
+
+function EmptyCard({ icon: Icon, title, children }) {
+  return (
+    <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 px-6 py-12 text-center dark:border-[#1A3125]">
+      <Icon className="h-8 w-8 text-slate-300 dark:text-slate-600" aria-hidden="true" />
+      <p className="mt-3 text-sm font-semibold text-slate-800 dark:text-slate-100">{title}</p>
+      <p className="mt-1 max-w-sm text-xs text-slate-500 dark:text-slate-400">{children}</p>
+    </div>
+  );
+}
+
+function SelfScoreTile({ review }) {
+  const submitted = review?.selfReview?.submitted;
+  const score = submitted ? review.selfReview.calculatedScore : null;
+  return (
+    <KpiTile
+      icon={Gauge}
+      label="My self score"
+      value={score == null ? '—' : fmtScore(score)}
+      hint={submitted ? 'Weighted average of your submitted KPI ratings.' : 'Set when you submit. Until then, your live score shows under your KPIs.'}
+      tone="emerald"
+      status={score == null ? undefined : ratingState(score)}
+      statusText={score == null ? undefined : ratingLabel(score)}
+    />
+  );
+}
+
+/** One review: header, stepper, self-review form or read-only view, result and peer feedback */
+function ReviewPanel({ review }) {
+  const cycle = review.cycleId || {};
+  const kpis = review.kpis || [];
+  const goals = review.goals || [];
+  const submitted = Boolean(review.selfReview?.submitted);
+  const finalized = review.status === 'Finalized';
+  const cycleActive = cycle.status === 'Active';
+  const pastDeadline = cycle.selfReviewDeadline && Date.now() > new Date(cycle.selfReviewDeadline).getTime();
+  const canEdit = !submitted && !finalized && isAwaitingSelf(review.status) && cycleActive && !pastDeadline;
+
+  // Ratings start empty unless the server already holds one: no pre-filled default
+  const [kpiState, setKpiState] = useState(() => Object.fromEntries(kpis.map((k) => [k._id, { rating: k.selfRating ?? null, comments: k.selfComments || '' }])));
+  const [goalState, setGoalState] = useState(() => Object.fromEntries(goals.map((g) => [g._id, { rating: g.selfRating ?? null, comments: g.selfComments || '' }])));
+  const [summary, setSummary] = useState(review.selfReview?.overallSummary || '');
+  const [confirm, setConfirm] = useState(false);
+  const [submitSelf, { isLoading: submitting }] = useSubmitSelfReviewMutation();
+
+  // Goals saved through GoalsEditor arrive with new ids; give them an empty rating slot
+  useEffect(() => {
+    setGoalState((prev) => Object.fromEntries(goals.map((g) => [g._id, prev[g._id] || { rating: g.selfRating ?? null, comments: g.selfComments || '' }])));
+    // review.goals, not `goals`: the `|| []` fallback is a new array every render
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [review.goals]);
+
+  const ratedCount = kpis.filter((k) => kpiState[k._id]?.rating != null).length;
+  const liveScore = weightedScore(kpis, (k) => kpiState[k._id]?.rating ?? null);
+  const ready = kpis.length > 0 && ratedCount === kpis.length;
+
+  const setKpi = (id, patch) => setKpiState((s) => ({ ...s, [id]: { ...s[id], ...patch } }));
+  const setGoal = (id, patch) => setGoalState((s) => ({ ...s, [id]: { ...s[id], ...patch } }));
+
+  const handleSubmit = async () => {
+    if (!ready) return;
+    try {
+      await submitSelf({
+        id: review._id,
+        kpiRatings: kpis.map((k) => ({ kpiId: k._id, rating: kpiState[k._id].rating, comments: kpiState[k._id].comments || '' })),
+        goalRatings: goals.filter((g) => goalState[g._id]?.rating != null).map((g) => ({ goalId: g._id, rating: goalState[g._id].rating, comments: goalState[g._id].comments || '' })),
+        overallSummary: summary
+      }).unwrap();
+      toast.success(`Self-review submitted. Your self score is ${fmtScore(liveScore)} / 5.`);
+      setConfirm(false);
+    } catch (err) {
+      toast.error(err?.data?.message || 'Could not submit your self-review');
+    }
+  };
+
+  const blockedReason = submitted || finalized
+    ? null
+    : !cycleActive
+      ? `This cycle is ${cycle.status ? cycle.status.toLowerCase() : 'not open'}, so self-reviews cannot be submitted. Contact HR if you think this is wrong.`
+      : pastDeadline
+        ? `The self-review deadline passed on ${fmtDate(cycle.selfReviewDeadline)}. Ask your manager or HR if you still need to submit.`
+        : null;
+
+  return (
+    <div className="space-y-6">
+      {/* Cycle header */}
+      <section className={cn(cardCls, 'flex flex-col gap-4 p-5 lg:flex-row lg:items-center lg:justify-between')}>
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-base font-semibold text-slate-900 dark:text-white">{cycle.title || 'Review cycle'}</h2>
+            <StatusPill status={cycleActive ? 'good' : 'neutral'}>Cycle {cycle.status ? cycle.status.toLowerCase() : 'unknown'}</StatusPill>
+          </div>
+          <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">
+            {periodLabel(cycle)} · {fmtDate(cycle.startDate)} to {fmtDate(cycle.endDate)}
+          </p>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            {[review.designationId?.title, review.departmentId?.name, review.managerId?.name ? `Manager: ${review.managerId.name}` : 'No manager assigned'].filter(Boolean).join(' · ')}
+          </p>
+        </div>
+        <dl className="grid grid-cols-2 gap-3 sm:min-w-[22rem]">
+          <Deadline label="Self-review due" date={cycle.selfReviewDeadline} done={submitted} />
+          <Deadline label="Manager review due" date={cycle.managerReviewDeadline} done={review.managerReview?.submitted} />
+        </dl>
+      </section>
+
+      <StageStepper review={review} />
+
+      {finalized && (
+        <>
+          <ResultCard review={review}>
+            {(review.managerReview?.strengths || review.managerReview?.improvements) && (
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Note title="Strengths your manager noted" text={review.managerReview?.strengths} />
+                <Note title="Areas to improve" text={review.managerReview?.improvements} />
+              </div>
+            )}
+          </ResultCard>
+          <SelfVsManagerChart kpis={kpis} />
+        </>
+      )}
+
+      {/* Goals: editable by the owner until the self-review is submitted */}
+      <GoalsEditor reviewId={review._id} initialGoals={review.goals || NO_GOALS}isLocked={!canEdit} />
+
+      {/* Self-review */}
+      <Section
+        title={submitted ? 'My self-review' : 'Rate yourself'}
+        subtitle={submitted ? `Submitted ${fmtDate(review.selfReview?.submittedAt)}. It can no longer be changed.` : 'Rate every KPI from 1 to 5. Comments and goal ratings are optional but help your manager.'}
+        actions={
+          !submitted && kpis.length > 0 && (
+            <div className="w-56 space-y-1 text-right">
+              <p className="text-xs text-slate-500 dark:text-slate-400"><span className="font-semibold text-slate-900 dark:text-white">{ratedCount} of {kpis.length}</span> KPIs rated</p>
+              <Progress value={(ratedCount / kpis.length) * 100} label="KPIs rated" />
             </div>
+          )
+        }
+      >
+        {blockedReason && (
+          <p role="status" className="flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2.5 text-sm text-amber-800 dark:bg-amber-500/10 dark:text-amber-200">
+            <Lock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />{blockedReason}
+          </p>
+        )}
+        {submitted && !finalized && (
+          <p role="status" className="rounded-lg bg-sky-50 px-3 py-2.5 text-sm text-sky-800 dark:bg-sky-500/10 dark:text-sky-200">
+            Your self score was <strong className="tabular-nums">{fmtScore(review.selfReview?.calculatedScore)}</strong> ({ratingLabel(review.selfReview?.calculatedScore)}).
+            {review.status === 'Manager_Review' ? ' Your manager is reviewing it now.' : ' Your manager has finished; HR will finalize it next.'}
+          </p>
+        )}
+
+        {kpis.length === 0 ? (
+          <EmptyCard icon={FileText} title="No KPIs on this review">
+            No KPI template exists for your designation yet — contact HR.
+          </EmptyCard>
+        ) : (
+          <ol className="space-y-3">
+            {kpis.map((k, i) => (
+              <KpiCard
+                key={k._id}
+                index={i}
+                kpi={k}
+                state={kpiState[k._id] || {}}
+                editable={canEdit}
+                showManager={finalized}
+                onRating={(rating) => setKpi(k._id, { rating })}
+                onComment={(comments) => setKpi(k._id, { comments })}
+              />
+            ))}
+          </ol>
+        )}
+
+        {goals.length > 0 && (
+          <div className={cn(cardCls, 'space-y-3 p-5')}>
             <div>
-              <h1 className="text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
-                My Performance Appraisal
-              </h1>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Evaluate personal performance rubrics, track quarterly OKRs, and review manager feedback.
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Rate your goals <span className="font-normal text-slate-400">(optional)</span></h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">Goal ratings help the conversation with your manager; they do not change your score. Click a selected number again to clear it.</p>
+            </div>
+            <ul className="divide-y divide-slate-100 dark:divide-[#1A3125]">
+              {goals.map((g) => {
+                const st = goalState[g._id] || {};
+                return (
+                  <li key={g._id} className="grid gap-3 py-3 lg:grid-cols-[1fr_22rem]">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-slate-900 dark:text-white">{g.title}</p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">Target: {g.targetValue || '—'}{g.weightage ? ` · ${g.weightage}% weight` : ''}</p>
+                      {canEdit ? (
+                        <input
+                          className={cn(inputCls, 'mt-2 h-9')}
+                          aria-label={`Comment on goal ${g.title}`}
+                          maxLength={1000}
+                          placeholder="Comment (optional)"
+                          value={st.comments || ''}
+                          onChange={(e) => setGoal(g._id, { comments: e.target.value })}
+                        />
+                      ) : (
+                        g.selfComments && <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">{g.selfComments}</p>
+                      )}
+                    </div>
+                    {canEdit ? (
+                      <RatingInput optional value={st.rating ?? null} onChange={(rating) => setGoal(g._id, { rating })} label={`Rating for goal ${g.title}`} />
+                    ) : (
+                      <RatingReadout label="My rating" value={g.selfRating} />
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
+
+        <div className={cn(cardCls, 'space-y-2 p-5')}>
+          <label htmlFor="self-summary" className="block text-sm font-semibold text-slate-900 dark:text-white">Overall summary <span className="font-normal text-slate-400">(optional)</span></label>
+          {canEdit ? (
+            <>
+              <textarea
+                id="self-summary"
+                rows={4}
+                maxLength={2000}
+                className={textareaCls}
+                placeholder="Your main achievements this period, what got in the way, and what you want to work on next."
+                value={summary}
+                onChange={(e) => setSummary(e.target.value)}
+              />
+              <p className="text-right text-xs tabular-nums text-slate-500 dark:text-slate-400">{summary.length} / 2000</p>
+            </>
+          ) : (
+            <p id="self-summary" className="whitespace-pre-line text-sm text-slate-700 dark:text-slate-200">{review.selfReview?.overallSummary || 'No summary written.'}</p>
+          )}
+        </div>
+
+        {canEdit && kpis.length > 0 && (
+          <div className={cn(cardCls, 'sticky bottom-4 z-10 flex flex-col gap-3 p-4 shadow-lg sm:flex-row sm:items-center sm:justify-between')}>
+            <div className="text-sm text-slate-600 dark:text-slate-300">
+              Live self score:{' '}
+              <strong className="tabular-nums text-slate-900 dark:text-white">{liveScore == null ? '—' : `${fmtScore(liveScore)} / 5`}</strong>
+              {liveScore != null && <span className="ml-2"><StatusPill status={ratingState(liveScore)}>{ratingLabel(liveScore)}</StatusPill></span>}
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {ready ? 'All KPIs rated. You can submit.' : `Rate ${kpis.length - ratedCount} more KPI${kpis.length - ratedCount === 1 ? '' : 's'} to submit. ${countdownText(cycle.selfReviewDeadline)}.`}
               </p>
             </div>
+            <button type="button" className={btn.primary} disabled={!ready} onClick={() => setConfirm(true)}>
+              <Send className="h-4 w-4" aria-hidden="true" />Submit self-review
+            </button>
           </div>
-        </div>
+        )}
+      </Section>
 
-        <RefreshButton onRefresh={refetch} isFetching={isFetching} />
-      </div>
+      {(submitted || finalized) && <PeerFeedbackReceived feedbacks={review.peerFeedbacks} />}
 
-      {/* Cycle Window & Deadline Banner */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-xs p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2 flex-wrap">
-            <h2 className="text-base font-bold text-slate-900 dark:text-white">
-              {cycle?.title || 'Performance Appraisal Cycle'}
-            </h2>
-            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300">
-              Year {cycle?.periodYear}
-            </span>
-          </div>
-          <div className="flex items-center gap-2 text-xs text-slate-500">
-            <span className="flex items-center gap-1 font-medium text-slate-700 dark:text-slate-300">
-              <Layers className="h-3.5 w-3.5 text-emerald-600" />
-              {activeReview.designationId?.title || 'Job Designation'}
-            </span>
-            <span>•</span>
-            <span>Department: {activeReview.departmentId?.name || 'General'}</span>
-          </div>
-        </div>
-
-        {/* Deadline Status Pill */}
-        <div className="flex items-center gap-2">
-          {isFinalized ? (
-            <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300">
-              <CheckCircle2 className="h-4 w-4" /> Appraisal Finalized
-            </span>
-          ) : isSubmitted ? (
-            <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300">
-              <Clock className="h-4 w-4" /> Awaiting Manager Scoring
-            </span>
-          ) : isPastDeadline ? (
-            <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-950/40 dark:text-rose-300">
-              <AlertCircle className="h-4 w-4" /> Deadline Passed ({deadline?.toLocaleDateString()})
-            </span>
-          ) : (
-            <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold bg-sky-50 text-sky-700 border border-sky-200 dark:bg-sky-950/40 dark:text-sky-300">
-              <Clock className="h-4 w-4" /> {daysLeft} Day{daysLeft !== 1 ? 's' : ''} Left to Submit Self-Appraisal
-            </span>
-          )}
-        </div>
-      </div>
-
-      {/* STATE C: Finalized Scorecard Hero */}
-      {isFinalized && (
-        <div className="bg-gradient-to-r from-emerald-500/10 via-emerald-500/5 to-transparent rounded-2xl border border-emerald-200 dark:border-emerald-800/80 p-6 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <span className="text-xs uppercase font-bold text-emerald-800 dark:text-emerald-300 tracking-wider flex items-center gap-1.5">
-                <ShieldCheck className="h-4 w-4 text-emerald-600" />
-                Final Appraisal Determination
-              </span>
-              <h3 className="text-xl font-bold text-slate-900 dark:text-white mt-1">
-                Evaluation Completed & Signed Off
-              </h3>
-            </div>
-
-            <div className="flex items-center gap-3">
-              <div className="bg-white dark:bg-slate-900 px-4 py-2 rounded-xl border border-emerald-200 dark:border-emerald-800 text-center">
-                <span className="text-[10px] text-slate-400 uppercase font-semibold block">Official Rating</span>
-                <span className="text-lg font-bold font-mono text-emerald-700 dark:text-emerald-400">
-                  {activeReview.finalAppraisal?.finalRating} / 5 ⭐
-                </span>
-              </div>
-
-              {activeReview.finalAppraisal?.approvedIncrementPercent > 0 && (
-                <div className="bg-emerald-600 text-white px-4 py-2 rounded-xl text-center shadow-sm">
-                  <span className="text-[10px] uppercase font-semibold opacity-80 block">Salary Increment</span>
-                  <span className="text-lg font-bold font-mono flex items-center gap-0.5 justify-center">
-                    <TrendingUp className="h-4 w-4" /> +{activeReview.finalAppraisal?.approvedIncrementPercent}%
-                  </span>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {activeReview.finalAppraisal?.finalComments && (
-            <div className="bg-white/80 dark:bg-slate-900/80 rounded-xl p-3.5 border border-emerald-100 dark:border-emerald-800/60 text-xs text-slate-700 dark:text-slate-300">
-              <span className="font-semibold text-emerald-900 dark:text-emerald-300 block mb-1">
-                Executive Comments:
-              </span>
-              "{activeReview.finalAppraisal.finalComments}"
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* STATE B: Awaiting Manager Review Callout */}
-      {isSubmitted && !isFinalized && (
-        <div className="bg-amber-50/70 dark:bg-amber-950/30 rounded-2xl border border-amber-200 dark:border-amber-800 p-5 flex items-start gap-3.5">
-          <div className="p-2.5 rounded-xl bg-amber-100 dark:bg-amber-900/60 text-amber-800 dark:text-amber-300 shrink-0">
-            <Clock className="h-5 w-5" />
-          </div>
-          <div className="text-xs space-y-1">
-            <h4 className="font-bold text-amber-900 dark:text-amber-200 text-sm">
-              Self-Appraisal Submitted Successfully
-            </h4>
-            <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-              Your self-evaluation (Calculated Self-Score: <strong className="font-mono text-emerald-700">{activeReview.selfReview?.calculatedScore} / 5</strong>) has been submitted to your reporting manager. Your manager will review these ratings and conduct an evaluation before executive sign-off.
-            </p>
-          </div>
-        </div>
-      )}
-
-      {/* OKRs & Goals Management */}
-      <GoalsEditor
-        reviewId={activeReview._id}
-        initialGoals={activeReview.goals}
-        isLocked={isSubmitted || isFinalized || isPastDeadline}
-      />
-
-      {/* KPI Self-Evaluation Rubrics */}
-      <div className="space-y-4">
-        <div className="flex items-center justify-between">
-          <div>
-            <h3 className="text-xs uppercase tracking-wider font-bold text-slate-700 dark:text-slate-300">
-              Designation Performance Rubric ({activeReview.kpis?.length || 0})
-            </h3>
-            <span className="text-[11px] text-slate-500">
-              {isSubmitted || isFinalized
-                ? 'Your submitted self-evaluations and manager ratings.'
-                : 'Rate your performance on each metric from 1 to 5 stars.'}
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <span className="text-xs text-slate-500">Calculated Self Score:</span>
-            <span className="font-mono font-bold text-xs px-2.5 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800">
-              {calculatedSelfScore} / 5 ⭐
-            </span>
-          </div>
-        </div>
-
-        <div className="space-y-4">
-          {(activeReview.kpis || []).map((kpi, idx) => {
-            const currentRating = kpiRatings[kpi._id]?.rating || 4;
-            const currentComments = kpiRatings[kpi._id]?.comments || '';
-
-            return (
-              <div
-                key={kpi._id}
-                className="p-5 rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900/60 shadow-xs space-y-3.5"
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="h-5 w-5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 flex items-center justify-center text-xs font-mono font-bold">
-                        {idx + 1}
-                      </span>
-                      <h4 className="font-bold text-sm text-slate-900 dark:text-white">
-                        {kpi.title}
-                      </h4>
-                    </div>
-                    {kpi.description && (
-                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 pl-7">
-                        {kpi.description}
-                      </p>
-                    )}
-                  </div>
-
-                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-lg text-xs font-mono font-bold bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800 shrink-0">
-                    {kpi.weightage}% Weight
-                  </span>
-                </div>
-
-                <div className="ml-7 p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800 text-xs">
-                  <span className="font-semibold text-slate-600 dark:text-slate-300 block mb-0.5">
-                    Target Criteria:
-                  </span>
-                  <span className="text-slate-500 font-mono text-[11px]">{kpi.targetCriteria}</span>
-                </div>
-
-                {/* Rating Stepper / Controls */}
-                <div className="ml-7 space-y-2 pt-1">
-                  <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300">
-                    Your Self-Rating (1 to 5):
-                  </label>
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    {[1, 2, 3, 4, 5].map((val) => (
-                      <button
-                        key={val}
-                        type="button"
-                        disabled={isSubmitted || isFinalized || isPastDeadline}
-                        onClick={() => handleKpiScore(kpi._id, val)}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-bold font-mono transition-all flex items-center gap-1 border ${
-                          currentRating === val
-                            ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
-                            : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-60'
-                        }`}
-                      >
-                        <Star className={`h-3 w-3 ${currentRating === val ? 'fill-white' : 'text-slate-400'}`} />
-                        {val}
-                      </button>
-                    ))}
-                  </div>
-
-                  <input
-                    type="text"
-                    disabled={isSubmitted || isFinalized || isPastDeadline}
-                    placeholder="Self-reflection remarks or evidence supporting this score..."
-                    value={currentComments}
-                    onChange={(e) => handleKpiComment(kpi._id, e.target.value)}
-                    className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 mt-2 disabled:opacity-70"
-                  />
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Overall Summary Section */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-xs p-5 space-y-3">
-        <label className="block text-xs font-bold text-slate-800 dark:text-slate-200">
-          Overall Self-Evaluation Summary & Major Accomplishments
-        </label>
-        <textarea
-          rows={3}
-          disabled={isSubmitted || isFinalized || isPastDeadline}
-          placeholder="Summarize your key highlights, sprint contributions, and personal milestones over this appraisal cycle..."
-          value={overallSummary}
-          onChange={(e) => setOverallSummary(e.target.value)}
-          className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 disabled:opacity-70"
-        />
-      </div>
-
-      {/* Submit Action Bar */}
-      {!isSubmitted && !isFinalized && !isPastDeadline && (
-        <div className="flex items-center justify-between p-4 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs">
-          <div className="text-xs text-slate-500">
-            Calculated Self Score: <strong className="font-mono text-emerald-700 dark:text-emerald-400">{calculatedSelfScore} / 5 ⭐</strong>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setConfirmSubmit(true)}
-            className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-all shadow-sm shadow-emerald-600/20"
-          >
-            <Send className="h-4 w-4" /> Submit Self-Appraisal
-          </button>
-        </div>
-      )}
-
-      {/* Submission Confirmation Modal */}
-      <ConfirmModal
-        isOpen={confirmSubmit}
-        onClose={() => setConfirmSubmit(false)}
-        onConfirm={handleSubmitSelfReview}
-        title="Submit Self-Appraisal"
-        description="Are you sure you want to submit your self-evaluation? Once submitted, your scores and goals will lock and advance to your reporting manager for evaluation."
-        confirmText="Confirm & Submit"
-        variant="emerald"
-        isLoading={isSubmitting}
+      <ConfirmDialog
+        isOpen={confirm}
+        onClose={() => setConfirm(false)}
+        onConfirm={handleSubmit}
+        title="Submit your self-review?"
+        message={`Your self score will be ${fmtScore(liveScore)} / 5. After you submit, you cannot change your ratings, comments, summary or goals; the review moves to your manager.`}
+        confirmText="Submit self-review"
+        confirmVariant="warning"
+        icon={Send}
+        isLoading={submitting}
       />
     </div>
   );
-};
+}
+
+function Deadline({ label, date, done }) {
+  const passed = date && Date.now() > new Date(date).getTime();
+  return (
+    <div className="rounded-lg bg-slate-50 px-3 py-2 dark:bg-[#0A110D]">
+      <dt className="flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400"><CalendarClock className="h-3 w-3" aria-hidden="true" />{label}</dt>
+      <dd className="text-sm font-semibold text-slate-900 dark:text-white">{fmtDate(date)}</dd>
+      <dd className="mt-0.5">
+        {done ? <StatusPill status="good">Done</StatusPill> : <StatusPill status={passed ? 'critical' : 'neutral'}>{countdownText(date)}</StatusPill>}
+      </dd>
+    </div>
+  );
+}
+
+function Note({ title, text }) {
+  return (
+    <div className="rounded-lg border border-slate-200 p-3 dark:border-[#1A3125]">
+      <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">{title}</p>
+      <p className="mt-1 whitespace-pre-line text-sm text-slate-600 dark:text-slate-300">{text || 'Nothing noted.'}</p>
+    </div>
+  );
+}
+
+function RatingReadout({ label, value }) {
+  return (
+    <div className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2 dark:bg-[#0A110D]">
+      <span className="text-xs text-slate-500 dark:text-slate-400">{label}</span>
+      <span className="flex items-center gap-2">
+        <span className="font-semibold tabular-nums text-slate-900 dark:text-white">{value ?? '—'}</span>
+        <StatusPill status={ratingState(value)}>{ratingLabel(value)}</StatusPill>
+      </span>
+    </div>
+  );
+}
+
+function KpiCard({ kpi, index, state, editable, showManager, onRating, onComment }) {
+  const commentId = `kpi-comment-${kpi._id}`;
+  const missing = editable && state.rating == null;
+  return (
+    <li className={cn(cardCls, 'space-y-3 p-5 transition-shadow hover:shadow-md', missing ? '' : editable && 'border-emerald-200 dark:border-[#00C471]/30')}>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex min-w-0 gap-3">
+          <span className="grid h-6 w-6 shrink-0 place-items-center rounded-md bg-slate-100 text-xs font-bold tabular-nums text-slate-600 dark:bg-[#0A110D] dark:text-slate-300">{index + 1}</span>
+          <div className="min-w-0">
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-white">{kpi.title}</h3>
+            {kpi.description && <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">{kpi.description}</p>}
+          </div>
+        </div>
+        <span className="shrink-0 rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold tabular-nums text-slate-700 dark:bg-[#0A110D] dark:text-slate-200">{kpi.weightage}% of score</span>
+      </div>
+      <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600 dark:bg-[#0A110D] dark:text-slate-300">
+        <span className="font-semibold text-slate-700 dark:text-slate-200">Target: </span>{kpi.targetCriteria || '—'}
+      </p>
+
+      {editable ? (
+        <div className="space-y-2">
+          <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+            My rating <span className="font-normal text-slate-400">(required)</span>
+            {state.rating != null && <span className="ml-2 font-normal text-slate-500 dark:text-slate-400">{state.rating} · {ratingLabel(state.rating)}</span>}
+          </p>
+          <RatingInput value={state.rating ?? null} onChange={onRating} label={`My rating for ${kpi.title}`} />
+          <label htmlFor={commentId} className="sr-only">Comment on {kpi.title}</label>
+          <textarea
+            id={commentId}
+            rows={2}
+            maxLength={1000}
+            className={textareaCls}
+            placeholder="Comment or evidence (optional)"
+            value={state.comments || ''}
+            onChange={(e) => onComment(e.target.value)}
+          />
+        </div>
+      ) : (
+        <div className={cn('grid gap-2', showManager && 'sm:grid-cols-2')}>
+          <div className="space-y-1">
+            <RatingReadout label="My rating" value={kpi.selfRating} />
+            {kpi.selfComments && <p className="px-1 text-sm text-slate-600 dark:text-slate-300">{kpi.selfComments}</p>}
+          </div>
+          {showManager && (
+            <div className="space-y-1">
+              <RatingReadout label="Manager's rating" value={kpi.managerRating} />
+              {kpi.managerComments && <p className="px-1 text-sm text-slate-600 dark:text-slate-300">{kpi.managerComments}</p>}
+            </div>
+          )}
+        </div>
+      )}
+    </li>
+  );
+}

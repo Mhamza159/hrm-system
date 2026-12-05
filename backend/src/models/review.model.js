@@ -103,6 +103,12 @@ const ReviewSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Employee'
     },
+    // Template the KPIs were cloned from at launch (null = no template for the designation)
+    templateId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'KpiTemplate',
+      default: null
+    },
     status: {
       type: String,
       enum: [

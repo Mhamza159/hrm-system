@@ -1,239 +1,158 @@
 /**
  * @file FinalizeReviewModal.jsx
- * @description Modal for Super Admin & HR to finalize appraisals, approve ratings, and dispatch M9 Payroll salary increments.
- * Adheres strictly to Forest & Emerald design system (DESIGN.md & UI-REFERENCE.md).
- * 
- * SPECIFICATION:
- * - Module: M19 Performance & Appraisal (BUILD-GUIDE Section 22 · Row 19.7)
+ * @description HR sign-off of a review: final rating, optional final score, approved raise and comments.
+ * Finalizing only records the approved raise; salary changes happen in the payroll module.
+ * Props: { isOpen, onClose, review }.
  */
 
 import React, { useState, useEffect } from 'react';
-import { X, Award, TrendingUp, FileCheck, Star, Loader2, ShieldCheck } from 'lucide-react';
-import { useFinalizeReviewMutation } from '../performanceApi.js';
+import { Award, FileCheck, Loader2, Info } from 'lucide-react';
 import { toast } from 'sonner';
+import { useFinalizeReviewMutation } from '../performanceApi.js';
+import { Dialog, Avatar, btn, inputCls, textareaCls, cardCls } from '../../../components/common/kit.jsx';
+import { RatingInput, fmtScore } from './reviewKit.jsx';
+
+function Fact({ label, value, hint }) {
+  return (
+    <div className={`${cardCls} p-3.5`}>
+      <p className="text-xs text-slate-500 dark:text-slate-400">{label}</p>
+      <p className="mt-1 text-xl font-bold tabular-nums text-slate-900 dark:text-white">{value}</p>
+      {hint && <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">{hint}</p>}
+    </div>
+  );
+}
 
 export const FinalizeReviewModal = ({ isOpen, onClose, review }) => {
   const [finalizeReview, { isLoading }] = useFinalizeReviewMutation();
+  const [finalRating, setFinalRating] = useState(null);
+  const [finalScore, setFinalScore] = useState('');
+  const [approved, setApproved] = useState('');
+  const [comments, setComments] = useState('');
 
-  const [finalRating, setFinalRating] = useState(4);
-  const [approvedIncrementPercent, setApprovedIncrementPercent] = useState(5);
-  const [finalComments, setFinalComments] = useState('');
+  const mgrScore = review?.managerReview?.calculatedScore;
+  const recommended = review?.managerReview?.recommendedIncrementPercent;
 
   useEffect(() => {
-    if (review && isOpen) {
-      setFinalRating(
-        review.finalAppraisal?.finalRating ||
-          (review.managerReview?.calculatedScore
-            ? Math.round(review.managerReview.calculatedScore)
-            : 4)
-      );
-      setApprovedIncrementPercent(
-        review.finalAppraisal?.approvedIncrementPercent ??
-          (review.managerReview?.recommendedIncrementPercent ?? 5)
-      );
-      setFinalComments(review.finalAppraisal?.finalComments || '');
-    }
-  }, [review, isOpen]);
+    if (!review || !isOpen) return;
+    const fa = review.finalAppraisal || {};
+    setFinalRating(fa.finalRating || (mgrScore != null ? Math.min(5, Math.max(1, Math.round(mgrScore))) : null));
+    const s = fa.finalScore ?? mgrScore;
+    setFinalScore(s != null ? String(s) : '');
+    setApproved(String(fa.approvedIncrementPercent ?? recommended ?? 0));
+    setComments(fa.finalComments || '');
+  }, [review, isOpen, mgrScore, recommended]);
 
-  if (!isOpen || !review) return null;
-
+  if (!review) return null;
   const emp = review.employeeId;
   const selfScore = review.selfReview?.calculatedScore;
-  const mgrScore = review.managerReview?.calculatedScore;
+  const peers = (review.peerFeedbacks || []).filter((p) => p.submitted && p.rating != null);
+  const peerAvg = peers.length ? peers.reduce((s, p) => s + p.rating, 0) / peers.length : null;
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
+  const approvedNum = Number(approved);
+  const approvedValid = approved !== '' && approvedNum >= 0 && approvedNum <= 100;
+  const scoreNum = Number(finalScore);
+  const scoreValid = finalScore === '' || (scoreNum >= 1 && scoreNum <= 5);
+  const canSubmit = finalRating != null && approvedValid && scoreValid;
+  const diff = recommended != null && approvedValid ? approvedNum - recommended : null;
 
+  const handleSubmit = async () => {
+    if (!canSubmit) return;
     try {
       await finalizeReview({
         id: review._id,
-        finalRating: Number(finalRating),
-        finalScore: review.managerReview?.calculatedScore || Number(finalRating),
-        approvedIncrementPercent: Number(approvedIncrementPercent) || 0,
-        finalComments
+        finalRating,
+        ...(finalScore !== '' ? { finalScore: scoreNum } : {}),
+        approvedIncrementPercent: approvedNum,
+        finalComments: comments
       }).unwrap();
-
-      toast.success(
-        `Appraisal finalized! Approved ${approvedIncrementPercent}% salary increment linked to Module M9 (Payroll).`
-      );
+      toast.success(`Review finalized for ${emp?.name || 'employee'}. Approved raise of ${approvedNum}% recorded for payroll.`);
       onClose();
     } catch (err) {
-      toast.error(err?.data?.message || 'Failed to finalize appraisal');
+      toast.error(err?.data?.message || 'Could not finalize the review');
     }
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/15 backdrop-blur-xs overflow-y-auto animate-in fade-in duration-150">
-      <div
-        className="relative w-full max-w-xl rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden my-8 animate-in zoom-in-95 duration-150"
-        role="dialog"
-        aria-modal="true"
-      >
-        {/* Header */}
-        <div className="flex items-start justify-between border-b border-slate-200 dark:border-slate-800 p-6 bg-slate-50/50 dark:bg-slate-800/40">
-          <div className="flex items-start gap-3.5">
-            <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200/80 dark:border-emerald-800 text-emerald-700 dark:text-emerald-400 shrink-0">
-              <Award className="h-6 w-6" />
-            </div>
-            <div>
-              <h2 className="text-xl font-bold text-slate-900 dark:text-white leading-tight">
-                Executive Appraisal Finalization
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                Final executive sign-off for <strong className="text-slate-800 dark:text-slate-200">{emp?.firstName} {emp?.lastName}</strong> ({emp?.employeeCode})
-              </p>
-            </div>
-          </div>
-
-          <button
-            onClick={onClose}
-            disabled={isLoading}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors disabled:opacity-50"
-            aria-label="Close"
-          >
-            <X className="h-5 w-5" />
+    <Dialog
+      open={isOpen}
+      onClose={onClose}
+      busy={isLoading}
+      icon={Award}
+      width="max-w-4xl"
+      height="h-[85vh]"
+      title={`Finalize review · ${emp?.name || 'Employee'}`}
+      subtitle={`${emp?.employeeCode || ''} · ${review.designationId?.title || 'No designation'} · ${review.cycleId?.title || ''}`}
+      footer={
+        <>
+          <button type="button" onClick={onClose} disabled={isLoading} className={btn.quiet}>Cancel</button>
+          <button type="button" onClick={handleSubmit} disabled={isLoading || !canSubmit} className={btn.primary}>
+            {isLoading ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <FileCheck className="h-4 w-4" aria-hidden="true" />}
+            Finalize review
           </button>
+        </>
+      }
+    >
+      <div className="space-y-6">
+        <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 dark:border-amber-500/30 dark:bg-amber-500/10">
+          <Info className="mt-0.5 h-5 w-5 shrink-0 text-amber-600 dark:text-amber-300" aria-hidden="true" />
+          <p className="text-sm font-medium text-amber-900 dark:text-amber-100">
+            This records the approved raise. HR applies it in the payroll module — salary is not changed here.
+          </p>
         </div>
 
-        {/* Evaluation Summary Overview */}
-        <div className="p-5 bg-slate-50/70 dark:bg-slate-800/40 border-b border-slate-200 dark:border-slate-800 text-xs space-y-2.5">
-          <div className="grid grid-cols-2 gap-3">
-            <div className="bg-white dark:bg-slate-800 p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 flex justify-between items-center">
-              <span className="text-slate-500">Staff Self-Score:</span>
-              <span className="font-mono font-bold text-sky-600">
-                {selfScore !== undefined ? `${selfScore} / 5` : 'Pending'}
-              </span>
-            </div>
-
-            <div className="bg-white dark:bg-slate-800 p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 flex justify-between items-center">
-              <span className="text-slate-500">Manager Evaluation:</span>
-              <span className="font-mono font-bold text-amber-600">
-                {mgrScore !== undefined ? `${mgrScore} / 5` : 'Pending'}
-              </span>
-            </div>
+        <div className="flex items-center gap-3">
+          <Avatar name={emp?.name} src={emp?.avatar} />
+          <div>
+            <p className="text-sm font-semibold text-slate-900 dark:text-white">{emp?.name}</p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">{review.departmentId?.name || 'No department'} · manager {review.managerId?.name || 'not set'}</p>
           </div>
-
-          {review.managerReview?.recommendedIncrementPercent !== undefined && (
-            <div className="p-2.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 flex items-center justify-between">
-              <span className="text-emerald-800 dark:text-emerald-300 font-medium">
-                Manager Recommendation:
-              </span>
-              <span className="font-mono font-bold text-emerald-700 dark:text-emerald-300">
-                +{review.managerReview.recommendedIncrementPercent}% Salary Increment
-              </span>
-            </div>
-          )}
-
-          {review.managerReview?.recommendationNotes && (
-            <p className="text-[11px] text-slate-500 italic px-1">
-              Note: "{review.managerReview.recommendationNotes}"
-            </p>
-          )}
         </div>
 
-        {/* Form Body */}
-        <form onSubmit={handleSubmit} className="p-6 space-y-5">
-          {/* Official Final Rating */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">
-              Approved Official Performance Rating (1 to 5 Stars) <span className="text-rose-500">*</span>
-            </label>
-            <div className="flex items-center gap-2">
-              {[1, 2, 3, 4, 5].map((val) => (
-                <button
-                  key={val}
-                  type="button"
-                  onClick={() => setFinalRating(val)}
-                  className={`flex-1 py-2 rounded-xl text-xs font-bold font-mono transition-all flex items-center justify-center gap-1 border ${
-                    finalRating === val
-                      ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm shadow-emerald-600/20'
-                      : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
-                  }`}
-                >
-                  <Star className={`h-3.5 w-3.5 ${finalRating === val ? 'fill-white' : 'text-slate-400'}`} />
-                  {val}
-                </button>
-              ))}
-            </div>
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <Fact label="Self score" value={`${fmtScore(selfScore)} / 5`} hint="Employee's own weighted score" />
+          <Fact label="Manager score" value={`${fmtScore(mgrScore)} / 5`} hint="Manager's weighted score" />
+          <Fact label="Recommended raise" value={recommended != null ? `${recommended}%` : '—'} hint="From the manager" />
+          <Fact label="Peer average" value={peerAvg != null ? `${peerAvg.toFixed(2)} / 5` : '—'} hint={`${peers.length} of ${review.peerFeedbacks?.length || 0} peers answered`} />
+        </div>
+
+        {review.managerReview?.recommendationNotes && (
+          <p className="rounded-lg bg-slate-50 p-3 text-sm text-slate-700 dark:bg-[#0A110D] dark:text-slate-200">
+            <span className="font-semibold">Manager's note: </span>{review.managerReview.recommendationNotes}
+          </p>
+        )}
+
+        <section className="space-y-2">
+          <span className="block text-xs font-semibold text-slate-700 dark:text-slate-200">Final rating <span className="text-rose-600 dark:text-rose-400">*</span></span>
+          <RatingInput label="Final rating" value={finalRating} onChange={setFinalRating} />
+          <p className="text-xs text-slate-500 dark:text-slate-400">Suggested from the manager score, rounded. Change it if HR decides otherwise.</p>
+        </section>
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="space-y-1">
+            <label htmlFor="fr-score" className="block text-xs font-semibold text-slate-700 dark:text-slate-200">Final score <span className="font-normal text-slate-400">(optional, 1–5)</span></label>
+            <input id="fr-score" type="number" min="1" max="5" step="0.01" value={finalScore} onChange={(e) => setFinalScore(e.target.value)} className={inputCls} aria-invalid={!scoreValid} />
+            {!scoreValid && <p className="text-xs text-rose-600 dark:text-rose-400" role="alert">Use a number from 1 to 5, or leave it empty.</p>}
           </div>
-
-          {/* Approved Increment & Module M9 Linkage */}
-          <div className="p-4 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/50 dark:bg-emerald-950/20 space-y-3">
-            <div className="flex items-center justify-between">
-              <label className="text-xs font-bold text-emerald-900 dark:text-emerald-300 flex items-center gap-1.5">
-                <TrendingUp className="h-4 w-4 text-emerald-600" />
-                Approved Salary Increment Percentage (%)
-              </label>
-              <div className="relative w-28">
-                <input
-                  type="number"
-                  min="0"
-                  max="100"
-                  step="0.5"
-                  required
-                  value={approvedIncrementPercent}
-                  onChange={(e) => setApprovedIncrementPercent(e.target.value)}
-                  className="w-full px-3 py-1.5 text-xs font-mono font-bold rounded-lg border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 text-right pr-7"
-                />
-                <span className="absolute right-2.5 top-1.5 text-xs text-slate-400 font-bold pointer-events-none">
-                  %
-                </span>
-              </div>
-            </div>
-
-            <div className="flex items-start gap-2 text-[11px] text-emerald-800 dark:text-emerald-300 bg-white dark:bg-slate-900/60 p-2.5 rounded-lg border border-emerald-100 dark:border-emerald-800/80">
-              <ShieldCheck className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />
-              <span>
-                <strong>Automated Payroll Link (Module M9):</strong> If approved increment &gt; 0%, the domain service will automatically supersede the employee's current salary structure and instantiate an updated active structure with scaled basic & allowances.
-              </span>
-            </div>
+          <div className="space-y-1">
+            <label htmlFor="fr-inc" className="block text-xs font-semibold text-slate-700 dark:text-slate-200">Approved increment (%)</label>
+            <input id="fr-inc" type="number" min="0" max="100" step="0.5" value={approved} onChange={(e) => setApproved(e.target.value)} className={inputCls} aria-invalid={!approvedValid} />
+            {!approvedValid ? (
+              <p className="text-xs text-rose-600 dark:text-rose-400" role="alert">Enter a number from 0 to 100.</p>
+            ) : (
+              diff != null && (
+                <p className="text-xs text-slate-600 dark:text-slate-300">
+                  {diff === 0 ? 'Same as the manager recommended.' : `${Math.abs(diff)} point${Math.abs(diff) === 1 ? '' : 's'} ${diff > 0 ? 'above' : 'below'} the ${recommended}% recommended.`}
+                </p>
+              )
+            )}
           </div>
+        </div>
 
-          {/* Executive Remarks */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-              Executive Review Comments & Feedback
-            </label>
-            <textarea
-              rows={3}
-              placeholder="Official comments accompanying this final appraisal determination..."
-              value={finalComments}
-              onChange={(e) => setFinalComments(e.target.value)}
-              className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
-            />
-          </div>
-
-          {/* Footer Actions */}
-          <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-200 dark:border-slate-800">
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={isLoading}
-              className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors disabled:opacity-50"
-            >
-              Cancel
-            </button>
-
-            <button
-              type="submit"
-              disabled={isLoading}
-              className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-all shadow-sm shadow-emerald-600/20 disabled:opacity-50"
-            >
-              {isLoading ? (
-                <>
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  Finalizing Appraisal...
-                </>
-              ) : (
-                <>
-                  <FileCheck className="h-3.5 w-3.5" />
-                  Approve & Finalize Review
-                </>
-              )}
-            </button>
-          </div>
-        </form>
+        <div className="space-y-1">
+          <label htmlFor="fr-comments" className="block text-xs font-semibold text-slate-700 dark:text-slate-200">Comments <span className="font-normal text-slate-400">(optional)</span></label>
+          <textarea id="fr-comments" rows={4} maxLength={2000} value={comments} onChange={(e) => setComments(e.target.value)} className={textareaCls} placeholder="Shown to the employee with the final rating" />
+        </div>
       </div>
-    </div>
+    </Dialog>
   );
 };

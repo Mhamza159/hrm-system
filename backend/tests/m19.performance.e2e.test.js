@@ -158,7 +158,7 @@ describe('Module M19 — Performance & Appraisal E2E Test Suite', () => {
       employeeCode: 'EMP-DEV-01',
       departmentId: engineeringDept._id,
       designationId: devDesignation._id,
-      reportingTo: deptManagerEmp._id,
+      managerId: deptManagerEmp._id,
       status: 'Active',
       joinDate: new Date('2023-01-15')
     });
@@ -349,7 +349,8 @@ describe('Module M19 — Performance & Appraisal E2E Test Suite', () => {
           startDate: new Date(Date.now() - 30 * 86400000).toISOString().split('T')[0],
           endDate: new Date(Date.now() + 60 * 86400000).toISOString().split('T')[0],
           selfReviewDeadline: new Date(Date.now() + 15 * 86400000).toISOString().split('T')[0],
-          managerReviewDeadline: new Date(Date.now() + 30 * 86400000).toISOString().split('T')[0]
+          managerReviewDeadline: new Date(Date.now() + 30 * 86400000).toISOString().split('T')[0],
+          launchNow: true
         });
 
       expect(res.status).toBe(201);
@@ -638,7 +639,7 @@ describe('Module M19 — Performance & Appraisal E2E Test Suite', () => {
       expect(res.status).toBe(403);
     });
 
-    it('19.7-2: Super Admin finalizes appraisal with approved 12% increment and creates M9 draft salary revision', async () => {
+    it('19.7-2: Super Admin finalizes appraisal with approved 12% increment recorded (salary left to payroll)', async () => {
       const res = await request(app)
         .patch(`/api/v1/performance/reviews/${activeEmployeeReviewId}/finalize`)
         .set('Authorization', `Bearer ${superAdminToken}`)
@@ -655,16 +656,16 @@ describe('Module M19 — Performance & Appraisal E2E Test Suite', () => {
       expect(res.body.data.finalAppraisal.finalRating).toBe(5);
       expect(res.body.data.finalAppraisal.approvedIncrementPercent).toBe(12);
 
-      // Verify that M9 Payroll active SalaryStructure was updated with 12% increase
+      // Finalize only records the approved %; HR applies the raise in payroll,
+      // so the active salary structure must be untouched.
       const activeStructure = await SalaryStructure.findOne({
         employeeId: employeeEmp._id,
         status: 'active'
       });
 
       expect(activeStructure).toBeTruthy();
-      // Original basic: 10,000,000 paisa * 1.12 = 11,200,000 paisa
-      expect(activeStructure.basicSalary).toBe(11200000);
-      expect(activeStructure.revisionReason).toMatch(/Performance Appraisal/);
+      expect(activeStructure.basicSalary).toBe(10000000);
+      expect(await SalaryStructure.countDocuments({ employeeId: employeeEmp._id })).toBe(1);
     });
   });
 

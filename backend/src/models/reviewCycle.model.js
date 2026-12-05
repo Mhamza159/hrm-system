@@ -54,8 +54,13 @@ const ReviewCycleSchema = new mongoose.Schema(
     status: {
       type: String,
       enum: ['Draft', 'Active', 'Closed'],
-      default: 'Active'
+      default: 'Draft'
     },
+    // Empty = every department
+    departmentIds: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Department' }],
+    description: { type: String, trim: true, maxlength: 1000, default: '' },
+    launchedAt: { type: Date, default: null },
+    closedAt: { type: Date, default: null },
     totalReviewsCount: {
       type: Number,
       default: 0

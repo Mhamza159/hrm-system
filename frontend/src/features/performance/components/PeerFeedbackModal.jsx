@@ -1,142 +1,145 @@
 /**
  * @file PeerFeedbackModal.jsx
- * @description Modal for requesting 360-degree peer feedback and inviting colleagues.
- * Adheres strictly to Forest & Emerald design system (DESIGN.md & UI-REFERENCE.md).
- * 
- * SPECIFICATION:
- * - Module: M19 Performance & Appraisal (BUILD-GUIDE Section 22 · Row 19.6)
+ * @description Ask colleagues for 360 feedback on one review. Search runs on the server; the subject
+ * and peers already asked are left out; a review takes at most 5 peers.
+ * Props: { isOpen, onClose, reviewId, review? } (the review is re-read by id so the list stays fresh).
  */
 
-import React, { useState } from 'react';
-import { X, Users, ShieldCheck, Send, Loader2 } from 'lucide-react';
-import { useRequestPeerFeedbackMutation } from '../performanceApi.js';
-import { useGetEmployeesQuery } from '../../employees/employeesApi.js';
+import React, { useState, useEffect } from 'react';
+import { Users, Search, Send, Loader2, ShieldCheck, CheckCircle2, Clock } from 'lucide-react';
 import { toast } from 'sonner';
+import { useRequestPeerFeedbackMutation, useGetReviewByIdQuery } from '../performanceApi.js';
+import { useGetEmployeesQuery } from '../../employees/employeesApi.js';
+import { Dialog, Avatar, btn, inputCls, cardCls } from '../../../components/common/kit.jsx';
+import { StatusPill, Meter, timeAgo } from '../../projects/components/reportKit.jsx';
+import { RatingStars } from './reviewKit.jsx';
 
-export const PeerFeedbackModal = ({ isOpen, onClose, reviewId }) => {
-  const [requestPeerFeedback, { isLoading }] = useRequestPeerFeedbackMutation();
-  const { data: empData } = useGetEmployeesQuery({ limit: 100 });
-  const employees = empData?.data?.items || (Array.isArray(empData?.data) ? empData?.data : []);
+const MAX_PEERS = 5;
+const idOf = (v) => String(v?._id || v || '');
 
-  const [selectedPeer, setSelectedPeer] = useState('');
+export const PeerFeedbackModal = ({ isOpen, onClose, reviewId, review: reviewProp }) => {
+  const [requestPeerFeedback] = useRequestPeerFeedbackMutation();
+  const [pendingId, setPendingId] = useState(null);
+  const [term, setTerm] = useState('');
+  const [search, setSearch] = useState('');
 
-  if (!isOpen) return null;
+  const { data: fresh } = useGetReviewByIdQuery(reviewId, { skip: !isOpen || !reviewId });
+  const review = fresh?.data || reviewProp;
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    if (!selectedPeer) {
-      toast.error('Please select an active colleague to request peer review');
-      return;
-    }
+  useEffect(() => {
+    const t = setTimeout(() => setSearch(term.trim()), 300);
+    return () => clearTimeout(t);
+  }, [term]);
+  useEffect(() => {
+    if (!isOpen) setTerm('');
+  }, [isOpen]);
 
+  const peers = review?.peerFeedbacks || [];
+  const full = peers.length >= MAX_PEERS;
+  const { data: empData, isFetching } = useGetEmployeesQuery(
+    { search, limit: 10, status: '(Active|Probation|Notice)' },
+    { skip: !isOpen || search.length < 2 || full }
+  );
+  const taken = new Set([idOf(review?.employeeId), ...peers.map((p) => idOf(p.peerEmployeeId))]);
+  const results = (empData?.data?.items || []).filter((e) => !taken.has(String(e._id)));
+
+  const request = async (emp) => {
+    setPendingId(emp._id);
     try {
-      await requestPeerFeedback({
-        id: reviewId,
-        peerEmployeeId: selectedPeer
-      }).unwrap();
-      toast.success('360° peer feedback request sent successfully');
-      onClose();
+      await requestPeerFeedback({ id: reviewId, peerEmployeeId: emp._id }).unwrap();
+      toast.success(`Feedback requested from ${emp.name}`);
     } catch (err) {
-      toast.error(err?.data?.message || 'Failed to request peer feedback');
+      toast.error(err?.data?.message || 'Could not request peer feedback');
+    } finally {
+      setPendingId(null);
     }
   };
 
+  const answered = peers.filter((p) => p.submitted).length;
+
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/15 backdrop-blur-xs overflow-y-auto animate-in fade-in duration-150">
-      <div
-        className="relative w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden my-8 animate-in zoom-in-95 duration-150"
-        role="dialog"
-        aria-modal="true"
-      >
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 px-6 py-4 bg-slate-50/50 dark:bg-slate-800/40">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-400">
-              <Users className="h-5 w-5" />
-            </div>
-            <div>
-              <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                Request 360° Peer Feedback
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Invite a colleague to provide confidential performance input.
-              </p>
-            </div>
+    <Dialog
+      open={isOpen}
+      onClose={onClose}
+      icon={Users}
+      width="max-w-4xl"
+      height="h-[85vh]"
+      title="Request peer feedback"
+      subtitle={review?.employeeId?.name ? `For ${review.employeeId.name} · ${review.cycleId?.title || ''}` : 'Ask colleagues for 360 feedback'}
+      footer={<button type="button" onClick={onClose} className={btn.quiet}>Done</button>}
+    >
+      <div className="grid gap-6 lg:grid-cols-2">
+        <section className="space-y-3">
+          <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Find a colleague</h3>
+          <label htmlFor="peer-search" className="sr-only">Search employees by name or code</label>
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden="true" />
+            <input id="peer-search" value={term} onChange={(e) => setTerm(e.target.value)} disabled={full} placeholder="Type at least 2 letters of a name or code" className={`${inputCls} pl-9`} />
           </div>
-
-          <button
-            onClick={onClose}
-            disabled={isLoading}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors disabled:opacity-50"
-            aria-label="Close"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        {/* Form Body */}
-        <form onSubmit={handleSubmit} className="p-6 space-y-4">
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-              Select Colleague / Peer Reviewer <span className="text-rose-500">*</span>
-            </label>
-            <select
-              required
-              value={selectedPeer}
-              onChange={(e) => setSelectedPeer(e.target.value)}
-              className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
-            >
-              <option value="">Choose a team member...</option>
-              {employees.map((emp) => (
-                <option key={emp._id} value={emp._id}>
-                  {emp.firstName} {emp.lastName} ({emp.employeeCode} · {emp.designationId?.title || 'Staff'})
-                </option>
+          {full ? (
+            <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-500/10 dark:text-amber-200">
+              This review already has {MAX_PEERS} peers, the most allowed. Keeping the group small keeps answers useful and spares colleagues extra work.
+            </p>
+          ) : search.length < 2 ? (
+            <p className="text-sm text-slate-500 dark:text-slate-400">Search covers active employees you can see. The employee being reviewed and people already asked are hidden.</p>
+          ) : isFetching ? (
+            <p className="flex items-center gap-2 text-sm text-slate-500 dark:text-slate-400"><Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> Searching…</p>
+          ) : results.length === 0 ? (
+            <p className="text-sm text-slate-500 dark:text-slate-400">No one matches "{search}" who can still be asked.</p>
+          ) : (
+            <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200 dark:divide-[#1A3125] dark:border-[#1A3125]">
+              {results.map((e) => (
+                <li key={e._id} className="flex items-center gap-3 p-2.5 hover:bg-slate-50 dark:hover:bg-[#13221B]">
+                  <Avatar name={e.name} src={e.avatar} size="sm" />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium text-slate-900 dark:text-white">{e.name}</p>
+                    <p className="truncate text-xs text-slate-500 dark:text-slate-400">{e.employeeCode} · {e.designationId?.title || 'No designation'} · {e.departmentId?.name || 'No department'}</p>
+                  </div>
+                  <button type="button" onClick={() => request(e)} disabled={!!pendingId} className={btn.primary}>
+                    {pendingId === e._id ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Send className="h-4 w-4" aria-hidden="true" />}
+                    Request
+                  </button>
+                </li>
               ))}
-            </select>
+            </ul>
+          )}
+          <div className="flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50/60 p-3 text-xs text-slate-700 dark:border-[#00C471]/25 dark:bg-[#00C471]/5 dark:text-slate-200">
+            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#00a85a] dark:text-[#00C471]" aria-hidden="true" />
+            The employee sees the ratings and comments but never who wrote them. Managers and HR see names.
           </div>
+        </section>
 
-          {/* Confidentiality Notice */}
-          <div className="flex items-start gap-2.5 p-3 rounded-xl border border-emerald-200/80 dark:border-emerald-800/60 bg-emerald-50/40 dark:bg-emerald-950/20 text-xs text-emerald-900 dark:text-emerald-300">
-            <ShieldCheck className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />
-            <div>
-              <span className="font-semibold block mb-0.5">Confidentiality Guarantee:</span>
-              <span className="text-[11px] text-slate-600 dark:text-slate-400">
-                Peer reviews are masked for confidentiality. The employee will not see the reviewer's identity when viewing feedback.
-              </span>
-            </div>
+        <section className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Already asked</h3>
+            <span className="text-xs font-semibold tabular-nums text-slate-600 dark:text-slate-300">{peers.length} of {MAX_PEERS} · {answered} answered</span>
           </div>
-
-          {/* Footer Actions */}
-          <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100 dark:border-slate-800">
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={isLoading}
-              className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors disabled:opacity-50"
-            >
-              Cancel
-            </button>
-
-            <button
-              type="submit"
-              disabled={isLoading || !selectedPeer}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-all shadow-sm shadow-emerald-600/20 disabled:opacity-50"
-            >
-              {isLoading ? (
-                <>
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  Sending Request...
-                </>
-              ) : (
-                <>
-                  <Send className="h-3.5 w-3.5" />
-                  Send Peer Request
-                </>
-              )}
-            </button>
-          </div>
-        </form>
+          <Meter value={peers.length} max={MAX_PEERS} status={full ? 'warning' : 'good'} label="Peers requested" />
+          {peers.length === 0 ? (
+            <p className="text-sm text-slate-500 dark:text-slate-400">No one has been asked yet.</p>
+          ) : (
+            <ul className="space-y-2">
+              {peers.map((p) => (
+                <li key={p._id} className={`${cardCls} flex items-center gap-3 p-3`}>
+                  <Avatar name={p.peerEmployeeId?.name || 'Peer'} src={p.peerEmployeeId?.avatar} size="sm" />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium text-slate-900 dark:text-white">{p.peerEmployeeId?.name || 'Anonymous peer'}</p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">Asked {timeAgo(p.requestedAt)}{p.submitted && p.submittedAt ? ` · answered ${timeAgo(p.submittedAt)}` : ''}</p>
+                  </div>
+                  {p.submitted ? (
+                    <div className="flex flex-col items-end gap-1">
+                      <StatusPill status="good" icon={CheckCircle2}>Answered</StatusPill>
+                      <RatingStars value={p.rating} />
+                    </div>
+                  ) : (
+                    <StatusPill status="neutral" icon={Clock}>Waiting</StatusPill>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
       </div>
-    </div>
+    </Dialog>
   );
 };

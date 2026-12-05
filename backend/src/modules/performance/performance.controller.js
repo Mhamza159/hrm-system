@@ -92,8 +92,8 @@ export const deleteKpiTemplate = asyncHandler(async (req, res) => {
 // SLICE 2: REVIEW CYCLES CONTROLLER HANDLERS (19.2)
 // =========================================================================
 
-export const launchReviewCycle = asyncHandler(async (req, res) => {
-  const cycle = await performanceService.launchReviewCycle({
+export const createReviewCycle = asyncHandler(async (req, res) => {
+  const cycle = await performanceService.createReviewCycle({
     cycleData: req.body,
     user: req.user,
     ipAddress: req.ip,
@@ -104,7 +104,7 @@ export const launchReviewCycle = asyncHandler(async (req, res) => {
     success: true,
     statusCode: 201,
     data: cycle,
-    message: 'Review Cycle launched and employee reviews instantiated successfully.'
+    message: cycle.status === 'Active' ? 'Review cycle created and launched.' : 'Review cycle saved as draft.'
   });
 });
 
@@ -159,6 +159,7 @@ export const updateReviewGoals = asyncHandler(async (req, res) => {
     reviewId: req.params.id,
     goals: req.body.goals,
     user: req.user,
+    dataScope: req.permissionScope,
     ipAddress: req.ip,
     userAgent: req.get('user-agent')
   });
@@ -208,6 +209,7 @@ export const submitManagerReview = asyncHandler(async (req, res) => {
     recommendedIncrementPercent: req.body.recommendedIncrementPercent,
     recommendationNotes: req.body.recommendationNotes,
     user: req.user,
+    dataScope: req.permissionScope,
     ipAddress: req.ip,
     userAgent: req.get('user-agent')
   });
@@ -240,8 +242,47 @@ export const finalizeReview = asyncHandler(async (req, res) => {
     success: true,
     statusCode: 200,
     data: review,
-    message: 'Review finalized and compensation recommendations applied successfully.'
+    message: 'Review finalized. Any approved increment is applied by HR in payroll.'
   });
+});
+
+// =========================================================================
+// CYCLE LIFECYCLE, ANALYTICS, REMINDERS, PEER INBOX, TEMPLATE COVERAGE
+// =========================================================================
+
+const ctx = (req) => ({ user: req.user, ipAddress: req.ip, userAgent: req.get('user-agent') });
+const ok = (res, data, message, statusCode = 200) => res.status(statusCode).json({ success: true, statusCode, data, message });
+
+export const updateReviewCycle = asyncHandler(async (req, res) => {
+  ok(res, await performanceService.updateReviewCycle({ id: req.params.id, cycleData: req.body, ...ctx(req) }), 'Review cycle updated.');
+});
+
+export const deleteReviewCycle = asyncHandler(async (req, res) => {
+  ok(res, await performanceService.deleteReviewCycle({ id: req.params.id, ...ctx(req) }), 'Review cycle deleted.');
+});
+
+export const launchReviewCycle = asyncHandler(async (req, res) => {
+  ok(res, await performanceService.launchReviewCycle({ id: req.params.id, ...ctx(req) }), 'Review cycle launched and reviews created.');
+});
+
+export const remindCycle = asyncHandler(async (req, res) => {
+  ok(res, await performanceService.remindCycle({ id: req.params.id, ...ctx(req) }), 'Reminders sent.');
+});
+
+export const getCycleAnalytics = asyncHandler(async (req, res) => {
+  ok(res, await performanceService.getCycleAnalytics(req.params.id), 'Cycle analytics retrieved.');
+});
+
+export const getMyPeerRequests = asyncHandler(async (req, res) => {
+  ok(res, await performanceService.getMyPeerRequests({ user: req.user }), 'Peer feedback requests retrieved.');
+});
+
+export const getTemplateCoverage = asyncHandler(async (req, res) => {
+  ok(res, await performanceService.getTemplateCoverage(), 'Template coverage retrieved.');
+});
+
+export const duplicateKpiTemplate = asyncHandler(async (req, res) => {
+  ok(res, await performanceService.duplicateKpiTemplate({ id: req.params.id, ...ctx(req) }), 'KPI template duplicated.', 201);
 });
 
 // =========================================================================
@@ -268,6 +309,7 @@ export const requestPeerFeedback = asyncHandler(async (req, res) => {
     reviewId: req.params.id,
     peerEmployeeId: req.body.peerEmployeeId,
     user: req.user,
+    dataScope: req.permissionScope,
     ipAddress: req.ip,
     userAgent: req.get('user-agent')
   });

@@ -1,419 +1,488 @@
 /**
  * @file KpiTemplatesPage.jsx
- * @description Master KPI Templates management page for HR and Super Admin.
- * Strictly adheres to Forest & Emerald design system (DESIGN.md & UI-REFERENCE.md).
- * 
- * SPECIFICATION:
- * - Module: M19 Performance & Appraisal (BUILD-GUIDE Section 22 · Row 19.1)
+ * @description KPI templates: headline numbers, designation coverage (who gets KPIs at the next
+ * cycle launch) and the template list with view / edit / duplicate / activate / delete.
  */
 
-import React, { useState, useMemo } from 'react';
-import { Target, Plus, Search, Filter, Edit, Trash2, CheckCircle2, Layers, Eye, Percent, Check } from 'lucide-react';
-import { useGetKpiTemplatesQuery, useDeleteKpiTemplateMutation } from '../performanceApi.js';
+import React, { useEffect, useMemo, useState } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
+import { Target, Plus, Search, Eye, Pencil, Copy, Trash2, Power, CheckCircle2, Layers, Users, ListChecks, FileCheck2, AlertTriangle } from 'lucide-react';
+import { toast } from 'sonner';
+import {
+  useGetKpiTemplatesQuery,
+  useGetTemplateCoverageQuery,
+  useDeleteKpiTemplateMutation,
+  useDuplicateKpiTemplateMutation,
+  useUpdateKpiTemplateMutation
+} from '../performanceApi.js';
 import { useGetDesignationsQuery } from '../../departments/departmentsApi.js';
 import { KpiTemplateModal } from '../components/KpiTemplateModal.jsx';
 import { KpiTemplateDetailModal } from '../components/KpiTemplateDetailModal.jsx';
-import { ConfirmModal } from '../components/ConfirmModal.jsx';
 import { Can } from '../../../components/common/Can.jsx';
 import { ScreenSkeleton } from '../../../components/common/ScreenSkeleton.jsx';
 import { RefreshButton } from '../../../components/common/RefreshButton.jsx';
-import { toast } from 'sonner';
+import { ConfirmDialog } from '../../../components/common/ConfirmDialog.jsx';
+import { btn, inputCls, cardCls } from '../../../components/common/kit.jsx';
+import { useSafeMotion, springs } from '../../../lib/motion.js';
+import { KpiGrid, KpiTile, ChartCard, Section, Explainer, StatusPill, RadialGauge, ChartEmpty, fmtPct, timeAgo } from '../../projects/components/reportKit.jsx';
+import { tintBtn } from '../../projects/components/projectParts.jsx';
+import { WeightBar, LayoutToggle } from '../components/templateKit.jsx';
+
+const COVERAGE_FILTERS = [
+  ['all', 'All'],
+  ['covered', 'Covered'],
+  ['missing', 'Missing']
+];
+
+const chipCls = (on) =>
+  `cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00C471]/50 ${
+    on ? 'bg-[#00C471] text-white shadow-sm' : 'text-slate-600 hover:bg-white hover:text-[#049856] dark:text-slate-300 dark:hover:bg-[#111D17] dark:hover:text-emerald-300'
+  }`;
+
+const iconBtn = 'grid h-8 w-8 cursor-pointer place-items-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00C471]/40 dark:text-slate-400 dark:hover:bg-[#13221B] dark:hover:text-white';
 
 export const KpiTemplatesPage = () => {
+  const enter = useSafeMotion();
+  const reduce = useReducedMotion();
   const [search, setSearch] = useState('');
+  const [debounced, setDebounced] = useState('');
   const [selectedDesignation, setSelectedDesignation] = useState('');
   const [statusFilter, setStatusFilter] = useState('all'); // 'all' | 'active' | 'inactive'
+  const [layout, setLayout] = useState('cards');
+  const [coverageFilter, setCoverageFilter] = useState('all');
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingTemplate, setEditingTemplate] = useState(null);
+  const [prefillDesignation, setPrefillDesignation] = useState('');
   const [detailTemplate, setDetailTemplate] = useState(null);
-  const [deleteConfirm, setDeleteConfirm] = useState({ isOpen: false, id: null, name: '' });
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [busyId, setBusyId] = useState(null);
 
-  const { data: templatesData, isLoading, isFetching, refetch } = useGetKpiTemplatesQuery({
-    search: search.trim() ? search.trim() : undefined,
-    designationId: selectedDesignation ? selectedDesignation : undefined,
+  useEffect(() => {
+    const t = setTimeout(() => setDebounced(search.trim()), 250);
+    return () => clearTimeout(t);
+  }, [search]);
+
+  // Unfiltered list feeds the headline numbers; the filtered one feeds the list
+  const all = useGetKpiTemplatesQuery({});
+  const list = useGetKpiTemplatesQuery({
+    search: debounced || undefined,
+    designationId: selectedDesignation || undefined,
     isActive: statusFilter === 'all' ? undefined : statusFilter === 'active'
   });
-  const templates = templatesData?.data || [];
-
+  const coverage = useGetTemplateCoverageQuery();
   const { data: desigData } = useGetDesignationsQuery();
   const designations = desigData?.data || [];
 
   const [deleteTemplate, { isLoading: isDeleting }] = useDeleteKpiTemplateMutation();
+  const [duplicateTemplate] = useDuplicateKpiTemplateMutation();
+  const [updateTemplate] = useUpdateKpiTemplateMutation();
 
-  // Metrics summary
+  const allTemplates = useMemo(() => all.data?.data || [], [all.data]);
+  const templates = list.data?.data || [];
+  const cov = coverage.data?.data;
+
   const stats = useMemo(() => {
-    const total = templates.length;
-    const active = templates.filter((t) => t.isActive).length;
-    const designationsSet = new Set(templates.map((t) => t.designationId?._id || t.designationId).filter(Boolean));
-    const totalMetrics = templates.reduce((acc, t) => acc + (t.kpis?.length || 0), 0);
+    const total = allTemplates.length;
+    const kpiTotal = allTemplates.reduce((s, t) => s + (t.kpis?.length || 0), 0);
+    return {
+      total,
+      active: allTemplates.filter((t) => t.isActive).length,
+      avgKpis: total ? kpiTotal / total : 0,
+      usage: allTemplates.reduce((s, t) => s + (t.usageCount || 0), 0)
+    };
+  }, [allTemplates]);
 
-    return { total, active, designationsCount: designationsSet.size, totalMetrics };
-  }, [templates]);
+  const coverageRows = useMemo(() => {
+    const rows = [...(cov?.rows || [])].sort((a, b) => Number(Boolean(a.template)) - Number(Boolean(b.template)) || b.employeeCount - a.employeeCount);
+    if (coverageFilter === 'covered') return rows.filter((r) => r.template);
+    if (coverageFilter === 'missing') return rows.filter((r) => !r.template);
+    return rows;
+  }, [cov, coverageFilter]);
 
-  if (isLoading && !templatesData) {
+  if (all.isLoading && !all.data) {
     return (
-      <div className="p-6 max-w-7xl mx-auto space-y-6">
+      <div className="mx-auto max-w-7xl space-y-6 p-6">
         <ScreenSkeleton variant="cards" />
       </div>
     );
   }
 
-  const handleOpenCreate = () => {
+  const refetchAll = () => {
+    all.refetch();
+    list.refetch();
+    coverage.refetch();
+  };
+
+  const openCreate = (designationId = '') => {
     setEditingTemplate(null);
+    setPrefillDesignation(designationId);
+    setIsModalOpen(true);
+  };
+  const openEdit = (tpl) => {
+    setEditingTemplate(tpl);
+    setPrefillDesignation('');
     setIsModalOpen(true);
   };
 
-  const handleOpenEdit = (template) => {
-    setEditingTemplate(template);
-    setIsModalOpen(true);
+  const run = async (tpl, fn, ok) => {
+    setBusyId(tpl._id);
+    try {
+      await fn().unwrap();
+      toast.success(ok);
+    } catch (err) {
+      toast.error(err?.data?.message || 'Something went wrong. Try again.');
+    } finally {
+      setBusyId(null);
+    }
   };
-
-  const handleOpenDetail = (template) => {
-    setDetailTemplate(template);
-  };
-
-  const handleDeletePrompt = (template) => {
-    setDeleteConfirm({
-      isOpen: true,
-      id: template._id,
-      name: template.name
-    });
-  };
+  const handleDuplicate = (tpl) => run(tpl, () => duplicateTemplate(tpl._id), 'Copy created as inactive');
+  const handleToggle = (tpl) =>
+    run(tpl, () => updateTemplate({ id: tpl._id, isActive: !tpl.isActive }), tpl.isActive ? `"${tpl.name}" deactivated` : `"${tpl.name}" activated`);
 
   const handleConfirmDelete = async () => {
-    if (!deleteConfirm.id) return;
+    if (!deleteTarget) return;
     try {
-      await deleteTemplate(deleteConfirm.id).unwrap();
-      toast.success(`KPI Template "${deleteConfirm.name}" deleted successfully`);
-      setDeleteConfirm({ isOpen: false, id: null, name: '' });
+      await deleteTemplate(deleteTarget._id).unwrap();
+      toast.success(`Template "${deleteTarget.name}" deleted`);
+      setDeleteTarget(null);
     } catch (err) {
-      toast.error(err?.data?.message || 'Failed to delete template');
+      toast.error(err?.data?.message || 'Could not delete the template');
     }
   };
 
+  const filtersOn = search || selectedDesignation || statusFilter !== 'all';
+  const empCovPct = cov?.employeesTotal ? (cov.employeesCovered / cov.employeesTotal) * 100 : null;
+  const missingEmployees = cov ? cov.employeesTotal - cov.employeesCovered : 0;
+  const desigStatus = !cov ? undefined : cov.coveredDesignations === cov.totalDesignations ? 'good' : 'warning';
+
+  const actions = (tpl) => (
+    <div className="flex items-center gap-0.5">
+      <button type="button" onClick={() => setDetailTemplate(tpl)} className={iconBtn} aria-label={`View ${tpl.name}`} title="View">
+        <Eye className="h-4 w-4" />
+      </button>
+      <Can perform="performance.template.manage">
+        <button type="button" onClick={() => openEdit(tpl)} className={iconBtn} aria-label={`Edit ${tpl.name}`} title="Edit">
+          <Pencil className="h-4 w-4" />
+        </button>
+        <button type="button" onClick={() => handleDuplicate(tpl)} disabled={busyId === tpl._id} className={iconBtn} aria-label={`Duplicate ${tpl.name}`} title="Duplicate">
+          <Copy className="h-4 w-4" />
+        </button>
+        <button type="button" onClick={() => handleToggle(tpl)} disabled={busyId === tpl._id} className={iconBtn} aria-label={tpl.isActive ? `Deactivate ${tpl.name}` : `Activate ${tpl.name}`} title={tpl.isActive ? 'Deactivate' : 'Activate'}>
+          <Power className="h-4 w-4" />
+        </button>
+        <button type="button" onClick={() => setDeleteTarget(tpl)} className={`${iconBtn} hover:text-rose-600 dark:hover:text-rose-400`} aria-label={`Delete ${tpl.name}`} title="Delete">
+          <Trash2 className="h-4 w-4" />
+        </button>
+      </Can>
+    </div>
+  );
+
+  const desigLabel = (tpl) => (
+    <>
+      {tpl.designationId?.title || 'No designation'}
+      {tpl.designationId?.departmentId?.name ? <span className="text-slate-400 dark:text-slate-500"> · {tpl.designationId.departmentId.name}</span> : null}
+    </>
+  );
+
   return (
-    <div className="p-6 max-w-7xl mx-auto space-y-6 animate-in fade-in duration-150">
-      {/* Top Banner */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+    <motion.div className="mx-auto max-w-7xl space-y-6 p-6" initial={enter.initial} animate={enter.animate} transition={enter.transition}>
+      <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200/80 dark:border-emerald-800 text-emerald-700 dark:text-emerald-400">
-              <Target className="h-6 w-6" />
-            </div>
-            <div>
-              <h1 className="text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
-                KPI Master Templates
-              </h1>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Standardize measurable indicators, performance rubrics, and 100% weightages across job designations.
-              </p>
-            </div>
-          </div>
+          <h1 className="flex items-center gap-2 text-xl font-bold tracking-tight text-slate-900 dark:text-white">
+            <Target className="h-5 w-5 text-[#00C471]" aria-hidden="true" /> KPI templates
+          </h1>
+          <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">The KPIs each designation is reviewed on, and how much each one counts.</p>
         </div>
-
-        <div className="flex items-center gap-2.5">
-          <RefreshButton onRefresh={refetch} isFetching={isFetching} />
-
+        <div className="flex items-center gap-2">
+          <RefreshButton onRefresh={refetchAll} isFetching={all.isFetching || list.isFetching || coverage.isFetching} />
           <Can perform="performance.template.manage">
-            <button
-              onClick={handleOpenCreate}
-              className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold transition-all shadow-sm shadow-emerald-600/20 active:scale-95"
-            >
-              <Plus className="h-4 w-4" /> New KPI Template
+            <button type="button" onClick={() => openCreate()} className={btn.primary}>
+              <Plus className="h-4 w-4" aria-hidden="true" /> New template
             </button>
           </Can>
         </div>
-      </div>
+      </header>
 
-      {/* KPI Summary Metric Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200/80 dark:border-slate-800 p-4 shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-              Total Rubrics
-            </span>
-            <span className="p-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400">
-              <Target className="h-4 w-4" />
-            </span>
-          </div>
-          <span className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-white mt-1.5 block">
-            {stats.total}
-          </span>
-          <span className="text-[11px] text-slate-400 mt-0.5 block">Configured templates</span>
-        </div>
+      <KpiGrid cols="sm:grid-cols-2 xl:grid-cols-3">
+        <KpiTile icon={Target} label="Templates" value={stats.total} hint="Every template, active or not." />
+        <KpiTile icon={CheckCircle2} label="Active templates" value={stats.active} hint="Only these are used when a cycle launches." />
+        <KpiTile
+          icon={Layers}
+          tone="blue"
+          label="Designations covered"
+          value={cov ? `${cov.coveredDesignations} of ${cov.totalDesignations}` : '—'}
+          status={desigStatus}
+          statusText={cov ? (desigStatus === 'good' ? 'All covered' : `${cov.totalDesignations - cov.coveredDesignations} without a template`) : undefined}
+          hint="Designations with at least one active template."
+        />
+        <KpiTile
+          icon={Users}
+          tone="violet"
+          label="Employees covered"
+          value={cov ? `${cov.employeesCovered.toLocaleString()} / ${cov.employeesTotal.toLocaleString()}` : '—'}
+          status={cov ? (missingEmployees === 0 ? 'good' : 'warning') : undefined}
+          statusText={cov ? (missingEmployees === 0 ? 'Everyone gets KPIs' : `${fmtPct(empCovPct)} covered`) : undefined}
+          hint="Employees whose designation has an active template."
+        />
+        <KpiTile icon={ListChecks} tone="amber" label="Average KPIs per template" value={stats.avgKpis} format={(v) => v.toFixed(1)} hint="How many things a typical review rates." />
+        <KpiTile icon={FileCheck2} tone="slate" label="Reviews created from templates" value={stats.usage} hint="Reviews that copied their KPIs from a template." />
+      </KpiGrid>
 
-        <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200/80 dark:border-slate-800 p-4 shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-              Active Templates
-            </span>
-            <span className="p-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400">
-              <CheckCircle2 className="h-4 w-4" />
-            </span>
-          </div>
-          <span className="text-2xl font-bold font-mono tabular-nums text-emerald-600 dark:text-emerald-400 mt-1.5 block">
-            {stats.active}
-          </span>
-          <span className="text-[11px] text-slate-400 mt-0.5 block">Ready for cycle launch</span>
-        </div>
+      <Explainer title="How KPI templates work">
+        <p>A template is the list of KPIs people in one designation are reviewed on, with a weight for each KPI that decides how much it counts toward the score.</p>
+        <p>The weights in a template must add up to exactly 100%.</p>
+        <p>When a review cycle launches, each employee gets the newest active template for their designation. Employees whose designation has no active template get a review with no KPIs.</p>
+        <p>Each review keeps its own copy of the KPIs, so editing or deleting a template does not change reviews that were already created.</p>
+      </Explainer>
 
-        <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200/80 dark:border-slate-800 p-4 shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-              Designations
-            </span>
-            <span className="p-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400">
-              <Layers className="h-4 w-4" />
-            </span>
-          </div>
-          <span className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-white mt-1.5 block">
-            {stats.designationsCount}
-          </span>
-          <span className="text-[11px] text-slate-400 mt-0.5 block">Job roles covered</span>
-        </div>
+      {/* Coverage */}
+      <Section title="Coverage" subtitle="Which designations will get KPIs at the next cycle launch.">
+        {coverage.isLoading ? (
+          <div className={`${cardCls} h-64 animate-pulse`} />
+        ) : coverage.error ? (
+          <div className={`${cardCls} p-6 text-sm text-slate-600 dark:text-slate-300`}>{coverage.error?.data?.message || 'Could not load coverage. Refresh to try again.'}</div>
+        ) : (
+          <div className="grid gap-4 lg:grid-cols-[300px_minmax(0,1fr)]">
+            <ChartCard title="Employees covered" subtitle="Share of employees whose designation has an active template.">
+              {cov?.employeesTotal ? (
+                <div className="space-y-2 pb-2">
+                  <RadialGauge value={empCovPct} label="Employees covered" bands={{ good: 100, warning: 80 }} caption={missingEmployees === 0 ? 'Everyone covered' : `${missingEmployees} without KPIs`} />
+                  <p className="px-2 text-center text-xs text-slate-500 dark:text-slate-400">
+                    {cov.employeesCovered.toLocaleString()} of {cov.employeesTotal.toLocaleString()} employees
+                  </p>
+                </div>
+              ) : (
+                <ChartEmpty>No employees are assigned to an active designation yet.</ChartEmpty>
+              )}
+            </ChartCard>
 
-        <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200/80 dark:border-slate-800 p-4 shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-              Total Metrics
-            </span>
-            <span className="p-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400">
-              <Percent className="h-4 w-4" />
-            </span>
-          </div>
-          <span className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-white mt-1.5 block">
-            {stats.totalMetrics}
-          </span>
-          <span className="text-[11px] text-slate-400 mt-0.5 block">KPI evaluation criteria</span>
-        </div>
-      </div>
-
-      {/* Filter & Control Bar */}
-      <div className="flex flex-col md:flex-row items-center gap-3 bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs">
-        <div className="relative flex-1 w-full">
-          <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-          <input
-            type="text"
-            placeholder="Search templates by title or criteria..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="w-full pl-9 pr-4 py-2 text-xs bg-slate-50/70 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
-          />
-        </div>
-
-        <div className="flex items-center gap-2 w-full md:w-auto flex-wrap sm:flex-nowrap">
-          <div className="flex items-center gap-1.5 w-full sm:w-auto">
-            <Filter className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-            <select
-              value={selectedDesignation}
-              onChange={(e) => setSelectedDesignation(e.target.value)}
-              className="w-full sm:w-52 py-2 px-3 text-xs bg-slate-50/70 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
+            <ChartCard
+              title="Designations"
+              subtitle="Missing designations are listed first."
+              bodyClass="pb-2"
+              actions={
+                <div className="flex gap-1 rounded-xl bg-slate-100 p-1 dark:bg-[#0A110D]" role="group" aria-label="Coverage filter">
+                  {COVERAGE_FILTERS.map(([k, l]) => (
+                    <button key={k} type="button" aria-pressed={coverageFilter === k} onClick={() => setCoverageFilter(k)} className={chipCls(coverageFilter === k)}>
+                      {l}
+                    </button>
+                  ))}
+                </div>
+              }
             >
-              <option value="">All Designations</option>
+              {coverageRows.length === 0 ? (
+                <ChartEmpty>{coverageFilter === 'missing' ? 'Every designation has an active template.' : 'No designations to show.'}</ChartEmpty>
+              ) : (
+                <div className="max-h-[360px] overflow-auto">
+                  <table className="w-full min-w-[640px] text-sm">
+                    <thead className="sticky top-0 bg-white dark:bg-[#111D17]">
+                      <tr className="border-b border-slate-100 text-left text-xs text-slate-500 dark:border-[#1A3125] dark:text-slate-400">
+                        <th className="px-5 py-2 font-medium">Designation</th>
+                        <th className="px-3 py-2 font-medium">Department</th>
+                        <th className="px-3 py-2 text-right font-medium">Employees</th>
+                        <th className="px-3 py-2 font-medium">Template used</th>
+                        <th className="px-5 py-2" aria-label="Actions" />
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {coverageRows.map((r) => (
+                        <tr key={r.designationId} className="border-b border-slate-100 last:border-0 hover:bg-slate-50 dark:border-[#1A3125] dark:hover:bg-[#13221B]">
+                          <td className="px-5 py-2.5 font-medium text-slate-900 dark:text-white">{r.title}</td>
+                          <td className="px-3 py-2.5 text-slate-600 dark:text-slate-300">{r.department || '—'}</td>
+                          <td className="px-3 py-2.5 text-right tabular-nums text-slate-900 dark:text-white">{r.employeeCount}</td>
+                          <td className="px-3 py-2.5">
+                            {r.template ? (
+                              <span className="text-slate-700 dark:text-slate-200">
+                                {r.template.name} <span className="text-xs text-slate-500 dark:text-slate-400">· {r.template.kpiCount} KPIs</span>
+                              </span>
+                            ) : (
+                              <span className="flex flex-col gap-1">
+                                <StatusPill status={r.employeeCount ? 'warning' : 'neutral'} icon={AlertTriangle}>
+                                  No template
+                                </StatusPill>
+                                {r.employeeCount > 0 && <span className="text-xs text-slate-500 dark:text-slate-400">These employees get a review with no KPIs</span>}
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-5 py-2.5 text-right">
+                            {!r.template && (
+                              <Can perform="performance.template.manage">
+                                <button type="button" onClick={() => openCreate(r.designationId)} className={tintBtn.emerald}>
+                                  <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Create template
+                                </button>
+                              </Can>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </ChartCard>
+          </div>
+        )}
+      </Section>
+
+      {/* Template list */}
+      <Section title="Templates" subtitle={`${templates.length} shown${filtersOn ? ' with the current filters' : ''}.`} actions={<LayoutToggle value={layout} onChange={setLayout} />}>
+        <div className={`${cardCls} flex flex-col gap-2 p-3 md:flex-row md:items-center`}>
+          <label className="relative flex-1">
+            <span className="sr-only">Search templates</span>
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden="true" />
+            <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search by template name" className={`${inputCls} pl-9`} />
+          </label>
+          <label className="md:w-56">
+            <span className="sr-only">Designation</span>
+            <select value={selectedDesignation} onChange={(e) => setSelectedDesignation(e.target.value)} className={inputCls}>
+              <option value="">All designations</option>
               {designations.map((d) => (
                 <option key={d._id} value={d._id}>
                   {d.title}
                 </option>
               ))}
             </select>
-          </div>
-
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="w-full sm:w-36 py-2 px-3 text-xs bg-slate-50/70 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
-          >
-            <option value="all">All Status</option>
-            <option value="active">Active Only</option>
-            <option value="inactive">Inactive Only</option>
-          </select>
-
-          {(search || selectedDesignation || statusFilter !== 'all') && (
+          </label>
+          <label className="md:w-40">
+            <span className="sr-only">Status</span>
+            <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className={inputCls}>
+              <option value="all">All statuses</option>
+              <option value="active">Active</option>
+              <option value="inactive">Inactive</option>
+            </select>
+          </label>
+          {filtersOn && (
             <button
+              type="button"
               onClick={() => {
                 setSearch('');
                 setSelectedDesignation('');
                 setStatusFilter('all');
               }}
-              className="px-2.5 py-1.5 text-xs text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 transition-colors shrink-0"
+              className={btn.ghost}
             >
               Clear
             </button>
           )}
         </div>
-      </div>
 
-      {/* Templates Content */}
-      {templates.length === 0 ? (
-        <div className="text-center py-16 bg-white dark:bg-slate-900 rounded-2xl border border-dashed border-slate-300 dark:border-slate-800 p-8">
-          <div className="h-12 w-12 rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-400 mx-auto flex items-center justify-center mb-3">
-            <Target className="h-6 w-6" />
+        {list.isLoading ? (
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {[0, 1, 2].map((i) => (
+              <div key={i} className={`${cardCls} h-56 animate-pulse`} />
+            ))}
           </div>
-          <h3 className="text-base font-bold text-slate-900 dark:text-white">
-            No KPI Templates Found
-          </h3>
-          <p className="text-xs text-slate-500 max-w-sm mx-auto mt-1 mb-5">
-            Create standard KPI rubrics to automatically instantiate measurable evaluation metrics when launching review cycles.
-          </p>
-          <Can perform="performance.template.manage">
-            <button
-              onClick={handleOpenCreate}
-              className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold transition-colors"
-            >
-              <Plus className="h-4 w-4" /> Create First KPI Template
-            </button>
-          </Can>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-          {templates.map((tpl) => {
-            const totalWeight = (tpl.kpis || []).reduce((acc, k) => acc + (k.weightage || 0), 0);
-            const is100 = totalWeight === 100;
-
-            return (
-              <div
-                key={tpl._id}
-                className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-xs hover:shadow-md hover:border-emerald-300 dark:hover:border-emerald-800/80 transition-all p-5 flex flex-col justify-between group"
-              >
-                <div>
-                  {/* Card Header */}
-                  <div className="flex items-start justify-between gap-2.5 mb-2.5">
-                    <div className="space-y-1">
-                      <h3
-                        onClick={() => handleOpenDetail(tpl)}
-                        className="font-bold text-slate-900 dark:text-white text-base leading-snug hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors cursor-pointer line-clamp-1"
-                        title={tpl.name}
-                      >
-                        {tpl.name}
-                      </h3>
-                      <div className="flex items-center gap-1.5 text-xs text-slate-500">
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-medium text-[11px]">
-                          <Layers className="h-3 w-3 text-emerald-600" />
-                          {tpl.designationId?.title || 'General'}
-                        </span>
-                      </div>
-                    </div>
-
-                    <span
-                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border shrink-0 ${
-                        tpl.isActive
-                          ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
-                          : 'bg-slate-100 dark:bg-slate-800 text-slate-500 border-slate-200 dark:border-slate-700'
-                      }`}
-                    >
-                      <span className={`h-1.5 w-1.5 rounded-full ${tpl.isActive ? 'bg-emerald-500' : 'bg-slate-400'}`} />
-                      {tpl.isActive ? 'Active' : 'Inactive'}
-                    </span>
-                  </div>
-
-                  {tpl.description && (
-                    <p className="text-xs text-slate-600 dark:text-slate-400 line-clamp-2 mb-4 leading-relaxed">
-                      {tpl.description}
-                    </p>
-                  )}
-
-                  {/* Metrics preview list */}
-                  <div className="space-y-2 border-t border-slate-100 dark:border-slate-800/80 pt-3 mb-4">
-                    <div className="flex items-center justify-between text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-1">
-                      <span>Key Criteria</span>
-                      <span className="font-mono">{tpl.kpis?.length || 0} Metrics</span>
-                    </div>
-
-                    {tpl.kpis?.slice(0, 3).map((k, i) => (
-                      <div
-                        key={i}
-                        className="flex items-center justify-between text-xs text-slate-700 dark:text-slate-300 bg-slate-50/60 dark:bg-slate-800/30 px-2.5 py-1.5 rounded-lg border border-slate-100 dark:border-slate-800/40"
-                      >
-                        <span className="truncate pr-2 text-[11px] font-medium">• {k.title}</span>
-                        <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400 text-[11px] shrink-0">
-                          {k.weightage}%
-                        </span>
-                      </div>
-                    ))}
-
-                    {tpl.kpis?.length > 3 && (
-                      <p className="text-[10px] text-slate-400 text-center italic">
-                        +{tpl.kpis.length - 3} more metric{tpl.kpis.length - 3 > 1 ? 's' : ''} in rubric
-                      </p>
-                    )}
-                  </div>
-                </div>
-
-                {/* Card Footer */}
-                <div className="border-t border-slate-100 dark:border-slate-800/80 pt-3 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
-                    <span
-                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono font-bold ${
-                        is100
-                          ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
-                          : 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300'
-                      }`}
-                    >
-                      <Check className="h-3 w-3" /> {totalWeight}%
-                    </span>
-                  </div>
-
-                  <div className="flex items-center gap-1">
-                    <button
-                      onClick={() => handleOpenDetail(tpl)}
-                      className="p-1.5 rounded-lg text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-                      title="View Details"
-                    >
-                      <Eye className="h-3.5 w-3.5" />
+        ) : list.error ? (
+          <div className={`${cardCls} p-6 text-sm text-slate-600 dark:text-slate-300`}>{list.error?.data?.message || 'Could not load templates. Refresh to try again.'}</div>
+        ) : templates.length === 0 ? (
+          <div className={`${cardCls} border-dashed p-10 text-center`}>
+            <Target className="mx-auto h-8 w-8 text-[#00C471]" aria-hidden="true" />
+            <h3 className="mt-2 text-base font-semibold text-slate-900 dark:text-white">{filtersOn ? 'No templates match these filters' : 'No KPI templates yet'}</h3>
+            <p className="mx-auto mt-1 max-w-md text-sm text-slate-500 dark:text-slate-400">
+              {filtersOn ? 'Try a different search or clear the filters.' : 'Create a template for each designation so people get KPIs when a review cycle launches.'}
+            </p>
+            {!filtersOn && (
+              <Can perform="performance.template.manage">
+                <button type="button" onClick={() => openCreate()} className={`${btn.primary} mt-4`}>
+                  <Plus className="h-4 w-4" aria-hidden="true" /> Create first template
+                </button>
+              </Can>
+            )}
+          </div>
+        ) : layout === 'cards' ? (
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {templates.map((tpl) => (
+              <motion.article key={tpl._id} whileHover={reduce ? undefined : { y: -2 }} transition={springs.snappy} className={`${cardCls} flex flex-col gap-4 p-5 transition-shadow hover:shadow-md`}>
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <button type="button" onClick={() => setDetailTemplate(tpl)} className="block max-w-full cursor-pointer truncate text-left text-base font-semibold text-slate-900 hover:text-[#049856] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00C471]/40 dark:text-white dark:hover:text-emerald-300" title={tpl.name}>
+                      {tpl.name}
                     </button>
-
-                    <Can perform="performance.template.manage">
-                      <button
-                        onClick={() => handleOpenEdit(tpl)}
-                        className="p-1.5 rounded-lg text-slate-500 hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition-colors"
-                        title="Edit Template"
-                      >
-                        <Edit className="h-3.5 w-3.5" />
-                      </button>
-
-                      <button
-                        onClick={() => handleDeletePrompt(tpl)}
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
-                        title="Delete Template"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </Can>
+                    <p className="mt-0.5 truncate text-xs text-slate-600 dark:text-slate-300">{desigLabel(tpl)}</p>
                   </div>
+                  <StatusPill status={tpl.isActive ? 'good' : 'neutral'}>{tpl.isActive ? 'Active' : 'Inactive'}</StatusPill>
                 </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
+                {tpl.description && <p className="line-clamp-2 text-xs leading-relaxed text-slate-600 dark:text-slate-400">{tpl.description}</p>}
+                <div className="space-y-2">
+                  <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                    {tpl.kpis?.length || 0} KPI{tpl.kpis?.length === 1 ? '' : 's'} · weight split
+                  </p>
+                  <WeightBar kpis={tpl.kpis} />
+                </div>
+                <div className="mt-auto flex items-center justify-between gap-2 border-t border-slate-100 pt-3 dark:border-[#1A3125]">
+                  <div className="min-w-0 text-xs text-slate-500 dark:text-slate-400">
+                    <p>
+                      Used in <span className="font-semibold tabular-nums text-slate-900 dark:text-white">{tpl.usageCount || 0}</span> review{tpl.usageCount === 1 ? '' : 's'}
+                    </p>
+                    <p className="truncate">
+                      {tpl.createdBy?.name || 'Unknown'} · {timeAgo(tpl.createdAt)}
+                    </p>
+                  </div>
+                  {actions(tpl)}
+                </div>
+              </motion.article>
+            ))}
+          </div>
+        ) : (
+          <div className={`${cardCls} overflow-x-auto`}>
+            <table className="w-full min-w-[900px] text-sm">
+              <thead>
+                <tr className="border-b border-slate-100 text-left text-xs text-slate-500 dark:border-[#1A3125] dark:text-slate-400">
+                  <th className="px-5 py-2.5 font-medium">Template</th>
+                  <th className="px-3 py-2.5 font-medium">Designation</th>
+                  <th className="px-3 py-2.5 font-medium">Status</th>
+                  <th className="px-3 py-2.5 text-right font-medium">KPIs</th>
+                  <th className="w-48 px-3 py-2.5 font-medium">Weight split</th>
+                  <th className="px-3 py-2.5 text-right font-medium">Reviews</th>
+                  <th className="px-3 py-2.5 font-medium">Created</th>
+                  <th className="px-5 py-2.5" aria-label="Actions" />
+                </tr>
+              </thead>
+              <tbody>
+                {templates.map((tpl) => (
+                  <tr key={tpl._id} className="border-b border-slate-100 last:border-0 hover:bg-slate-50 dark:border-[#1A3125] dark:hover:bg-[#13221B]">
+                    <td className="px-5 py-3 font-medium text-slate-900 dark:text-white">{tpl.name}</td>
+                    <td className="px-3 py-3 text-slate-700 dark:text-slate-300">{desigLabel(tpl)}</td>
+                    <td className="px-3 py-3">
+                      <StatusPill status={tpl.isActive ? 'good' : 'neutral'}>{tpl.isActive ? 'Active' : 'Inactive'}</StatusPill>
+                    </td>
+                    <td className="px-3 py-3 text-right tabular-nums text-slate-900 dark:text-white">{tpl.kpis?.length || 0}</td>
+                    <td className="px-3 py-3">
+                      <WeightBar kpis={tpl.kpis} legend={0} />
+                    </td>
+                    <td className="px-3 py-3 text-right tabular-nums text-slate-900 dark:text-white">{tpl.usageCount || 0}</td>
+                    <td className="px-3 py-3 text-xs text-slate-600 dark:text-slate-300">
+                      {tpl.createdBy?.name || 'Unknown'}
+                      <span className="block text-slate-500 dark:text-slate-400">{timeAgo(tpl.createdAt)}</span>
+                    </td>
+                    <td className="px-5 py-3">{actions(tpl)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Section>
 
-      {/* Detail Modal */}
-      <KpiTemplateDetailModal
-        isOpen={Boolean(detailTemplate)}
-        onClose={() => setDetailTemplate(null)}
-        template={detailTemplate}
-        onEdit={handleOpenEdit}
-      />
+      <KpiTemplateDetailModal isOpen={Boolean(detailTemplate)} onClose={() => setDetailTemplate(null)} template={detailTemplate} onEdit={openEdit} />
 
-      {/* Create / Edit Modal */}
-      <KpiTemplateModal
-        isOpen={isModalOpen}
-        onClose={() => setIsModalOpen(false)}
-        template={editingTemplate}
-      />
+      <KpiTemplateModal isOpen={isModalOpen} onClose={() => setIsModalOpen(false)} template={editingTemplate} defaultDesignationId={prefillDesignation} />
 
-      {/* Delete Confirmation Modal */}
-      <ConfirmModal
-        isOpen={deleteConfirm.isOpen}
-        onClose={() => setDeleteConfirm({ isOpen: false, id: null, name: '' })}
+      <ConfirmDialog
+        isOpen={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
         onConfirm={handleConfirmDelete}
-        title="Delete KPI Master Template"
-        description={`Are you sure you want to delete template "${deleteConfirm.name}"? Active reviews that have already snapshotted this template will not be impacted, but this rubric will no longer be available for future review cycles.`}
-        confirmText="Delete Template"
-        variant="danger"
+        title="Delete this template?"
+        message={
+          deleteTarget?.usageCount > 0
+            ? `"${deleteTarget.name}" was used to create ${deleteTarget.usageCount} review${deleteTarget.usageCount === 1 ? '' : 's'}. Those reviews keep their KPIs; only future cycles stop using this template.`
+            : `"${deleteTarget?.name}" has not been used in any review yet. Future cycles will no longer use it.`
+        }
+        confirmText="Delete template"
+        isDestructive
         isLoading={isDeleting}
       />
-    </div>
+    </motion.div>
   );
 };

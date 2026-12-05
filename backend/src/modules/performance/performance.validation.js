@@ -70,7 +70,10 @@ export const createReviewCycleSchema = z.object({
     startDate: z.string().datetime({ offset: true }).or(z.string().regex(/^\d{4}-\d{2}-\d{2}/)),
     endDate: z.string().datetime({ offset: true }).or(z.string().regex(/^\d{4}-\d{2}-\d{2}/)),
     selfReviewDeadline: z.string().datetime({ offset: true }).or(z.string().regex(/^\d{4}-\d{2}-\d{2}/)),
-    managerReviewDeadline: z.string().datetime({ offset: true }).or(z.string().regex(/^\d{4}-\d{2}-\d{2}/))
+    managerReviewDeadline: z.string().datetime({ offset: true }).or(z.string().regex(/^\d{4}-\d{2}-\d{2}/)),
+    description: z.string().trim().max(1000).optional().default(''),
+    departmentIds: z.array(objectIdSchema).optional().default([]),
+    launchNow: z.boolean().optional().default(false)
   }).superRefine((data, ctx) => {
     const start = new Date(data.startDate).getTime();
     const end = new Date(data.endDate).getTime();
@@ -94,6 +97,25 @@ export const createReviewCycleSchema = z.object({
   })
 });
 
+const dateString = z.string().datetime({ offset: true }).or(z.string().regex(/^\d{4}-\d{2}-\d{2}/));
+
+// Cross-field date checks run in the service against the merged cycle
+export const updateReviewCycleSchema = z.object({
+  params: z.object({ id: objectIdSchema }),
+  body: z.object({
+    title: z.string().trim().min(3).max(150).optional(),
+    periodType: z.enum(['quarterly', 'annual']).optional(),
+    periodQuarter: z.enum(['Q1', 'Q2', 'Q3', 'Q4', 'None']).optional(),
+    periodYear: z.number().int().min(2000).max(2100).optional(),
+    startDate: dateString.optional(),
+    endDate: dateString.optional(),
+    selfReviewDeadline: dateString.optional(),
+    managerReviewDeadline: dateString.optional(),
+    description: z.string().trim().max(1000).optional(),
+    departmentIds: z.array(objectIdSchema).optional()
+  })
+});
+
 export const updateCycleStatusSchema = z.object({
   params: z.object({ id: objectIdSchema }),
   body: z.object({
@@ -105,6 +127,7 @@ export const updateCycleStatusSchema = z.object({
 // 19.3: Goals / OKRs Management
 // -------------------------------------------------------------------------
 export const goalItemSchema = z.object({
+  _id: objectIdSchema.optional(),
   title: z.string().trim().min(3, 'Goal title must be at least 3 characters').max(150),
   description: z.string().trim().max(1000).optional().default(''),
   targetValue: z.string().trim().max(100).optional().default(''),

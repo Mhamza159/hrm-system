@@ -16,6 +16,7 @@ import {
   createKpiTemplateSchema,
   updateKpiTemplateSchema,
   createReviewCycleSchema,
+  updateReviewCycleSchema,
   updateCycleStatusSchema,
   setGoalsSchema,
   submitSelfReviewSchema,
@@ -43,6 +44,20 @@ router.post(
   checkPermission('performance.template.manage'),
   validate(createKpiTemplateSchema),
   performanceController.createKpiTemplate
+);
+
+// Registered before /templates/:id so "coverage" is not read as an id
+router.get(
+  '/templates/coverage',
+  checkPermission('performance.template.view'),
+  performanceController.getTemplateCoverage
+);
+
+router.post(
+  '/templates/:id/duplicate',
+  checkPermission('performance.template.manage'),
+  validate(paramIdSchema),
+  performanceController.duplicateKpiTemplate
 );
 
 router.get(
@@ -79,7 +94,42 @@ router.post(
   '/cycles',
   checkPermission('performance.cycle.manage'),
   validate(createReviewCycleSchema),
+  performanceController.createReviewCycle
+);
+
+router.put(
+  '/cycles/:id',
+  checkPermission('performance.cycle.manage'),
+  validate(updateReviewCycleSchema),
+  performanceController.updateReviewCycle
+);
+
+router.delete(
+  '/cycles/:id',
+  checkPermission('performance.cycle.manage'),
+  validate(paramIdSchema),
+  performanceController.deleteReviewCycle
+);
+
+router.post(
+  '/cycles/:id/launch',
+  checkPermission('performance.cycle.manage'),
+  validate(paramIdSchema),
   performanceController.launchReviewCycle
+);
+
+router.post(
+  '/cycles/:id/remind',
+  checkPermission('performance.cycle.manage'),
+  validate(paramIdSchema),
+  performanceController.remindCycle
+);
+
+router.get(
+  '/cycles/:id/analytics',
+  checkPermission('performance.cycle.manage'),
+  validate(paramIdSchema),
+  performanceController.getCycleAnalytics
 );
 
 router.get(
@@ -148,6 +198,12 @@ router.post(
   checkPermission('performance.peer.manage'),
   validate(peerFeedbackRequestSchema),
   performanceController.requestPeerFeedback
+);
+
+router.get(
+  '/peer-feedback/mine',
+  checkPermission('performance.peer.manage'),
+  performanceController.getMyPeerRequests
 );
 
 router.post(
