@@ -804,7 +804,7 @@ export default function App() {
           <Route
             path="projects"
             element={
-              <ProtectedRoute requiredPermission="project.view" managerOnly={true}>
+              <ProtectedRoute requiredPermission="project.view">
                 <ProjectsPage />
               </ProtectedRoute>
             }

@@ -22,6 +22,7 @@ import { Timesheet } from '../../models/timesheet.model.js';
 import { Employee } from '../../models/employee.model.js';
 import { Team } from '../../models/team.model.js';
 import { ApiError } from '../../utils/ApiError.js';
+import { isUserSuperAdmin } from '../../utils/hrApprovalGuard.js';
 
 /**
  * Resolves the employee ID associated with a user account.
@@ -43,8 +44,10 @@ export const buildProjectScopeFilter = async ({ user, scope = 'all', departmentI
     const empId = await resolveEmployeeId(user);
     let teamIds = [];
     if (empId) {
+      // Removed members (status inactive) and archived teams give no view
       const userTeams = await Team.find({
-        $or: [{ leaderId: empId }, { 'members.employeeId': empId }],
+        $or: [{ leaderId: empId }, { members: { $elemMatch: { employeeId: empId, status: 'active' } } }],
+        status: 'active',
         isDeleted: false
       }).select('_id').lean();
       teamIds = userTeams.map((t) => t._id);
@@ -165,10 +168,11 @@ export const getProjectsDashboardMetrics = async ({
     return finalDate ? new Date(finalDate) <= new Date(p.endDate) : true;
   }).length;
 
+  // No completed project yet means no delivery record: null, not a made-up 100%
   const onTimeDeliveryRate =
     completedProjects.length > 0
       ? Math.round((onTimeCompletedCount / completedProjects.length) * 100)
-      : 100;
+      : null;
 
   const nonArchivedProjects = scopedProjects.filter(
     (p) => !['completed', 'cancelled', 'archived'].includes(p.status)
@@ -204,11 +208,14 @@ export const getProjectsDashboardMetrics = async ({
     .populate('assigneeIds', 'name firstName lastName employeeCode avatar email')
     .lean();
 
+  // Every task status, so the stages add up to the total ('review' kept for older clients)
   const stageDistribution = {
     todo: 0,
     in_progress: 0,
-    review: 0,
-    completed: 0
+    in_review: 0,
+    blocked: 0,
+    completed: 0,
+    cancelled: 0
   };
 
   scopedTasks.forEach((t) => {
@@ -216,6 +223,8 @@ export const getProjectsDashboardMetrics = async ({
       stageDistribution[t.status]++;
     }
   });
+  stageDistribution.review = stageDistribution.in_review;
+  const isOpen = (t) => !['completed', 'cancelled'].includes(t.status);
 
   const completedInTimeframe = scopedTasks.filter((t) => {
     if (t.status !== 'completed') return false;
@@ -224,7 +233,7 @@ export const getProjectsDashboardMetrics = async ({
   }).length;
 
   const overdueTasks = scopedTasks.filter(
-    (t) => t.status !== 'completed' && t.dueDate && new Date(t.dueDate) < now
+    (t) => isOpen(t) && t.dueDate && new Date(t.dueDate) < now
   );
   const overdueCount = overdueTasks.length;
 
@@ -255,7 +264,7 @@ export const getProjectsDashboardMetrics = async ({
   // -------------------------------------------------------------------------
   // WIDGET 3: Resource Workload & Capacity Heatmap
   // -------------------------------------------------------------------------
-  const activeTasks = scopedTasks.filter((t) => t.status !== 'completed');
+  const activeTasks = scopedTasks.filter(isOpen);
   const assigneeWorkloadMap = new Map();
 
   activeTasks.forEach((task) => {
@@ -337,7 +346,11 @@ export const getProjectsDashboardMetrics = async ({
   const pacingScore =
     scopedMilestones.length > 0
       ? Math.round((onPaceMilestones / scopedMilestones.length) * 100)
-      : 100;
+      : null;
+  // Past their date and not achieved, whatever their stored status says
+  const overdueMilestones = scopedMilestones.filter(
+    (m) => m.status !== 'achieved' && m.dueDate && new Date(m.dueDate) < now
+  ).length;
 
   const fourteenDaysFromNow = new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000);
   const upcomingMilestones = scopedMilestones
@@ -354,6 +367,7 @@ export const getProjectsDashboardMetrics = async ({
     totalMilestones: scopedMilestones.length,
     statusDistribution: milestoneDistribution,
     pacingScore,
+    overdueMilestones,
     upcomingMilestones
   };
 
@@ -361,7 +375,7 @@ export const getProjectsDashboardMetrics = async ({
   // WIDGET 5: Priority Risk Radar
   // -------------------------------------------------------------------------
   const highRiskTasks = scopedTasks.filter(
-    (t) => ['high', 'urgent'].includes(t.priority) && t.status !== 'completed'
+    (t) => ['high', 'urgent'].includes(t.priority) && isOpen(t)
   );
 
   const twentyFourHours = 24 * 60 * 60 * 1000;
@@ -425,6 +439,7 @@ export const getProjectsDashboardMetrics = async ({
       $group: {
         _id: null,
         totalLoggedHours: { $sum: '$hours' },
+        loggedInTimeframe: { $sum: { $cond: [{ $gte: ['$date', timeframeStartDate] }, '$hours', 0] } },
         billableHours: {
           $sum: { $cond: ['$isBillable', '$hours', 0] }
         },
@@ -438,6 +453,7 @@ export const getProjectsDashboardMetrics = async ({
   const totalLoggedHours = Number((timesheetAgg[0]?.totalLoggedHours || 0).toFixed(1));
   const billableHours = Number((timesheetAgg[0]?.billableHours || 0).toFixed(1));
   const nonBillableHours = Number((timesheetAgg[0]?.nonBillableHours || 0).toFixed(1));
+  const loggedInTimeframe = Number((timesheetAgg[0]?.loggedInTimeframe || 0).toFixed(1));
 
   const utilizationRate =
     totalEstimatedHours > 0
@@ -451,6 +467,7 @@ export const getProjectsDashboardMetrics = async ({
     totalLoggedHours,
     billableHours,
     nonBillableHours,
+    loggedInTimeframe,
     utilizationRate,
     varianceHours
   };
@@ -472,7 +489,8 @@ export const getProjectsDashboardMetrics = async ({
       progress: p.progress,
       startDate: p.startDate,
       endDate: p.endDate,
-      budgetPaisa: p.budgetPaisa || 0,
+      // Budgets only for company-wide or department viewers, as on the project endpoints
+      ...((scope === 'all' || scope === 'department' || isUserSuperAdmin(user)) && { budgetPaisa: p.budgetPaisa || 0 }),
       department: p.departmentId?.name || null,
       team: p.teamId?.name || null
     }))

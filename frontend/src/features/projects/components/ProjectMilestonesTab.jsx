@@ -8,14 +8,15 @@
  */
 
 import React, { useState, useMemo } from 'react';
-import { Flag, Plus, RefreshCw, Search, CheckCircle2, Clock, AlertCircle } from 'lucide-react';
+import { Plus, RefreshCw, Search } from 'lucide-react';
 import { useGetMilestonesQuery } from '../milestonesApi.js';
 import { MilestoneList } from './MilestoneList.jsx';
 import { MilestoneModal } from './MilestoneModal.jsx';
-import { Can } from '../../../components/common/Can.jsx';
+import { useProjectAccess } from './projectParts.jsx';
 import { ScreenSkeleton } from '../../../components/common/ScreenSkeleton.jsx';
 
 export const ProjectMilestonesTab = ({ projectId }) => {
+  const { canManageProjects } = useProjectAccess();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectedMilestone, setSelectedMilestone] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -90,7 +91,7 @@ export const ProjectMilestonesTab = ({ projectId }) => {
           <p className="text-xl font-bold font-mono text-slate-700 dark:text-slate-300 mt-0.5">{stats.pending}</p>
         </div>
         <div className="p-3 rounded-2xl border border-rose-200 dark:border-rose-800/60 bg-rose-50/50 dark:bg-rose-950/20">
-          <p className="text-[11px] font-semibold text-rose-700 dark:text-rose-300">Missed / Overdue</p>
+          <p className="text-[11px] font-semibold text-rose-700 dark:text-rose-300">Missed</p>
           <p className="text-xl font-bold font-mono text-rose-600 dark:text-rose-400 mt-0.5">{stats.missed}</p>
         </div>
         <div className="p-3 rounded-2xl border border-[#EAECF0] dark:border-[#1A3125] bg-white dark:bg-[#111D17]">
@@ -99,7 +100,7 @@ export const ProjectMilestonesTab = ({ projectId }) => {
         </div>
       </div>
 
-      {/* Controls Bar: Search, Filters, and New Milestone CTA */}
+      {/* Controls Bar: Search, Filters, and New milestone CTA */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 p-4 rounded-2xl border border-[#EAECF0] dark:border-[#1A3125] bg-white dark:bg-[#111D17]">
         <div className="flex items-center gap-2 flex-wrap min-w-0 flex-1">
           <div className="relative min-w-[200px] flex-1 max-w-xs">
@@ -140,15 +141,15 @@ export const ProjectMilestonesTab = ({ projectId }) => {
             <RefreshCw className={`h-4 w-4 ${isFetching ? 'animate-spin' : ''}`} />
           </button>
 
-          <Can I="project.manage">
+          {canManageProjects && (
             <button
               onClick={handleOpenCreate}
               className="flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-xl bg-[#00C471] hover:bg-[#049856] text-white shadow-sm transition"
             >
               <Plus className="h-4 w-4" />
-              New Milestone
+              New milestone
             </button>
-          </Can>
+          )}
         </div>
       </div>
 

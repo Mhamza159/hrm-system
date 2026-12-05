@@ -46,6 +46,7 @@ export const getTeams = asyncHandler(async (req, res) => {
 export const getTeamById = asyncHandler(async (req, res) => {
   const team = await teamService.getTeamById({
     id: req.params.id,
+    scope: req.permissionScope || 'all',
     user: req.user
   });
 
@@ -61,6 +62,7 @@ export const updateTeam = asyncHandler(async (req, res) => {
   const team = await teamService.updateTeam({
     id: req.params.id,
     updateData: req.body,
+    scope: req.permissionScope || 'all',
     user: req.user,
     ipAddress: req.ip,
     userAgent: req.get('user-agent')
@@ -81,6 +83,7 @@ export const manageTeamMembership = asyncHandler(async (req, res) => {
     employeeId: req.body.employeeId,
     role: req.body.role,
     reason: req.body.reason,
+    scope: req.permissionScope || 'all',
     user: req.user,
     ipAddress: req.ip,
     userAgent: req.get('user-agent')
@@ -98,6 +101,7 @@ export const archiveTeam = asyncHandler(async (req, res) => {
   const team = await teamService.archiveTeam({
     id: req.params.id,
     reason: req.body?.reason || '',
+    scope: req.permissionScope || 'all',
     user: req.user,
     ipAddress: req.ip,
     userAgent: req.get('user-agent')
@@ -114,6 +118,7 @@ export const archiveTeam = asyncHandler(async (req, res) => {
 export const restoreTeam = asyncHandler(async (req, res) => {
   const team = await teamService.restoreTeam({
     id: req.params.id,
+    scope: req.permissionScope || 'all',
     user: req.user,
     ipAddress: req.ip,
     userAgent: req.get('user-agent')
@@ -130,6 +135,7 @@ export const restoreTeam = asyncHandler(async (req, res) => {
 export const getTeamDashboard = asyncHandler(async (req, res) => {
   const dashboard = await teamService.getTeamDashboard({
     id: req.params.id,
+    scope: req.permissionScope || 'all',
     user: req.user
   });
 
@@ -164,11 +170,7 @@ export const getMyTeamOverview = asyncHandler(async (req, res) => {
 });
 
 export const getMyTeamTasks = asyncHandler(async (req, res) => {
-  const scope = req.user?.roles?.some((r) =>
-    typeof r === 'object' ? r.name === 'Super Admin' : r === 'Super Admin'
-  )
-    ? 'all'
-    : 'own';
+  const scope = req.permissionScope || 'own';
 
   const data = await teamService.getMyTeamTasks({
     teamId: req.params.id,

@@ -1,636 +1,386 @@
 /**
  * @file TimesheetApprovalsPage.jsx
- * @description Manager review queue for inspecting, batch-approving, or rejecting submitted timesheets.
- * Supports weekly employee grouping, single-click batch approval, and detailed item inspection.
- * 
+ * @description Approval queue: submitted entries grouped by person and week, approved or rejected
+ * one at a time, per week, or as a selection. A rejection always carries a reason. A second tab
+ * lists what has already been decided.
+ *
  * SPECIFICATION:
  * - Module: M22 Projects & Timesheets (BUILD-GUIDE Section 23 · Row 22.4)
- * - Design System: Elvara Emerald Craft (#00C471, rounded-2xl, hairline borders, tabular figures)
  */
 
-import React, { useState, useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
+import { motion, AnimatePresence } from 'motion/react';
+import { CheckSquare, CheckCircle2, XCircle, Search, Loader2, Users, Clock, Receipt, Inbox, LayoutGrid, Table2, Hourglass, BadgeCheck, History } from 'lucide-react';
+import { toast } from 'sonner';
+import { useGetPendingTimesheetsQuery, useGetDecidedTimesheetsQuery, useBatchDecideTimesheetsMutation } from '../projectsApi.js';
+import { TimesheetDecisionModal } from '../components/TimesheetDecisionModal.jsx';
+import { useProjectAccess, tabBarCls, tabCls } from '../components/projectParts.jsx';
+import { r2, dayName, dayNum, weekRange } from '../components/timesheetParts.jsx';
+import { KpiGrid, KpiTile, ChartCard, ChartEmpty, Donut, Explainer, fmtHours, fmtPct } from '../components/reportKit.jsx';
 import {
-  Clock,
-  CheckCircle2,
-  XCircle,
-  Briefcase,
-  Users,
-  Search,
-  Filter,
-  CheckSquare,
-  ChevronDown,
-  ChevronRight,
-  Send,
-  Loader2,
-  LayoutGrid,
-  Table as TableIcon,
-  AlertTriangle,
-  Building2,
-  Layers,
-  Sparkles
-} from 'lucide-react';
-import { useGetPendingTimesheetsQuery, useBatchDecideTimesheetsMutation } from '../projectsApi.js';
-import { PersonAvatar } from '../../../components/common/Person.jsx';
+  BarCard,
+  Checkbox,
+  DecidedPanel,
+  DECISION_SERIES,
+  PersonCard,
+  PersonDetailDialog,
+  TaskLabel,
+  decidedAtOf,
+  eightWeeksFrom,
+  groupByPersonWeek,
+  hoursByProject,
+  hoursByWeekday,
+  weeklyDecisions
+} from '../components/approvalParts.jsx';
 import { ScreenSkeleton } from '../../../components/common/ScreenSkeleton.jsx';
 import { RefreshButton } from '../../../components/common/RefreshButton.jsx';
-import { TimesheetDecisionModal } from '../components/TimesheetDecisionModal.jsx';
-import { toast } from 'sonner';
+import { Dialog, Field, StaggerList, StaggerItem, btn, cardCls, inputCls, textareaCls } from '../../../components/common/kit.jsx';
+import { Empty, Tabs } from '../../recruitment/components/recruitmentParts.jsx';
+import { useSafeMotion, motionTokens } from '../../../lib/motion.js';
+import { cn } from '../../../lib/utils.js';
+
+const DAY_MS = 86400000;
 
 export const TimesheetApprovalsPage = () => {
+  const { canApproveTime } = useProjectAccess();
+  const enter = useSafeMotion();
+  const [tab, setTab] = useState('waiting');
   const [search, setSearch] = useState('');
-  const [viewMode, setViewMode] = useState('grouped'); // 'grouped' | 'table'
-  const [expandedGroups, setExpandedGroups] = useState(new Set());
-  const [selectedTimesheet, setSelectedTimesheet] = useState(null);
-  const [isDecisionModalOpen, setIsDecisionModalOpen] = useState(false);
+  const [view, setView] = useState('grouped');
+  const [selected, setSelected] = useState(() => new Set());
+  const [reviewing, setReviewing] = useState(null);
+  const [detailKey, setDetailKey] = useState(null);
+  const [rejecting, setRejecting] = useState(null); // { ids, label }
+  const [reason, setReason] = useState('');
 
-  // Batch rejection dialog state
-  const [batchRejectTarget, setBatchRejectTarget] = useState(null); // { ids: [], label: '' }
-  const [batchRejectionReason, setBatchRejectionReason] = useState('');
-  const [isRejectDialogOpen, setIsRejectDialogOpen] = useState(false);
+  const from = useMemo(eightWeeksFrom, []);
+  const { data: res, isLoading, isFetching, refetch } = useGetPendingTimesheetsQuery({ limit: 200 });
+  // Last 8 weeks of decisions (by date worked) for the trend chart and the "approved in 7 days" tile
+  const { data: decidedRes, isLoading: decidedLoading, refetch: refetchDecided } = useGetDecidedTimesheetsQuery({ status: 'all', from, limit: 200 });
+  const [batchDecide, { isLoading: deciding }] = useBatchDecideTimesheetsMutation();
 
-  // Selected entry IDs for bulk actions
-  const [selectedIds, setSelectedIds] = useState(new Set());
-
-  const { data: pendingRes, isLoading, isFetching, refetch } = useGetPendingTimesheetsQuery({
-    limit: 200
-  });
-
-  const [batchDecide, { isLoading: isBatchDeciding }] = useBatchDecideTimesheetsMutation();
-
-  const timesheets = pendingRes?.data || [];
-
-  const filteredTimesheets = useMemo(() => {
-    if (!search.trim()) return timesheets;
-    const term = search.toLowerCase();
-    return timesheets.filter((t) => {
-      const empName = t.employeeId?.name?.toLowerCase() || '';
-      const empCode = (t.employeeId?.employeeId || t.employeeId?.code || '').toLowerCase();
-      const prjName = t.projectId?.name?.toLowerCase() || '';
-      const prjCode = t.projectId?.code?.toLowerCase() || '';
-      const taskCode = t.taskId?.code?.toLowerCase() || '';
-      const taskTitle = t.taskId?.title?.toLowerCase() || '';
-      const desc = t.taskDescription?.toLowerCase() || '';
-      return (
-        empName.includes(term) ||
-        empCode.includes(term) ||
-        prjName.includes(term) ||
-        prjCode.includes(term) ||
-        taskCode.includes(term) ||
-        taskTitle.includes(term) ||
-        desc.includes(term)
-      );
-    });
-  }, [timesheets, search]);
-
-  // Group by Employee + WeekNumber
-  const weeklyGroups = useMemo(() => {
-    const map = new Map();
-    for (const t of filteredTimesheets) {
-      const empId = t.employeeId?._id || 'unknown';
-      const week = t.weekNumber || 'current';
-      const key = `${empId}_${week}`;
-
-      if (!map.has(key)) {
-        map.set(key, {
-          key,
-          employee: t.employeeId,
-          weekNumber: week,
-          entries: [],
-          totalHours: 0,
-          billableHours: 0,
-          ids: []
-        });
-      }
-      const grp = map.get(key);
-      grp.entries.push(t);
-      grp.totalHours = Math.round((grp.totalHours + t.hours) * 100) / 100;
-      if (t.isBillable) {
-        grp.billableHours = Math.round((grp.billableHours + t.hours) * 100) / 100;
-      }
-      grp.ids.push(t._id);
-    }
-    return Array.from(map.values());
-  }, [filteredTimesheets]);
-
-  const totalPendingHours = filteredTimesheets.reduce((acc, t) => acc + t.hours, 0);
-  const uniqueEmployeesCount = new Set(filteredTimesheets.map((t) => t.employeeId?._id).filter(Boolean)).size;
-
-  const toggleGroupExpand = (key) => {
-    setExpandedGroups((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
-  };
-
-  const handleApproveGroup = async (group) => {
-    try {
-      await batchDecide({
-        ids: group.ids,
-        decision: 'approved'
-      }).unwrap();
-      toast.success(`Successfully approved ${group.entries.length} timesheets (${group.totalHours}h) for ${group.employee?.name || 'employee'}`);
-      refetch();
-    } catch (err) {
-      toast.error(err?.data?.message || 'Failed to approve weekly timesheets');
-    }
-  };
-
-  const handleOpenRejectGroup = (group) => {
-    setBatchRejectTarget({
-      ids: group.ids,
-      label: `${group.employee?.name || 'Staff'} · ${group.weekNumber} (${group.totalHours}h)`
-    });
-    setBatchRejectionReason('');
-    setIsRejectDialogOpen(true);
-  };
-
-  const handleConfirmBatchReject = async () => {
-    if (!batchRejectionReason.trim() || batchRejectionReason.trim().length < 3) {
-      toast.error('Rejection reason of at least 3 characters is mandatory');
-      return;
-    }
-    try {
-      await batchDecide({
-        ids: batchRejectTarget.ids,
-        decision: 'rejected',
-        rejectionReason: batchRejectionReason.trim()
-      }).unwrap();
-      toast.success(`Timesheets rejected and returned for revisions`);
-      setIsRejectDialogOpen(false);
-      refetch();
-    } catch (err) {
-      toast.error(err?.data?.message || 'Failed to reject timesheets');
-    }
-  };
-
-  const toggleSelectId = (id) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  };
-
-  const handleBatchApproveSelected = async () => {
-    if (selectedIds.size === 0) return;
-    try {
-      await batchDecide({
-        ids: Array.from(selectedIds),
-        decision: 'approved'
-      }).unwrap();
-      toast.success(`Successfully approved ${selectedIds.size} selected timesheet logs`);
-      setSelectedIds(new Set());
-      refetch();
-    } catch (err) {
-      toast.error(err?.data?.message || 'Failed to approve selected timesheets');
-    }
-  };
-
-  if (isLoading && !pendingRes) {
-    return (
-      <div className="space-y-6 animate-in fade-in duration-200">
-        <ScreenSkeleton variant="table" />
-      </div>
+  // The queue is submitted entries only; anything else is not decidable
+  const all = useMemo(() => (res?.data || []).filter((t) => t.status === 'submitted'), [res]);
+  const decided = useMemo(() => decidedRes?.data || [], [decidedRes]);
+  const rows = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return all;
+    return all.filter((t) =>
+      [t.employeeId?.name, t.employeeId?.employeeCode, t.projectId?.name, t.projectId?.code, t.taskId?.taskCode, t.taskId?.title, t.taskDescription].some((v) => String(v || '').toLowerCase().includes(q))
     );
-  }
+  }, [all, search]);
+  const groups = useMemo(() => groupByPersonWeek(rows), [rows]);
+  // The detail dialog follows the live queue, so it updates (or closes) as entries are decided
+  const detail = useMemo(() => (detailKey ? groupByPersonWeek(all).find((g) => g.key === detailKey) || null : null), [all, detailKey]);
 
+  // Headline numbers cover the whole queue, not the search
+  const stats = useMemo(() => {
+    const total = r2(all.reduce((s, t) => s + t.hours, 0));
+    const billable = r2(all.filter((t) => t.isBillable).reduce((s, t) => s + t.hours, 0));
+    const firstSubmit = all.reduce((m, t) => Math.min(m, new Date(t.submittedAt || t.date).getTime()), Infinity);
+    const weekAgo = Date.now() - 7 * DAY_MS;
+    const recent = decided.filter((t) => t.status === 'approved' && decidedAtOf(t) && new Date(decidedAtOf(t)).getTime() >= weekAgo);
+    return {
+      total,
+      billable,
+      people: new Set(all.map((t) => t.employeeId?._id)).size,
+      sheets: groupByPersonWeek(all).length,
+      oldestDays: Number.isFinite(firstSubmit) ? Math.floor((Date.now() - firstSubmit) / DAY_MS) : null,
+      billableShare: total ? (billable / total) * 100 : null,
+      approved7: r2(recent.reduce((s, t) => s + t.hours, 0)),
+      approved7Count: recent.length
+    };
+  }, [all, decided]);
+  const byProject = useMemo(() => hoursByProject(all), [all]);
+  const byDay = useMemo(() => hoursByWeekday(all), [all]);
+  const weekly = useMemo(() => weeklyDecisions(decided), [decided]);
+  const people = useMemo(() => {
+    const map = new Map();
+    for (const t of [...all, ...decided]) if (t.employeeId?._id) map.set(t.employeeId._id, t.employeeId);
+    return [...map.values()].sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  }, [all, decided]);
+  const decidedCapped = (decidedRes?.meta?.total || 0) > decided.length;
+
+  const totalHours = r2(rows.reduce((s, t) => s + t.hours, 0));
+  const billableHours = r2(rows.filter((t) => t.isBillable).reduce((s, t) => s + t.hours, 0));
+  const selIds = rows.filter((t) => selected.has(t._id)).map((t) => t._id);
+  const selHours = r2(rows.filter((t) => selected.has(t._id)).reduce((s, t) => s + t.hours, 0));
+
+  const toggle = (ids, on) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      ids.forEach((id) => (on ? next.add(id) : next.delete(id)));
+      return next;
+    });
+
+  const approve = async (ids, label) => {
+    try {
+      const r = await batchDecide({ ids, decision: 'approved' }).unwrap();
+      toast.success(r?.message || `Approved ${label}`);
+      toggle(ids, false);
+    } catch (err) {
+      toast.error(err?.data?.message || 'Could not approve. Try again.');
+    }
+  };
+  const reject = async () => {
+    if (reason.trim().length < 3) return;
+    try {
+      const r = await batchDecide({ ids: rejecting.ids, decision: 'rejected', rejectionReason: reason.trim() }).unwrap();
+      toast.success(r?.message || 'Returned to the employee');
+      toggle(rejecting.ids, false);
+      setRejecting(null);
+    } catch (err) {
+      toast.error(err?.data?.message || 'Could not reject. Try again.');
+    }
+  };
+  const askReject = (ids, label) => {
+    setReason('');
+    setRejecting({ ids, label });
+  };
+
+  if (isLoading && !res) return <ScreenSkeleton variant="table" />;
+
+  const oldest = stats.oldestDays;
   return (
-    <div className="space-y-6 animate-in fade-in duration-200">
-      {/* Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+    <motion.div className="space-y-6" initial={enter.initial} animate={enter.animate} transition={enter.transition}>
+      <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-white flex items-center gap-2">
-            <CheckSquare className="h-6 w-6 text-emerald-600 dark:text-emerald-400" />
-            Timesheet Approvals Queue
+          <h1 className="flex items-center gap-2 text-xl font-bold tracking-tight text-slate-900 dark:text-white">
+            <CheckSquare className="h-5 w-5 text-[#00C471]" aria-hidden="true" /> Timesheet approvals
           </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Review and authorize submitted team timesheet logs. Approved entries lock permanently and update task actual hours.
-          </p>
+          <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">Check the hours your team sent in, then approve them or send them back with a reason.</p>
         </div>
+        <RefreshButton
+          onRefresh={() => {
+            refetch();
+            refetchDecided();
+          }}
+          isFetching={isFetching}
+        />
+      </header>
 
-        {/* Quick Stats Banner */}
-        <div className="flex items-center gap-3 flex-wrap">
-          <RefreshButton onRefresh={refetch} isFetching={isFetching} />
-          <div className="px-3.5 py-1.5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 shadow-xs flex items-center gap-3">
-            <div>
-              <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider">Queue</span>
-              <span className="text-xs font-bold text-slate-900 dark:text-white font-mono">
-                {filteredTimesheets.length} Logs
-              </span>
-            </div>
-            <div className="h-6 w-px bg-slate-200 dark:bg-slate-800" />
-            <div>
-              <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider">Pending Time</span>
-              <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 font-mono">
-                {totalPendingHours.toFixed(2)}h
-              </span>
-            </div>
-            <div className="h-6 w-px bg-slate-200 dark:bg-slate-800" />
-            <div>
-              <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider">Staff</span>
-              <span className="text-xs font-bold text-slate-900 dark:text-white font-mono">
-                {uniqueEmployeesCount}
-              </span>
-            </div>
-          </div>
-        </div>
+      <KpiGrid cols="sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6">
+        <KpiTile icon={Inbox} tone="blue" label="Entries waiting" value={all.length} hint={`${stats.sheets} weekly ${stats.sheets === 1 ? 'sheet' : 'sheets'} sent in and not yet decided`} />
+        <KpiTile icon={Clock} label="Hours to review" value={stats.total} format={fmtHours} hint="All hours in those entries added together" />
+        <KpiTile icon={Users} tone="violet" label="People waiting" value={stats.people} hint="People with at least one entry waiting on a decision" />
+        <KpiTile
+          icon={Hourglass}
+          tone="amber"
+          label="Oldest waiting"
+          value={oldest == null ? '—' : oldest === 0 ? 'Today' : `${oldest} ${oldest === 1 ? 'day' : 'days'}`}
+          status={oldest == null ? undefined : oldest >= 7 ? 'critical' : oldest >= 3 ? 'warning' : 'good'}
+          statusText={oldest == null ? undefined : oldest >= 7 ? 'Over a week' : oldest >= 3 ? 'Getting old' : 'On time'}
+          hint="Days since the earliest waiting entry was sent in"
+        />
+        <KpiTile icon={Receipt} tone="slate" label="Billable share" value={stats.billableShare == null ? '—' : fmtPct(stats.billableShare)} hint="Part of the waiting hours that can be charged to a client" />
+        <KpiTile
+          icon={BadgeCheck}
+          label="Approved in last 7 days"
+          value={decidedLoading ? '—' : stats.approved7}
+          format={fmtHours}
+          hint={`${stats.approved7Count} ${stats.approved7Count === 1 ? 'entry' : 'entries'} signed off this past week${decidedCapped ? ' (from the latest 200 decisions)' : ''}`}
+        />
+      </KpiGrid>
+
+      <div className="grid gap-4 lg:grid-cols-3">
+        <ChartCard title="Waiting hours by project" subtitle="Which projects the queue is for" bodyClass="px-5 pb-5">
+          {byProject.length ? <Donut data={byProject} format={fmtHours} centerLabel="waiting" /> : <ChartEmpty>Nothing is waiting, so there is no project split to show.</ChartEmpty>}
+        </ChartCard>
+        <BarCard title="Waiting hours by day of week" subtitle="On which weekdays the waiting hours were worked" data={byDay} series={[{ key: 'hours', name: 'Hours' }]} empty="Nothing is waiting right now." />
+        <BarCard
+          title="Decisions over the last 8 weeks"
+          subtitle="Hours approved and rejected, by the week the work was done"
+          data={weekly}
+          series={DECISION_SERIES}
+          loading={decidedLoading}
+          empty="No time has been approved or rejected in the last 8 weeks."
+        />
       </div>
 
-      {/* Main Container */}
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 shadow-xs overflow-hidden">
-        {/* Search & View Mode Toolbar */}
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between border-b border-slate-100 dark:border-slate-800 p-4 gap-4">
-          <div className="relative w-full max-w-sm">
-            <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-            <input
-              type="text"
-              placeholder="Search by employee, project, task code..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="w-full pl-9 pr-3 py-1.5 text-xs rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition"
+      <div className={tabBarCls} role="tablist" aria-label="Approvals">
+        <button type="button" role="tab" aria-selected={tab === 'waiting'} className={tabCls(tab === 'waiting')} onClick={() => setTab('waiting')}>
+          <Inbox className="h-3.5 w-3.5" aria-hidden="true" /> Waiting <span className="tabular-nums opacity-80">{all.length}</span>
+        </button>
+        <button type="button" role="tab" aria-selected={tab === 'decided'} className={tabCls(tab === 'decided')} onClick={() => setTab('decided')}>
+          <History className="h-3.5 w-3.5" aria-hidden="true" /> Decided
+        </button>
+      </div>
+
+      {tab === 'decided' ? (
+        <DecidedPanel people={people} />
+      ) : (
+        <section className={cn(cardCls, 'overflow-hidden')}>
+          <div className="flex flex-col gap-3 border-b border-slate-100 p-4 sm:flex-row sm:items-center sm:justify-between dark:border-[#1A3125]">
+            <div className="relative w-full sm:max-w-xs">
+              <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" aria-hidden="true" />
+              <input type="search" aria-label="Search entries" placeholder="Search person, code, project or task" value={search} onChange={(e) => setSearch(e.target.value)} className={`${inputCls} pl-9`} />
+            </div>
+            <Tabs
+              label="approvals-view"
+              value={view}
+              onChange={setView}
+              tabs={[
+                { value: 'grouped', label: 'By person and week', icon: LayoutGrid },
+                { value: 'table', label: 'All entries', icon: Table2 }
+              ]}
             />
           </div>
 
-          <div className="flex items-center gap-3">
-            {/* Bulk Selection Actions */}
-            {selectedIds.size > 0 && (
-              <div className="flex items-center gap-2 animate-in fade-in duration-150">
-                <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  {selectedIds.size} Selected
+          <AnimatePresence>
+            {canApproveTime && selIds.length > 0 && (
+              <motion.div
+                initial={{ opacity: 0, y: -motionTokens.distance.xs }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: motionTokens.duration.fast }}
+                className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-emerald-50/60 px-4 py-2.5 dark:border-[#1A3125] dark:bg-[#00C471]/5"
+              >
+                <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  {selIds.length} selected · {selHours}h
                 </span>
-                <button
-                  type="button"
-                  onClick={handleBatchApproveSelected}
-                  disabled={isBatchDeciding}
-                  className="px-3 py-1.5 text-xs font-bold rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white shadow-xs transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                >
-                  {isBatchDeciding ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
-                  Approve Selected
-                </button>
-              </div>
-            )}
-
-            {/* View Mode Switcher */}
-            <div className="flex items-center p-0.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-950">
-              <button
-                type="button"
-                onClick={() => setViewMode('grouped')}
-                className={`flex items-center gap-1.5 px-3 py-1 text-xs font-bold rounded-lg transition cursor-pointer ${
-                  viewMode === 'grouped'
-                    ? 'bg-white dark:bg-slate-800 text-emerald-600 dark:text-emerald-400 shadow-2xs'
-                    : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'
-                }`}
-              >
-                <LayoutGrid className="w-3.5 h-3.5" />
-                Weekly Groups
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode('table')}
-                className={`flex items-center gap-1.5 px-3 py-1 text-xs font-bold rounded-lg transition cursor-pointer ${
-                  viewMode === 'table'
-                    ? 'bg-white dark:bg-slate-800 text-emerald-600 dark:text-emerald-400 shadow-2xs'
-                    : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'
-                }`}
-              >
-                <TableIcon className="w-3.5 h-3.5" />
-                Flat Table
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* Content Body */}
-        {filteredTimesheets.length === 0 ? (
-          <div className="p-12 text-center">
-            <CheckCircle2 className="h-10 w-10 text-emerald-600 dark:text-emerald-400 mx-auto mb-3 opacity-60" />
-            <h3 className="text-sm font-bold text-slate-800 dark:text-slate-200">All caught up!</h3>
-            <p className="text-xs text-slate-400 mt-1">There are no pending timesheet submissions requiring manager approval.</p>
-          </div>
-        ) : viewMode === 'grouped' ? (
-          /* WEEKLY GROUPED CARDS */
-          <div className="p-4 space-y-4">
-            {weeklyGroups.map((group) => {
-              const isExpanded = expandedGroups.has(group.key);
-              const empName = group.employee?.name || 'Staff Member';
-              const empCode = group.employee?.employeeId || group.employee?.code || 'EMP';
-              const avatarUrl = group.employee?.avatar || group.employee?.userId?.avatar;
-              const allGroupSelected = group.ids.every((id) => selectedIds.has(id));
-
-              return (
-                <div
-                  key={group.key}
-                  className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/40 overflow-hidden shadow-2xs transition-all"
-                >
-                  {/* Group Header Card */}
-                  <div className="p-4 flex flex-col md:flex-row md:items-center md:justify-between gap-4 bg-slate-50/50 dark:bg-slate-950/20">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <input
-                        type="checkbox"
-                        checked={allGroupSelected}
-                        onChange={() => {
-                          setSelectedIds((prev) => {
-                            const next = new Set(prev);
-                            if (allGroupSelected) {
-                              group.ids.forEach((id) => next.delete(id));
-                            } else {
-                              group.ids.forEach((id) => next.add(id));
-                            }
-                            return next;
-                          });
-                        }}
-                        className="rounded border-slate-300 dark:border-slate-700 text-emerald-600 focus:ring-emerald-500"
-                      />
-                      <PersonAvatar name={empName} src={avatarUrl} size="md" />
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                            {empName}
-                          </span>
-                          <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 font-semibold">
-                            {group.weekNumber}
-                          </span>
-                        </div>
-                        <p className="text-[11px] text-slate-400 font-mono truncate">
-                          {empCode} · {group.employee?.email || ''}
-                        </p>
-                      </div>
-                    </div>
-
-                    {/* Group Metrics & Actions */}
-                    <div className="flex items-center gap-3 flex-wrap md:justify-end">
-                      <div className="text-right pr-2">
-                        <div className="text-xs font-bold text-slate-900 dark:text-white font-mono">
-                          {group.totalHours.toFixed(1)}h Total ({group.entries.length} logs)
-                        </div>
-                        <span className="text-[10px] text-slate-400">
-                          {group.billableHours.toFixed(1)}h Billable · {(group.totalHours - group.billableHours).toFixed(1)}h Internal
-                        </span>
-                      </div>
-
-                      {/* Single-Click Batch Approval */}
-                      <button
-                        type="button"
-                        onClick={() => handleApproveGroup(group)}
-                        disabled={isBatchDeciding}
-                        className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white shadow-xs transition cursor-pointer disabled:opacity-50"
-                        title="Approve all logs for this employee's week"
-                      >
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        Approve Week ({group.totalHours.toFixed(1)}h)
-                      </button>
-
-                      {/* Single-Click Batch Rejection */}
-                      <button
-                        type="button"
-                        onClick={() => handleOpenRejectGroup(group)}
-                        disabled={isBatchDeciding}
-                        className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-800 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition cursor-pointer disabled:opacity-50"
-                      >
-                        <XCircle className="w-3.5 h-3.5" />
-                        Reject Week
-                      </button>
-
-                      {/* Accordion Toggle */}
-                      <button
-                        type="button"
-                        onClick={() => toggleGroupExpand(group.key)}
-                        className="p-1.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-500 hover:text-slate-800 dark:hover:text-white transition cursor-pointer"
-                        title={isExpanded ? 'Collapse logs' : 'Expand daily breakdown'}
-                      >
-                        {isExpanded ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Accordion Content: Daily Entries Breakdown */}
-                  {isExpanded && (
-                    <div className="border-t border-slate-100 dark:border-slate-800 p-3 bg-white dark:bg-slate-900/60 divide-y divide-slate-100 dark:divide-slate-800/60">
-                      {group.entries.map((entry) => (
-                        <div
-                          key={entry._id}
-                          className="py-2.5 px-2 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs hover:bg-slate-50/70 dark:hover:bg-slate-800/40 rounded-xl transition"
-                        >
-                          <div className="flex items-start gap-3 min-w-0 flex-1">
-                            <input
-                              type="checkbox"
-                              checked={selectedIds.has(entry._id)}
-                              onChange={() => toggleSelectId(entry._id)}
-                              className="rounded border-slate-300 dark:border-slate-700 text-emerald-600 focus:ring-emerald-500 mt-1"
-                            />
-                            <div className="min-w-0 flex-1 space-y-1">
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400">
-                                  [{entry.projectId?.code || 'PRJ'}]
-                                </span>
-                                <span className="font-semibold text-slate-800 dark:text-slate-200 truncate">
-                                  {entry.projectId?.name || 'Project'}
-                                </span>
-                                {entry.taskId && (
-                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-medium bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-                                    <CheckSquare className="w-2.5 h-2.5 text-emerald-500" />
-                                    {entry.taskId.code ? `[${entry.taskId.code}] ` : ''}{entry.taskId.title || 'Task'}
-                                  </span>
-                                )}
-                              </div>
-                              <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
-                                {entry.taskDescription}
-                              </p>
-                            </div>
-                          </div>
-
-                          <div className="flex items-center gap-4 shrink-0 sm:justify-end">
-                            <span className="font-mono text-[11px] text-slate-400">
-                              {new Date(entry.date).toISOString().slice(0, 10)}
-                            </span>
-                            <span className="font-mono font-bold text-xs bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded-lg text-slate-900 dark:text-white">
-                              {entry.hours}h
-                            </span>
-                            <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${entry.isBillable ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300' : 'bg-slate-100 text-slate-500'}`}>
-                              {entry.isBillable ? 'Billable' : 'Internal'}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setSelectedTimesheet(entry);
-                                setIsDecisionModalOpen(true);
-                              }}
-                              className="px-2.5 py-1 text-[11px] font-bold rounded-lg border border-slate-200 dark:border-slate-800 hover:border-emerald-500 text-slate-700 dark:text-slate-300 hover:text-emerald-600 transition cursor-pointer"
-                            >
-                              Review
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
+                <div className="flex gap-2">
+                  <button type="button" className={btn.ghost} onClick={() => setSelected(new Set())}>
+                    Clear
+                  </button>
+                  <button type="button" className={`${btn.quiet} text-rose-600 dark:text-rose-400`} onClick={() => askReject(selIds, `${selIds.length} entries`)} disabled={deciding}>
+                    <XCircle className="h-4 w-4" /> Reject {selIds.length}
+                  </button>
+                  <button type="button" className={btn.primary} onClick={() => approve(selIds, `${selIds.length} entries`)} disabled={deciding}>
+                    {deciding ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />} Approve {selIds.length} {selIds.length === 1 ? 'entry' : 'entries'}
+                  </button>
                 </div>
-              );
-            })}
-          </div>
-        ) : (
-          /* HIGH-DENSITY FLAT TABLE VIEW */
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 dark:bg-slate-950 text-[11px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-200 dark:border-slate-800">
-                <tr>
-                  <th className="px-4 py-3 w-8">
-                    <input
-                      type="checkbox"
-                      checked={filteredTimesheets.length > 0 && filteredTimesheets.every((t) => selectedIds.has(t._id))}
-                      onChange={() => {
-                        if (filteredTimesheets.every((t) => selectedIds.has(t._id))) {
-                          setSelectedIds(new Set());
-                        } else {
-                          setSelectedIds(new Set(filteredTimesheets.map((t) => t._id)));
-                        }
-                      }}
-                      className="rounded border-slate-300 dark:border-slate-700 text-emerald-600 focus:ring-emerald-500"
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {rows.length === 0 ? (
+            <div className="p-4">
+              <Empty icon={CheckCircle2} title={search ? 'No entries match your search' : 'All caught up'}>
+                {search ? 'Try a name, employee code or task code.' : 'Nobody you approve for has submitted time that is waiting on you.'}
+              </Empty>
+            </div>
+          ) : view === 'grouped' ? (
+            <StaggerList className="grid gap-4 p-4 md:grid-cols-2 2xl:grid-cols-3">
+              {groups.map((g) => {
+                const ids = g.entries.map((e) => e._id);
+                const nSel = ids.filter((id) => selected.has(id)).length;
+                const who = g.employee?.name || 'Employee';
+                return (
+                  <StaggerItem key={g.key}>
+                    <PersonCard
+                      g={g}
+                      nSel={nSel}
+                      canApprove={canApproveTime}
+                      deciding={deciding}
+                      onToggle={() => toggle(ids, nSel !== ids.length)}
+                      onApprove={() => approve(ids, `${g.total}h for ${who}`)}
+                      onReject={() => askReject(ids, `${who}, ${weekRange(g.monday)}`)}
+                      onView={() => setDetailKey(g.key)}
                     />
-                  </th>
-                  <th className="px-4 py-3">Employee</th>
-                  <th className="px-4 py-3">Project & Task</th>
-                  <th className="px-4 py-3">Work Date</th>
-                  <th className="px-4 py-3">Duration</th>
-                  <th className="px-4 py-3">Activity Summary</th>
-                  <th className="px-4 py-3">Classification</th>
-                  <th className="px-4 py-3 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {filteredTimesheets.map((entry) => (
-                  <tr key={entry._id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors">
-                    <td className="px-4 py-3.5">
-                      <input
-                        type="checkbox"
-                        checked={selectedIds.has(entry._id)}
-                        onChange={() => toggleSelectId(entry._id)}
-                        className="rounded border-slate-300 dark:border-slate-700 text-emerald-600 focus:ring-emerald-500"
-                      />
-                    </td>
-                    <td className="px-4 py-3.5">
-                      <div className="flex items-center gap-2">
-                        <PersonAvatar name={entry.employeeId?.name} src={entry.employeeId?.avatar || entry.employeeId?.userId?.avatar} size="xs" />
-                        <div>
-                          <div className="font-bold text-slate-900 dark:text-white truncate max-w-[130px]">
-                            {entry.employeeId?.name || 'Staff Member'}
-                          </div>
-                          <div className="text-[10px] font-mono text-slate-400">{entry.employeeId?.employeeId || ''}</div>
-                        </div>
-                      </div>
-                    </td>
-                    <td className="px-4 py-3.5">
-                      <div className="font-mono font-bold text-emerald-700 dark:text-emerald-400">
-                        {entry.projectId?.code}
-                      </div>
-                      {entry.taskId ? (
-                        <div className="text-[10px] text-emerald-600 dark:text-emerald-400 font-medium truncate max-w-[150px]" title={entry.taskId.title}>
-                          [{entry.taskId.code || 'TASK'}] {entry.taskId.title}
-                        </div>
-                      ) : (
-                        <div className="text-[10px] text-slate-400 truncate max-w-[150px]">{entry.projectId?.name}</div>
-                      )}
-                    </td>
-                    <td className="px-4 py-3.5 font-mono text-slate-600 dark:text-slate-300">
-                      {new Date(entry.date).toISOString().slice(0, 10)}
-                    </td>
-                    <td className="px-4 py-3.5">
-                      <span className="font-mono font-bold text-slate-900 dark:text-white bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded-lg">
-                        {entry.hours}h
-                      </span>
-                    </td>
-                    <td className="px-4 py-3.5 max-w-xs">
-                      <p className="text-[11px] text-slate-600 dark:text-slate-300 line-clamp-2 leading-relaxed">
-                        {entry.taskDescription}
-                      </p>
-                    </td>
-                    <td className="px-4 py-3.5">
-                      <span
-                        className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                          entry.isBillable ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20' : 'bg-slate-100 dark:bg-slate-800 text-slate-500'
-                        }`}
-                      >
-                        {entry.isBillable ? 'Billable' : 'Internal'}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3.5 text-right">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedTimesheet(entry);
-                          setIsDecisionModalOpen(true);
-                        }}
-                        className="px-3 py-1.5 text-xs font-bold rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white shadow-xs transition cursor-pointer"
-                      >
-                        Review
-                      </button>
-                    </td>
+                  </StaggerItem>
+                );
+              })}
+            </StaggerList>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[760px] text-xs">
+                <thead className="bg-slate-50/70 text-slate-500 dark:bg-[#0A110D] dark:text-slate-400">
+                  <tr>
+                    {canApproveTime && (
+                      <th scope="col" className="w-10 px-4 py-2.5">
+                        <Checkbox label="Select all" checked={rows.every((t) => selected.has(t._id))} indeterminate={selIds.length > 0 && selIds.length < rows.length} onChange={() => toggle(rows.map((t) => t._id), !rows.every((t) => selected.has(t._id)))} />
+                      </th>
+                    )}
+                    <th scope="col" className="px-3 py-2.5 text-left font-semibold">Person</th>
+                    <th scope="col" className="px-3 py-2.5 text-left font-semibold">Day</th>
+                    <th scope="col" className="px-3 py-2.5 text-left font-semibold">Project and task</th>
+                    <th scope="col" className="px-3 py-2.5 text-left font-semibold">Billing</th>
+                    <th scope="col" className="px-3 py-2.5 text-right font-semibold">Hours</th>
+                    <th scope="col" className="px-3 py-2.5" />
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-
-      {/* Single Item Review Modal */}
-      <TimesheetDecisionModal
-        isOpen={isDecisionModalOpen}
-        onClose={() => {
-          setIsDecisionModalOpen(false);
-          refetch();
-        }}
-        timesheet={selectedTimesheet}
-      />
-
-      {/* Batch Rejection Reason Dialog */}
-      {isRejectDialogOpen && batchRejectTarget && (
-        <div className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-200">
-          <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4 shadow-2xl">
-            <div className="flex items-center gap-3 text-rose-600 dark:text-rose-400">
-              <AlertTriangle className="w-6 h-6 shrink-0" />
-              <div>
-                <h3 className="text-sm font-bold text-slate-900 dark:text-white">Reject Timesheet Batch</h3>
-                <p className="text-[11px] text-slate-400">{batchRejectTarget.label}</p>
-              </div>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-[#1A3125]">
+                  {rows.map((e) => (
+                    <tr key={e._id} className="hover:bg-slate-50/70 dark:hover:bg-[#13221B]">
+                      {canApproveTime && (
+                        <td className="px-4 py-2.5">
+                          <Checkbox label="Select entry" checked={selected.has(e._id)} onChange={() => toggle([e._id], !selected.has(e._id))} />
+                        </td>
+                      )}
+                      <td className="px-3 py-2.5">
+                        <span className="block font-semibold text-slate-900 dark:text-white">{e.employeeId?.name || 'Employee'}</span>
+                        <span className="font-mono text-[11px] text-slate-400">{e.employeeId?.employeeCode || '—'}</span>
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2.5 tabular-nums text-slate-600 dark:text-slate-300">
+                        {dayName(e.date)} {dayNum(e.date)}
+                      </td>
+                      <td className="max-w-[320px] px-3 py-2.5">
+                        <span className="block truncate">
+                          <TaskLabel e={e} />
+                        </span>
+                        <span className="block truncate text-slate-500">{e.taskDescription}</span>
+                      </td>
+                      <td className="px-3 py-2.5 text-slate-600 dark:text-slate-300">{e.isBillable ? 'Billable' : 'Non-billable'}</td>
+                      <td className="px-3 py-2.5 text-right font-semibold tabular-nums text-slate-900 dark:text-white">{e.hours}h</td>
+                      <td className="px-3 py-2.5 text-right">
+                        <button type="button" className={btn.ghost} onClick={() => setReviewing(e)}>
+                          {canApproveTime ? 'Review' : 'View'}
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot>
+                  <tr className="border-t border-slate-200 font-semibold text-slate-900 dark:border-[#1A3125] dark:text-white">
+                    <td colSpan={canApproveTime ? 5 : 4} className="px-4 py-2.5">
+                      Total · {billableHours}h billable
+                    </td>
+                    <td className="px-3 py-2.5 text-right tabular-nums">{totalHours}h</td>
+                    <td />
+                  </tr>
+                </tfoot>
+              </table>
             </div>
-
-            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-              These timesheets will be returned to the employee with your revision feedback:
-            </p>
-
-            <textarea
-              rows={3}
-              required
-              placeholder="Mandatory feedback explaining what needs correction..."
-              value={batchRejectionReason}
-              onChange={(e) => setBatchRejectionReason(e.target.value)}
-              className="w-full p-3 text-xs rounded-2xl border border-rose-300 dark:border-rose-800 bg-rose-50/20 dark:bg-rose-950/20 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500"
-            />
-
-            <div className="flex items-center justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setIsRejectDialogOpen(false)}
-                className="px-4 py-2 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-50 cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmBatchReject}
-                disabled={isBatchDeciding}
-                className="px-4 py-2 text-xs font-bold rounded-xl bg-rose-600 hover:bg-rose-500 text-white shadow-xs cursor-pointer disabled:opacity-50"
-              >
-                {isBatchDeciding ? 'Rejecting...' : 'Confirm Batch Rejection'}
-              </button>
-            </div>
-          </div>
-        </div>
+          )}
+        </section>
       )}
-    </div>
+
+      <Explainer title="What approving and rejecting do">
+        <p>Approving an entry locks it: the employee can no longer change it, and its hours start counting on the task, in utilization and in project profitability reports.</p>
+        <p>Approving does not change anyone&apos;s salary. Pay is worked out separately; approved hours only feed the time and cost reports.</p>
+        <p>Rejecting sends the entry back to the employee with your reason. They see it next to the entry, can fix it and send it in again, and it comes back to this queue.</p>
+        <p>You cannot approve or reject your own time. Someone above you has to, so nobody signs off their own hours. The Super Admin is the one exception, as nobody sits above them.</p>
+        <p>The charts above count waiting hours from the whole queue, and decisions by the week the work was done.</p>
+      </Explainer>
+
+      <TimesheetDecisionModal isOpen={!!reviewing} onClose={() => setReviewing(null)} timesheet={reviewing} />
+
+      <PersonDetailDialog group={detail} onClose={() => setDetailKey(null)} canApprove={canApproveTime} deciding={deciding} onApprove={approve} onReject={askReject} />
+
+      {/* Rendered last so it sits above the person dialog when opened from it */}
+      <Dialog
+        open={!!rejecting}
+        onClose={() => setRejecting(null)}
+        busy={deciding}
+        width="max-w-md"
+        icon={XCircle}
+        title={`Reject ${rejecting?.ids.length || ''} ${rejecting?.ids.length === 1 ? 'entry' : 'entries'}`}
+        subtitle={rejecting?.label}
+        footer={
+          <>
+            <button type="button" className={btn.quiet} onClick={() => setRejecting(null)} disabled={deciding}>
+              Cancel
+            </button>
+            <button type="button" className={btn.danger} onClick={reject} disabled={deciding || reason.trim().length < 3}>
+              {deciding && <Loader2 className="h-4 w-4 animate-spin" />} Reject and send back
+            </button>
+          </>
+        }
+      >
+        <Field label="Reason" htmlFor="batch-reason" hint="The employee sees this on each entry and can fix and resubmit." error={reason && reason.trim().length < 3 ? 'Write at least 3 characters.' : null}>
+          <textarea id="batch-reason" rows={3} maxLength={1000} className={textareaCls} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Friday hours are missing task details" />
+        </Field>
+      </Dialog>
+    </motion.div>
   );
 };

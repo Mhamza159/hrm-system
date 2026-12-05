@@ -1,17 +1,12 @@
 /**
  * @file ProjectModal.jsx
- * @description Enterprise Create / Edit Project Modal matching DESIGN.md & docs/UI-REFERENCE.md.
- *
- * SPECIFICATION:
- * - Module: M22 Projects & Timesheets (BUILD-GUIDE Section 23 · Row 22.1, Plan 42-16)
- * - Features: Searchable Client/Manager/Team/Member pickers, Currency & Symbol sync,
- *   UTC-safe Date Range validation + Planned Duration, Permission-gated Attachments,
- *   PBAC department-scope enforcement, and Unsaved Changes confirmation.
+ * @description Create / edit a project on the kit Dialog: basics, client, department / manager /
+ * team, initial members (create only), schedule, budget (hidden when the API withheld financials)
+ * and attachments (create only, permission gated). Department is locked for department-scoped users.
  */
 
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
-  X,
   Briefcase,
   Hash,
   Calendar,
@@ -26,7 +21,9 @@ import {
   Trash2,
   Crown,
   Loader2,
-  Clock
+  Clock,
+  Wallet,
+  Paperclip
 } from 'lucide-react';
 import {
   useCreateProjectMutation,
@@ -34,14 +31,14 @@ import {
   useGetClientsQuery
 } from '../projectsApi.js';
 import { useGetDepartmentsQuery } from '../../departments/departmentsApi.js';
-import { useGetEmployeesQuery } from '../../employees/employeesApi.js';
+import { useGetEmployeesQuery, useGetMyProfileQuery } from '../../employees/employeesApi.js';
+import { useProjectAccess } from './projectParts.jsx';
 import { useGetTeamsQuery } from '../teamsApi.js';
 import { useUploadAttachmentMutation } from '../attachmentsApi.js';
-import { useAuth } from '../../../hooks/useAuth.js';
 import { usePermission } from '../../../hooks/usePermission.js';
-import { useModalDismiss } from '../../../hooks/useModalDismiss.js';
-import { extractArray } from '../../../lib/utils.js';
+import { extractArray, cn } from '../../../lib/utils.js';
 import { ConfirmDialog } from '../../../components/common/ConfirmDialog.jsx';
+import { Dialog, Field, btn, inputCls, textareaCls } from '../../../components/common/kit.jsx';
 import { StatusBadge } from '../../../components/common/StatusBadge.jsx';
 import { EmployeeOptionCard, getEmployeeRoleName, matchesEmployeeQuery } from './EmployeeOptionCard.jsx';
 import { SUPPORTED_CURRENCIES, getCurrencyMeta } from '../currencyConfig.js';
@@ -108,20 +105,41 @@ const formatFileSize = (bytes) => {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 };
 
-const inputCls =
-  'w-full px-3.5 py-2.5 text-xs text-slate-800 dark:text-slate-100 rounded-xl border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#0A110D] focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 transition disabled:opacity-60';
+const sectionHead = 'flex items-center justify-between gap-2 border-b border-slate-100 pb-2 dark:border-[#1A3125]';
+const sectionTitle = 'flex items-center gap-1.5 text-sm font-semibold text-slate-900 dark:text-white';
+const linkBtn = 'text-xs font-semibold text-emerald-700 hover:underline dark:text-emerald-400 cursor-pointer';
+const emptyBox = 'rounded-lg border border-dashed border-slate-200 py-5 text-center text-xs text-slate-500 dark:border-[#1A3125] dark:text-slate-400';
+const errorBox = 'flex items-center justify-between rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700 dark:border-rose-900/50 dark:bg-rose-950/30 dark:text-rose-300';
+const searchIcon = 'pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400';
+const pickCard = (on) =>
+  cn(
+    'rounded-lg border p-3 text-left transition-colors cursor-pointer',
+    on ? 'border-[#00C471] bg-emerald-50/60 dark:bg-[#00C471]/10' : 'border-slate-200 bg-white hover:border-slate-300 dark:border-[#1A3125] dark:bg-[#0A110D] dark:hover:border-[#24402F]'
+  );
+const inputDisabled = `${inputCls} disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-500 dark:disabled:bg-[#0E1A14]`;
+
+const PROJECT_STATUSES = [
+  ['draft', 'Draft'],
+  ['planning', 'Planning'],
+  ['active', 'Active'],
+  ['in_progress', 'In progress'],
+  ['on_hold', 'On hold'],
+  ['completed', 'Completed'],
+  ['cancelled', 'Cancelled'],
+  ['archived', 'Archived']
+];
 
 export const ProjectModal = ({ isOpen, onClose, project = null }) => {
   const isEditing = Boolean(project);
-  const { user } = useAuth();
+  // Members without project.manage get the project without budget/rates; never send zeros back
+  const showFinancials = !isEditing || project.budgetPaisa !== undefined;
   const { can } = usePermission();
   const canUploadAttachments = can('attachment.upload');
 
-  const userDeptId = user?.employeeId?.departmentId?._id || user?.employeeId?.departmentId || '';
-  const isDeptScoped = useMemo(() => {
-    const roles = (user?.roles || []).map((r) => (typeof r === 'string' ? r : r?.name));
-    return roles.includes('Department Manager') && !roles.includes('Super Admin') && !roles.includes('HR Manager');
-  }, [user]);
+  // Without a company-wide project.manage grant the backend only accepts the user's own department
+  const isDeptScoped = !useProjectAccess().projectsCompanyWide;
+  const { data: profileRes } = useGetMyProfileQuery(undefined, { skip: !isOpen || !isDeptScoped });
+  const userDeptId = profileRes?.data?.departmentId?._id || profileRes?.data?.departmentId || '';
 
   const [createProject, { isLoading: isCreating }] = useCreateProjectMutation();
   const [updateProject, { isLoading: isUpdating }] = useUpdateProjectMutation();
@@ -276,15 +294,14 @@ export const ProjectModal = ({ isOpen, onClose, project = null }) => {
   }, [isOpen, project, isDeptScoped, userDeptId]);
 
   const handleRequestClose = () => {
-    if (isSubmitting) return;
+    // The discard confirm handles its own Escape; ignore the dialog's copy of it
+    if (isSubmitting || isDiscardOpen) return;
     if (isDirty) {
       setIsDiscardOpen(true);
       return;
     }
     onClose();
   };
-
-  useModalDismiss(isOpen && !isDiscardOpen, handleRequestClose);
 
   // Derived selections
   const selectedClient = useMemo(
@@ -449,7 +466,7 @@ export const ProjectModal = ({ isOpen, onClose, project = null }) => {
   };
 
   const handleSubmit = async (e) => {
-    e.preventDefault();
+    e?.preventDefault();
     if (!validateForm()) {
       toast.error('Please fix the highlighted validation errors');
       return;
@@ -475,6 +492,12 @@ export const ProjectModal = ({ isOpen, onClose, project = null }) => {
 
     if (code.trim()) {
       payload.code = code.trim().toUpperCase();
+    }
+    if (!showFinancials) {
+      delete payload.billingType;
+      delete payload.currency;
+      delete payload.hourlyBillingRatePaisa;
+      delete payload.budgetPaisa;
     }
 
     if (!isEditing && selectedMembers.length > 0) {
@@ -525,733 +548,600 @@ export const ProjectModal = ({ isOpen, onClose, project = null }) => {
     }
   };
 
-  if (!isOpen) return null;
+  const deptLocked = isDeptScoped && Boolean(userDeptId);
+  const dirty = (setter) => (e) => {
+    setter(e.target.value);
+    setIsDirty(true);
+  };
 
   return (
     <>
-      <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-sm animate-in fade-in duration-200">
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="project-modal-title"
-          className="w-full max-w-4xl rounded-2xl bg-white dark:bg-[#111D17] border border-[#EAECF0] dark:border-[#1A3125] shadow-2xl overflow-hidden max-h-[92vh] flex flex-col"
-        >
-          {/* Sticky Header */}
-          <div className="flex items-center justify-between border-b border-[#EAECF0] dark:border-[#1A3125] px-6 py-4 bg-white dark:bg-[#111D17] shrink-0">
-            <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#00C471]/15 text-[#00C471]">
-                <Briefcase className="h-5 w-5" />
-              </div>
-              <div>
-                <h2 id="project-modal-title" className="text-base font-bold text-slate-900 dark:text-white">
-                  {isEditing ? 'Edit Project Charter' : 'Create New Project'}
-                </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  {isEditing
-                    ? 'Update project configuration, currency, timeline, and squad link'
-                    : 'Configure project details, client, manager, squad, currency, timeline, and attachments'}
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={handleRequestClose}
-              aria-label="Close dialog"
-              className="rounded-xl p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-white transition"
-            >
-              <X className="h-5 w-5" />
+      <Dialog width="max-w-4xl" height="h-[85vh]"
+        open={isOpen}
+        onClose={handleRequestClose}
+        busy={isSubmitting}
+       
+       
+        icon={Briefcase}
+        title={isEditing ? 'Edit project' : 'New project'}
+        subtitle={isEditing ? project.code || project.name : 'Client, team, schedule and budget for a new project'}
+        footer={
+          <>
+            <span className="me-auto hidden truncate text-xs text-slate-500 sm:inline dark:text-slate-400">
+              {selectedClient ? selectedClient.companyName : 'No client'}
+              {showFinancials && ` · ${currencyMeta.code}`}
+              {!isEditing && ` · ${selectedMembers.length} member${selectedMembers.length === 1 ? '' : 's'}`}
+            </span>
+            <button type="button" onClick={handleRequestClose} disabled={isSubmitting} className={btn.quiet}>
+              Cancel
             </button>
-          </div>
-
-          {/* Scrollable Body */}
-          <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-6 space-y-6">
-            {/* SECTION 1: BASIC INFORMATION */}
-            <section className="space-y-4 rounded-2xl border border-[#EAECF0] dark:border-[#1A3125] p-4 bg-slate-50/50 dark:bg-[#0A110D]/40">
-              <div className="flex items-center justify-between">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                  1. Project Basic Information
-                </h3>
-                <span className="text-[11px] text-slate-400">Required fields marked *</span>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
-                    Project Name <span className="text-rose-500">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. ERP Cloud Transformation"
-                    value={name}
-                    onChange={(e) => {
-                      setName(e.target.value);
-                      setIsDirty(true);
-                      if (errors.name) setErrors((p) => ({ ...p, name: undefined }));
-                    }}
-                    className={inputCls}
-                  />
-                  {errors.name && <p className="text-xs text-rose-500 mt-1">{errors.name}</p>}
-                </div>
-
-                <div>
-                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center justify-between mb-1.5">
-                    <span>Project Code {!isEditing && <span className="font-normal text-slate-400">(Auto-generated if empty)</span>}</span>
-                  </label>
-                  <div className="relative">
-                    <Hash className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-                    <input
-                      type="text"
-                      disabled={isEditing}
-                      placeholder={isEditing ? 'PRJ-CODE' : 'Auto (e.g. PRJ-2026-001)'}
-                      value={code}
-                      onChange={(e) => {
-                        setCode(e.target.value.toUpperCase());
-                        setIsDirty(true);
-                      }}
-                      className={`${inputCls} pl-9 uppercase font-mono`}
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div>
-                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
-                    Status
-                  </label>
-                  <select
-                    value={status}
-                    onChange={(e) => {
-                      setStatus(e.target.value);
-                      setIsDirty(true);
-                    }}
-                    className={inputCls}
-                  >
-                    <option value="draft">Draft</option>
-                    <option value="planning">Planning</option>
-                    <option value="active">Active</option>
-                    <option value="in_progress">In Progress</option>
-                    <option value="on_hold">On Hold</option>
-                    <option value="completed">Completed</option>
-                    <option value="cancelled">Cancelled</option>
-                    <option value="archived">Archived</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
-                    Priority
-                  </label>
-                  <select
-                    value={priority}
-                    onChange={(e) => {
-                      setPriority(e.target.value);
-                      setIsDirty(true);
-                    }}
-                    className={inputCls}
-                  >
-                    <option value="low">Low</option>
-                    <option value="medium">Medium</option>
-                    <option value="high">High</option>
-                    <option value="urgent">Urgent</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
-                    Progress Calculation
-                  </label>
-                  <select
-                    value={progressMode}
-                    onChange={(e) => {
-                      setProgressMode(e.target.value);
-                      setIsDirty(true);
-                    }}
-                    className={inputCls}
-                  >
-                    <option value="auto">Automatic (From Tasks)</option>
-                    <option value="manual">Manual Override</option>
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
-                  Project Description
-                </label>
-                <textarea
-                  rows={2}
-                  placeholder="Objectives, deliverables, and high-level scope..."
-                  value={description}
+            <button type="submit" form="project-form" disabled={isSubmitting} className={btn.primary}>
+              {isSubmitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              {isUploadingFiles ? 'Uploading attachments…' : isEditing ? 'Save changes' : 'Create project'}
+            </button>
+          </>
+        }
+      >
+        <form id="project-form" onSubmit={handleSubmit} className="space-y-7">
+          {/* Basics */}
+          <section className="space-y-4">
+            <div className={sectionHead}>
+              <h3 className={sectionTitle}>Basics</h3>
+            </div>
+            <div className="grid gap-4 md:grid-cols-2">
+              <Field label="Name" htmlFor="prj-name" error={errors.name}>
+                <input
+                  id="prj-name"
+                  type="text"
+                  placeholder="e.g. ERP cloud migration"
+                  value={name}
                   onChange={(e) => {
-                    setDescription(e.target.value);
+                    setName(e.target.value);
                     setIsDirty(true);
+                    if (errors.name) setErrors((p) => ({ ...p, name: undefined }));
                   }}
                   className={inputCls}
                 />
-              </div>
-            </section>
+              </Field>
+              <Field label="Code" optional={!isEditing} htmlFor="prj-code" hint={isEditing ? 'The code cannot be changed' : 'Generated if left empty'}>
+                <div className="relative">
+                  <Hash className={searchIcon} />
+                  <input
+                    id="prj-code"
+                    type="text"
+                    disabled={isEditing}
+                    placeholder={isEditing ? 'PRJ-CODE' : 'Auto (e.g. PRJ-2026-001)'}
+                    value={code}
+                    onChange={(e) => {
+                      setCode(e.target.value.toUpperCase());
+                      setIsDirty(true);
+                    }}
+                    className={`${inputDisabled} pl-9 font-mono uppercase`}
+                  />
+                </div>
+              </Field>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-3">
+              <Field label="Status" htmlFor="prj-status">
+                <select id="prj-status" value={status} onChange={dirty(setStatus)} className={inputCls}>
+                  {PROJECT_STATUSES.map(([v, l]) => (
+                    <option key={v} value={v}>
+                      {l}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Priority" htmlFor="prj-priority">
+                <select id="prj-priority" value={priority} onChange={dirty(setPriority)} className={inputCls}>
+                  <option value="low">Low</option>
+                  <option value="medium">Medium</option>
+                  <option value="high">High</option>
+                  <option value="urgent">Urgent</option>
+                </select>
+              </Field>
+              <Field label="Progress" htmlFor="prj-progress">
+                <select id="prj-progress" value={progressMode} onChange={dirty(setProgressMode)} className={inputCls}>
+                  <option value="auto">Automatic, from tasks</option>
+                  <option value="manual">Set manually</option>
+                </select>
+              </Field>
+            </div>
+            <Field label="Description" optional htmlFor="prj-desc">
+              <textarea
+                id="prj-desc"
+                rows={2}
+                placeholder="Objectives, deliverables and scope"
+                value={description}
+                onChange={dirty(setDescription)}
+                className={textareaCls}
+              />
+            </Field>
+          </section>
 
-            {/* SECTION 2: CLIENT / CUSTOMER */}
-            <section className="space-y-3 rounded-2xl border border-[#EAECF0] dark:border-[#1A3125] p-4 bg-slate-50/50 dark:bg-[#0A110D]/40">
+          {/* Client */}
+          <section className="space-y-3">
+            <div className={sectionHead}>
+              <h3 className={sectionTitle}>
+                <Building2 className="h-4 w-4 text-slate-400" /> Client
+              </h3>
+              {selectedClient && !isClientPickerOpen && (
+                <button type="button" onClick={() => setIsClientPickerOpen(true)} className={linkBtn}>
+                  Change client
+                </button>
+              )}
+            </div>
+
+            {selectedClient && (
+              <div className="flex items-start justify-between gap-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3 dark:border-[#00C471]/30 dark:bg-[#00C471]/10">
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-semibold text-slate-900 dark:text-white">{selectedClient.companyName}</span>
+                    <span className="rounded-full bg-white px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-700 dark:bg-[#0A110D] dark:text-emerald-300">
+                      {selectedClient.currency || 'PKR'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-700 dark:text-slate-200">
+                    {selectedClient.name} · {selectedClient.email}
+                    {selectedClient.phone ? ` · ${selectedClient.phone}` : ''}
+                  </p>
+                  {selectedClient.address && <p className="truncate text-xs text-slate-600 dark:text-slate-300">{selectedClient.address}</p>}
+                </div>
+                <Check className="h-4 w-4 shrink-0 text-emerald-700 dark:text-emerald-300" aria-label="Selected" />
+              </div>
+            )}
+
+            {isClientPickerOpen && (
+              <div className="space-y-2.5">
+                <div className="relative">
+                  <Search className={searchIcon} />
+                  <input
+                    type="text"
+                    aria-label="Search clients"
+                    placeholder="Search by company, contact, email or currency"
+                    value={clientSearch}
+                    onChange={(e) => setClientSearch(e.target.value)}
+                    className={`${inputCls} pl-9`}
+                  />
+                </div>
+
+                {isClientsLoading ? (
+                  <div className="py-6 text-center text-xs text-slate-500 dark:text-slate-400">Loading clients…</div>
+                ) : isClientsError ? (
+                  <div className={errorBox}>
+                    <span className="flex items-center gap-2">
+                      <AlertCircle className="h-4 w-4" /> Could not load clients.
+                    </span>
+                    <button type="button" onClick={refetchClients} className="inline-flex items-center gap-1 font-semibold underline cursor-pointer">
+                      <RefreshCw className="h-3 w-3" /> Retry
+                    </button>
+                  </div>
+                ) : filteredClients.length === 0 ? (
+                  <div className={emptyBox}>No matching clients.</div>
+                ) : (
+                  <div className="grid max-h-48 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
+                    {filteredClients.map((cli) => (
+                      <button key={cli._id} type="button" aria-pressed={cli._id === clientId} onClick={() => handleSelectClient(cli)} className={pickCard(cli._id === clientId)}>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate text-sm font-semibold text-slate-900 dark:text-white">{cli.companyName}</span>
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-700 dark:bg-white/5 dark:text-slate-300">
+                            {cli.currency || 'PKR'}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">
+                          {cli.name} · {cli.email}
+                        </p>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+            {errors.clientId && (
+              <p className="text-xs text-rose-600 dark:text-rose-400" role="alert">
+                {errors.clientId}
+              </p>
+            )}
+          </section>
+
+          {/* Ownership */}
+          <section className="space-y-4">
+            <div className={sectionHead}>
+              <h3 className={sectionTitle}>
+                <Users className="h-4 w-4 text-slate-400" /> Department and ownership
+              </h3>
+            </div>
+
+            <Field
+              label="Department"
+              htmlFor="prj-dept"
+              error={errors.departmentId}
+              hint={deptLocked ? 'You can only create projects in your own department' : undefined}
+            >
+              <select
+                id="prj-dept"
+                disabled={deptLocked}
+                value={departmentId}
+                onChange={(e) => {
+                  setDepartmentId(e.target.value);
+                  setTeamId('');
+                  setIsDirty(true);
+                  if (errors.departmentId) setErrors((p) => ({ ...p, departmentId: undefined }));
+                }}
+                className={inputDisabled}
+              >
+                <option value="">Choose a department</option>
+                {departments.map((d) => (
+                  <option key={d._id} value={d._id}>
+                    {d.name} {d.code ? `(${d.code})` : ''}
+                  </option>
+                ))}
+              </select>
+            </Field>
+
+            {/* Project manager */}
+            <div className="space-y-2.5">
               <div className="flex items-center justify-between">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                  2. Client / Customer <span className="text-rose-500">*</span>
-                </h3>
-                {selectedClient && !isClientPickerOpen && (
-                  <button
-                    type="button"
-                    onClick={() => setIsClientPickerOpen(true)}
-                    className="text-xs font-semibold text-[#00C471] hover:underline"
-                  >
-                    Change Client
+                <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">Project manager</span>
+                {selectedManagerEmp && !isManagerPickerOpen && (
+                  <button type="button" onClick={() => setIsManagerPickerOpen(true)} className={linkBtn}>
+                    Change manager
                   </button>
                 )}
               </div>
 
-              {selectedClient && (
-                <div className="p-3.5 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/60 flex items-start justify-between gap-3">
-                  <div className="space-y-1 min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-xs font-bold text-slate-900 dark:text-white">
-                        {selectedClient.companyName}
-                      </span>
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
-                        {selectedClient.currency || 'PKR'}
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-slate-600 dark:text-slate-300">
-                      Contact: <span className="font-semibold">{selectedClient.name}</span> · {selectedClient.email}
-                      {selectedClient.phone ? ` · ${selectedClient.phone}` : ''}
-                    </p>
-                    {selectedClient.address && (
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                        {selectedClient.address}
-                      </p>
-                    )}
-                  </div>
-                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 shrink-0">
-                    <Check className="w-3.5 h-3.5" /> Selected
-                  </span>
-                </div>
+              {selectedManagerEmp && (
+                <EmployeeOptionCard
+                  emp={selectedManagerEmp}
+                  selected
+                  isLeader
+                  leaderLabel="Project manager"
+                  rightSlot={<Check className="h-4 w-4 text-emerald-700 dark:text-emerald-300" aria-label="Selected" />}
+                />
               )}
 
-              {isClientPickerOpen && (
-                <div className="space-y-2.5">
+              {isManagerPickerOpen && (
+                <div className="space-y-2">
                   <div className="relative">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-3" />
+                    <Search className={searchIcon} />
                     <input
                       type="text"
-                      placeholder="Search client by company, contact name, email, or currency..."
-                      value={clientSearch}
-                      onChange={(e) => setClientSearch(e.target.value)}
+                      aria-label="Search managers"
+                      placeholder="Search by name, employee ID, designation or department"
+                      value={managerSearch}
+                      onChange={(e) => setManagerSearch(e.target.value)}
                       className={`${inputCls} pl-9`}
                     />
                   </div>
 
-                  {isClientsLoading ? (
-                    <div className="py-6 text-center text-xs text-slate-500">Loading clients...</div>
-                  ) : isClientsError ? (
-                    <div className="flex items-center justify-between p-3 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 text-xs text-rose-600">
+                  {isEmployeesLoading ? (
+                    <div className="py-6 text-center text-xs text-slate-500 dark:text-slate-400">Loading employees…</div>
+                  ) : isEmployeesError ? (
+                    <div className={errorBox}>
                       <span className="flex items-center gap-2">
-                        <AlertCircle className="w-4 h-4" /> Failed to load clients.
+                        <AlertCircle className="h-4 w-4" /> Could not load employees.
                       </span>
-                      <button type="button" onClick={refetchClients} className="inline-flex items-center gap-1 font-semibold underline">
-                        <RefreshCw className="w-3 h-3" /> Retry
+                      <button type="button" onClick={refetchEmployees} className="inline-flex items-center gap-1 font-semibold underline cursor-pointer">
+                        <RefreshCw className="h-3 w-3" /> Retry
                       </button>
                     </div>
-                  ) : filteredClients.length === 0 ? (
-                    <div className="py-6 text-center text-xs text-slate-500 border border-dashed border-slate-200 dark:border-slate-800 rounded-xl">
-                      No matching clients found.
-                    </div>
+                  ) : filteredManagers.length === 0 ? (
+                    <div className={emptyBox}>No employees with an active user account match.</div>
                   ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-48 overflow-y-auto pr-1">
-                      {filteredClients.map((cli) => {
-                        const isSelected = cli._id === clientId;
+                    <div className="max-h-56 space-y-2 overflow-y-auto pr-1">
+                      {filteredManagers.slice(0, 25).map((emp) => {
+                        const isSelected = (emp.userId?._id || emp.userId) === managerId;
                         return (
-                          <button
-                            key={cli._id}
-                            type="button"
-                            onClick={() => handleSelectClient(cli)}
-                            className={`text-left p-3 rounded-xl border transition ${
-                              isSelected
-                                ? 'bg-emerald-50/80 dark:bg-emerald-950/30 border-emerald-400'
-                                : 'bg-white dark:bg-slate-900/60 border-slate-200 dark:border-slate-800 hover:border-emerald-300'
-                            }`}
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                                {cli.companyName}
+                          <EmployeeOptionCard
+                            key={emp._id}
+                            emp={emp}
+                            selected={isSelected}
+                            onClick={() => handleSelectManager(emp)}
+                            rightSlot={
+                              <span
+                                className={cn(
+                                  'rounded-md px-2.5 py-1 text-[11px] font-semibold',
+                                  isSelected ? 'bg-[#00C471] text-white' : 'bg-slate-100 text-slate-600 dark:bg-white/5 dark:text-slate-300'
+                                )}
+                              >
+                                {isSelected ? 'Selected' : 'Select'}
                               </span>
-                              <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
-                                {cli.currency || 'PKR'}
-                              </span>
-                            </div>
-                            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                              {cli.name} · {cli.email}
-                            </p>
-                          </button>
+                            }
+                          />
                         );
                       })}
                     </div>
                   )}
                 </div>
               )}
-              {errors.clientId && <p className="text-xs text-rose-500">{errors.clientId}</p>}
-            </section>
+              {errors.managerId && (
+                <p className="text-xs text-rose-600 dark:text-rose-400" role="alert">
+                  {errors.managerId}
+                </p>
+              )}
+            </div>
 
-            {/* SECTION 3: DEPARTMENT, MANAGER & TEAM */}
-            <section className="space-y-4 rounded-2xl border border-[#EAECF0] dark:border-[#1A3125] p-4 bg-slate-50/50 dark:bg-[#0A110D]/40">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                3. Department, Project Manager & Squad
-              </h3>
-
-              {/* Department */}
-              <div>
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
-                  Department <span className="text-rose-500">*</span>
-                </label>
-                <div className="relative">
-                  <Building2 className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-                  <select
-                    disabled={isDeptScoped && Boolean(userDeptId)}
-                    value={departmentId}
-                    onChange={(e) => {
-                      setDepartmentId(e.target.value);
+            {/* Team */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  Team <span className="font-normal text-slate-400">(optional)</span>
+                </span>
+                {selectedTeam && (
+                  <button
+                    type="button"
+                    onClick={() => {
                       setTeamId('');
                       setIsDirty(true);
-                      if (errors.departmentId) setErrors((p) => ({ ...p, departmentId: undefined }));
                     }}
-                    className={`${inputCls} pl-9`}
+                    className="text-xs font-semibold text-slate-500 hover:text-rose-600 dark:text-slate-400 cursor-pointer"
                   >
-                    <option value="">Select Department</option>
-                    {departments.map((d) => (
-                      <option key={d._id} value={d._id}>
-                        {d.name} {d.code ? `(${d.code})` : ''}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                {errors.departmentId && <p className="text-xs text-rose-500 mt-1">{errors.departmentId}</p>}
+                    Clear team
+                  </button>
+                )}
               </div>
 
-              {/* Project Manager */}
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    Project Manager <span className="text-rose-500">*</span>
-                  </label>
-                  {selectedManagerEmp && !isManagerPickerOpen && (
-                    <button
-                      type="button"
-                      onClick={() => setIsManagerPickerOpen(true)}
-                      className="text-xs font-semibold text-[#00C471] hover:underline"
-                    >
-                      Change Manager
-                    </button>
-                  )}
+              <div className="relative">
+                <Search className={searchIcon} />
+                <input
+                  type="text"
+                  aria-label="Search teams"
+                  placeholder="Search by team name, code or leader"
+                  value={teamSearch}
+                  onChange={(e) => setTeamSearch(e.target.value)}
+                  className={`${inputCls} pl-9`}
+                />
+              </div>
+
+              {isTeamsLoading ? (
+                <div className="py-4 text-center text-xs text-slate-500 dark:text-slate-400">Loading teams…</div>
+              ) : isTeamsError ? (
+                <div className={errorBox}>
+                  <span>Could not load teams.</span>
+                  <button type="button" onClick={refetchTeams} className="inline-flex items-center gap-1 font-semibold underline cursor-pointer">
+                    <RefreshCw className="h-3 w-3" /> Retry
+                  </button>
                 </div>
+              ) : filteredTeams.length === 0 ? (
+                <div className={emptyBox}>
+                  No active teams{departmentId ? ' in this department' : ''}.{!isEditing && ' You can still add individual members below.'}
+                </div>
+              ) : (
+                <div className="grid max-h-44 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
+                  {filteredTeams.map((t) => {
+                    const isSelected = t._id === teamId;
+                    return (
+                      <button
+                        key={t._id}
+                        type="button"
+                        aria-pressed={isSelected}
+                        onClick={() => {
+                          setTeamId(isSelected ? '' : t._id);
+                          setIsDirty(true);
+                        }}
+                        className={pickCard(isSelected)}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate text-sm font-semibold text-slate-900 dark:text-white">{t.name}</span>
+                          <StatusBadge status={t.status || 'active'} />
+                        </div>
+                        <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                          <span className="font-mono">{t.code}</span>
+                          {t.leaderId?.name && (
+                            <span className="inline-flex items-center gap-1">
+                              <Crown className="h-3 w-3 text-amber-500" /> {t.leaderId.name}
+                            </span>
+                          )}
+                          <span className="inline-flex items-center gap-1">
+                            <Users className="h-3 w-3" /> {t.members?.length || 0}
+                          </span>
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </section>
 
-                {selectedManagerEmp && (
-                  <EmployeeOptionCard
-                    emp={selectedManagerEmp}
-                    selected
-                    isLeader
-                    leaderLabel="Project Manager"
-                    rightSlot={
-                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
-                        <Check className="w-3.5 h-3.5" /> Selected
-                      </span>
-                    }
-                  />
-                )}
+          {/* Members (create only) */}
+          {!isEditing && (
+            <section className="space-y-3">
+              <div className={sectionHead}>
+                <h3 className={sectionTitle}>
+                  Members <span className="text-xs font-normal text-slate-400">(optional)</span>
+                </h3>
+                <span className="text-xs text-slate-500 dark:text-slate-400">{selectedMembers.length} selected</span>
+              </div>
 
-                {isManagerPickerOpen && (
-                  <div className="space-y-2">
-                    <div className="relative">
-                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-3" />
-                      <input
-                        type="text"
-                        placeholder="Search manager by name, EMP-ID, designation, or department..."
-                        value={managerSearch}
-                        onChange={(e) => setManagerSearch(e.target.value)}
-                        className={`${inputCls} pl-9`}
+              {selectedMembers.length > 0 && (
+                <div className="space-y-2">
+                  {selectedMembers.map((m) => {
+                    const emp = employees.find((e) => e._id === m.employeeId);
+                    if (!emp) return null;
+                    return (
+                      <EmployeeOptionCard
+                        key={m.employeeId}
+                        emp={emp}
+                        selected
+                        rightSlot={
+                          <div className="flex items-center gap-1.5">
+                            <select
+                              value={m.projectRole}
+                              onChange={(e) => handleMemberRoleChange(m.employeeId, e.target.value)}
+                              aria-label={`Role for ${emp.name}`}
+                              className={cn(inputCls, 'h-8 w-auto px-2 text-xs')}
+                            >
+                              {PROJECT_ROLES.map((r) => (
+                                <option key={r} value={r}>
+                                  {r}
+                                </option>
+                              ))}
+                            </select>
+                            <button
+                              type="button"
+                              onClick={() => handleToggleMember(m.employeeId)}
+                              aria-label={`Remove ${emp.name}`}
+                              className="rounded-md p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/30 cursor-pointer"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        }
                       />
-                    </div>
-
-                    {isEmployeesLoading ? (
-                      <div className="py-6 text-center text-xs text-slate-500">Loading eligible employees...</div>
-                    ) : isEmployeesError ? (
-                      <div className="flex items-center justify-between p-3 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 text-xs text-rose-600">
-                        <span className="flex items-center gap-2">
-                          <AlertCircle className="w-4 h-4" /> Failed to load employees.
-                        </span>
-                        <button type="button" onClick={refetchEmployees} className="inline-flex items-center gap-1 font-semibold underline">
-                          <RefreshCw className="w-3 h-3" /> Retry
-                        </button>
-                      </div>
-                    ) : filteredManagers.length === 0 ? (
-                      <div className="py-6 text-center text-xs text-slate-500 border border-dashed border-slate-200 dark:border-slate-800 rounded-xl">
-                        No eligible employees found with an active user account.
-                      </div>
-                    ) : (
-                      <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
-                        {filteredManagers.slice(0, 25).map((emp) => {
-                          const uid = emp.userId?._id || emp.userId;
-                          const isSelected = uid === managerId;
-                          return (
-                            <EmployeeOptionCard
-                              key={emp._id}
-                              emp={emp}
-                              selected={isSelected}
-                              onClick={() => handleSelectManager(emp)}
-                              rightSlot={
-                                <span
-                                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold ${
-                                    isSelected
-                                      ? 'bg-[#00C471] text-white'
-                                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
-                                  }`}
-                                >
-                                  {isSelected ? 'Selected' : 'Select'}
-                                </span>
-                              }
-                            />
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                )}
-                {errors.managerId && <p className="text-xs text-rose-500">{errors.managerId}</p>}
-              </div>
-
-              {/* Assigned Squad / Team */}
-              <div className="space-y-2.5 pt-2 border-t border-slate-200/70 dark:border-[#1A3125]">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    Assigned Team / Squad <span className="font-normal text-slate-400">(Optional)</span>
-                  </label>
-                  {selectedTeam && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setTeamId('');
-                        setIsDirty(true);
-                      }}
-                      className="text-xs font-semibold text-slate-500 hover:text-rose-500"
-                    >
-                      Clear Squad
-                    </button>
-                  )}
+                    );
+                  })}
                 </div>
+              )}
 
-                <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-3" />
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                <div className="relative sm:col-span-2">
+                  <Search className={searchIcon} />
                   <input
                     type="text"
-                    placeholder="Search squad by name, code, or leader..."
-                    value={teamSearch}
-                    onChange={(e) => setTeamSearch(e.target.value)}
+                    aria-label="Search employees"
+                    placeholder="Search by name, employee ID, designation or department"
+                    value={memberSearch}
+                    onChange={(e) => setMemberSearch(e.target.value)}
                     className={`${inputCls} pl-9`}
                   />
                 </div>
+                <select aria-label="Filter by role" value={memberRoleFilter} onChange={(e) => setMemberRoleFilter(e.target.value)} className={inputCls}>
+                  <option value="">All roles</option>
+                  {availableRoleFilters.map((role) => (
+                    <option key={role} value={role}>
+                      {role}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-                {isTeamsLoading ? (
-                  <div className="py-4 text-center text-xs text-slate-500">Loading teams...</div>
-                ) : isTeamsError ? (
-                  <div className="flex items-center justify-between p-3 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 text-xs text-rose-600">
-                    <span>Failed to load teams.</span>
-                    <button type="button" onClick={refetchTeams} className="underline font-semibold">
-                      Retry
-                    </button>
-                  </div>
-                ) : filteredTeams.length === 0 ? (
-                  <div className="py-4 text-center text-xs text-slate-500 border border-dashed border-slate-200 dark:border-slate-800 rounded-xl">
-                    No active teams found{departmentId ? ' in selected department' : ''}. You can still assign individual members below.
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-44 overflow-y-auto pr-1">
-                    {filteredTeams.map((t) => {
-                      const isSelected = t._id === teamId;
-                      return (
-                        <button
-                          key={t._id}
-                          type="button"
-                          onClick={() => {
-                            setTeamId(isSelected ? '' : t._id);
-                            setIsDirty(true);
-                          }}
-                          className={`text-left p-3 rounded-xl border transition ${
-                            isSelected
-                              ? 'bg-emerald-50/80 dark:bg-emerald-950/30 border-emerald-400'
-                              : 'bg-white dark:bg-slate-900/60 border-slate-200 dark:border-slate-800 hover:border-emerald-300'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                              {t.name}
-                            </span>
-                            <StatusBadge status={t.status || 'active'} />
-                          </div>
-                          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 flex items-center gap-2 flex-wrap">
-                            <span className="font-mono">{t.code}</span>
-                            {t.leaderId?.name && (
-                              <span className="inline-flex items-center gap-1">
-                                <Crown className="w-3 h-3 text-amber-500" /> {t.leaderId.name}
-                              </span>
+              {filteredMembers.length === 0 ? (
+                <div className={emptyBox}>No matching employees.</div>
+              ) : (
+                <div className="max-h-56 space-y-2 overflow-y-auto pr-1">
+                  {filteredMembers.slice(0, memberVisibleLimit).map((emp) => {
+                    const isSelected = selectedMemberSet.has(emp._id);
+                    return (
+                      <EmployeeOptionCard
+                        key={emp._id}
+                        emp={emp}
+                        selected={isSelected}
+                        onClick={() => handleToggleMember(emp._id)}
+                        rightSlot={
+                          <span
+                            className={cn(
+                              'flex h-5 w-5 items-center justify-center rounded-md border',
+                              isSelected ? 'border-[#00C471] bg-[#00C471] text-white' : 'border-slate-300 dark:border-slate-600'
                             )}
-                            <span className="inline-flex items-center gap-1">
-                              <Users className="w-3 h-3" /> {t.members?.length || 0}
-                            </span>
-                          </p>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
+                          >
+                            {isSelected && <Check className="h-3.5 w-3.5" />}
+                          </span>
+                        }
+                      />
+                    );
+                  })}
+                  {filteredMembers.length > memberVisibleLimit && (
+                    <button type="button" onClick={() => setMemberVisibleLimit((v) => v + 20)} className={cn(linkBtn, 'w-full py-2')}>
+                      Show more ({filteredMembers.length - memberVisibleLimit} remaining)
+                    </button>
+                  )}
+                </div>
+              )}
             </section>
+          )}
 
-            {/* SECTION 4: ADDITIONAL PROJECT MEMBERS (CREATE MODE) */}
-            {!isEditing && (
-              <section className="space-y-3 rounded-2xl border border-[#EAECF0] dark:border-[#1A3125] p-4 bg-slate-50/50 dark:bg-[#0A110D]/40">
-                <div className="flex items-center justify-between flex-wrap gap-2">
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                    4. Additional Project Members ({selectedMembers.length} selected)
-                  </h3>
-                  <span className="text-[11px] text-slate-400">Optional initial roster</span>
-                </div>
+          {/* Schedule */}
+          <section className="space-y-4">
+            <div className={sectionHead}>
+              <h3 className={sectionTitle}>
+                <Calendar className="h-4 w-4 text-slate-400" /> Schedule
+              </h3>
+              {durationLabel && (
+                <span className="inline-flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400">
+                  <Clock className="h-3 w-3" /> {durationLabel}
+                </span>
+              )}
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Start date" htmlFor="prj-start">
+                <input
+                  id="prj-start"
+                  type="date"
+                  value={startDate}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setStartDate(val);
+                    setIsDirty(true);
+                    validateDates(val, endDate);
+                  }}
+                  className={inputCls}
+                />
+              </Field>
+              <Field label="End date" htmlFor="prj-end" error={errors.endDate}>
+                <input
+                  id="prj-end"
+                  type="date"
+                  min={startDate || undefined}
+                  value={endDate}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setEndDate(val);
+                    setIsDirty(true);
+                    validateDates(startDate, val);
+                  }}
+                  className={inputCls}
+                />
+              </Field>
+            </div>
+          </section>
 
-                {selectedMembers.length > 0 && (
-                  <div className="space-y-2">
-                    {selectedMembers.map((m) => {
-                      const emp = employees.find((e) => e._id === m.employeeId);
-                      if (!emp) return null;
-                      return (
-                        <EmployeeOptionCard
-                          key={m.employeeId}
-                          emp={emp}
-                          selected
-                          rightSlot={
-                            <div className="flex items-center gap-2">
-                              <select
-                                value={m.projectRole}
-                                onChange={(e) => handleMemberRoleChange(m.employeeId, e.target.value)}
-                                aria-label={`Role for ${emp.name}`}
-                                className="px-2 py-1 text-[11px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200"
-                              >
-                                {PROJECT_ROLES.map((r) => (
-                                  <option key={r} value={r}>
-                                    {r}
-                                  </option>
-                                ))}
-                              </select>
-                              <button
-                                type="button"
-                                onClick={() => handleToggleMember(m.employeeId)}
-                                aria-label={`Remove ${emp.name}`}
-                                className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/30"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          }
-                        />
-                      );
-                    })}
-                  </div>
-                )}
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  <div className="relative sm:col-span-2">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-3" />
-                    <input
-                      type="text"
-                      placeholder="Search employees by name, EMP-ID, designation, or department..."
-                      value={memberSearch}
-                      onChange={(e) => setMemberSearch(e.target.value)}
-                      className={`${inputCls} pl-9`}
-                    />
-                  </div>
-                  <select
-                    value={memberRoleFilter}
-                    onChange={(e) => setMemberRoleFilter(e.target.value)}
-                    className={inputCls}
-                  >
-                    <option value="">All Roles</option>
-                    {availableRoleFilters.map((role) => (
-                      <option key={role} value={role}>
-                        {role}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {filteredMembers.length === 0 ? (
-                  <div className="py-5 text-center text-xs text-slate-500 border border-dashed border-slate-200 dark:border-slate-800 rounded-xl">
-                    No matching employees found.
-                  </div>
-                ) : (
-                  <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
-                    {filteredMembers.slice(0, memberVisibleLimit).map((emp) => {
-                      const isSelected = selectedMemberSet.has(emp._id);
-                      return (
-                        <EmployeeOptionCard
-                          key={emp._id}
-                          emp={emp}
-                          selected={isSelected}
-                          onClick={() => handleToggleMember(emp._id)}
-                          rightSlot={
-                            <span
-                              className={`w-5 h-5 rounded-md border flex items-center justify-center ${
-                                isSelected
-                                  ? 'bg-[#00C471] border-[#00C471] text-white'
-                                  : 'border-slate-300 dark:border-slate-600'
-                              }`}
-                            >
-                              {isSelected && <Check className="w-3.5 h-3.5" />}
-                            </span>
-                          }
-                        />
-                      );
-                    })}
-                    {filteredMembers.length > memberVisibleLimit && (
-                      <button
-                        type="button"
-                        onClick={() => setMemberVisibleLimit((v) => v + 20)}
-                        className="w-full py-2 text-xs font-semibold text-[#00C471] hover:underline"
-                      >
-                        Show more ({filteredMembers.length - memberVisibleLimit} remaining)
-                      </button>
-                    )}
-                  </div>
-                )}
-              </section>
-            )}
-
-            {/* SECTION 5: TIMELINE & DATES */}
-            <section className="space-y-4 rounded-2xl border border-[#EAECF0] dark:border-[#1A3125] p-4 bg-slate-50/50 dark:bg-[#0A110D]/40">
-              <div className="flex items-center justify-between flex-wrap gap-2">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                  {isEditing ? '4.' : '5.'} Timeline & Dates
+          {/* Budget (hidden, and not sent, when the API withheld financials) */}
+          {showFinancials && (
+            <section className="space-y-4">
+              <div className={sectionHead}>
+                <h3 className={sectionTitle}>
+                  <Wallet className="h-4 w-4 text-slate-400" /> Billing and budget
                 </h3>
-                {durationLabel && (
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800/60">
-                    <Clock className="w-3 h-3" /> Planned Duration: {durationLabel}
-                  </span>
-                )}
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
-                    Start Date
-                  </label>
-                  <div className="relative">
-                    <Calendar className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-                    <input
-                      type="date"
-                      value={startDate}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setStartDate(val);
-                        setIsDirty(true);
-                        validateDates(val, endDate);
-                      }}
-                      className={`${inputCls} pl-9`}
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
-                    End Date / Deadline
-                  </label>
-                  <div className="relative">
-                    <Calendar className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-                    <input
-                      type="date"
-                      min={startDate || undefined}
-                      value={endDate}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setEndDate(val);
-                        setIsDirty(true);
-                        validateDates(startDate, val);
-                      }}
-                      className={`${inputCls} pl-9`}
-                    />
-                  </div>
-                  {errors.endDate && <p className="text-xs text-rose-500 mt-1">{errors.endDate}</p>}
-                </div>
-              </div>
-            </section>
-
-            {/* SECTION 6: BUDGET & CURRENCY */}
-            <section className="space-y-4 rounded-2xl border border-[#EAECF0] dark:border-[#1A3125] p-4 bg-slate-50/50 dark:bg-[#0A110D]/40">
-              <div className="flex items-center justify-between flex-wrap gap-2">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                  {isEditing ? '5.' : '6.'} Budget & Currency Configuration
-                </h3>
-                <span className="text-[11px] text-slate-500">
-                  Active Currency: <strong className="font-mono">{currencyMeta.code} ({currencyMeta.symbol})</strong>
+                <span className="font-mono text-xs text-slate-500 dark:text-slate-400">
+                  {currencyMeta.code} ({currencyMeta.symbol})
                 </span>
               </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
-                    Billing Model
-                  </label>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label="Billing" htmlFor="prj-billing">
+                  <select id="prj-billing" value={billingType} onChange={dirty(setBillingType)} className={inputCls}>
+                    <option value="hourly">Hourly rate</option>
+                    <option value="fixed">Fixed price</option>
+                    <option value="non_billable">Internal, not billable</option>
+                  </select>
+                </Field>
+                <Field label="Currency" htmlFor="prj-currency">
                   <select
-                    value={billingType}
+                    id="prj-currency"
+                    value={currency}
                     onChange={(e) => {
-                      setBillingType(e.target.value);
+                      setCurrency(e.target.value);
+                      setCurrencyManuallySet(true);
                       setIsDirty(true);
                     }}
                     className={inputCls}
                   >
-                    <option value="hourly">Hourly Rate</option>
-                    <option value="fixed">Fixed Price</option>
-                    <option value="non_billable">Internal / Non-Billable</option>
+                    {filteredCurrencies.map((c) => (
+                      <option key={c.code} value={c.code}>
+                        {c.code} ({c.symbol}) — {c.name}
+                      </option>
+                    ))}
                   </select>
-                </div>
-
-                <div>
-                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
-                    Currency
-                  </label>
-                  <div className="space-y-1.5">
-                    <select
-                      value={currency}
-                      onChange={(e) => {
-                        setCurrency(e.target.value);
-                        setCurrencyManuallySet(true);
-                        setIsDirty(true);
-                      }}
-                      className={inputCls}
-                    >
-                      {filteredCurrencies.map((c) => (
-                        <option key={c.code} value={c.code}>
-                          {c.code} ({c.symbol}) — {c.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
-                    Hourly Billing Rate ({currencyMeta.code} / hr)
-                  </label>
+                </Field>
+                <Field
+                  label={`Hourly rate (${currencyMeta.code} / hr)`}
+                  htmlFor="prj-rate"
+                  error={errors.hourlyRate}
+                  hint={billingType === 'non_billable' ? 'Not used for internal projects' : undefined}
+                >
                   <div className="relative">
-                    <span className="absolute left-3 top-2.5 text-xs font-mono font-bold text-slate-500">
-                      {currencyMeta.symbol}
-                    </span>
+                    <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 font-mono text-xs font-semibold text-slate-500">{currencyMeta.symbol}</span>
                     <input
+                      id="prj-rate"
                       type="number"
                       min="0"
                       step="1"
@@ -1262,21 +1152,15 @@ export const ProjectModal = ({ isOpen, onClose, project = null }) => {
                         setIsDirty(true);
                         if (errors.hourlyRate) setErrors((p) => ({ ...p, hourlyRate: undefined }));
                       }}
-                      className={`${inputCls} pl-11 font-mono tabular-nums`}
+                      className={`${inputDisabled} pl-11 tabular-nums`}
                     />
                   </div>
-                  {errors.hourlyRate && <p className="text-xs text-rose-500 mt-1">{errors.hourlyRate}</p>}
-                </div>
-
-                <div>
-                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
-                    Project Budget ({currencyMeta.code})
-                  </label>
+                </Field>
+                <Field label={`Budget (${currencyMeta.code})`} htmlFor="prj-budget" error={errors.budget}>
                   <div className="relative">
-                    <span className="absolute left-3 top-2.5 text-xs font-mono font-bold text-slate-500">
-                      {currencyMeta.symbol}
-                    </span>
+                    <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 font-mono text-xs font-semibold text-slate-500">{currencyMeta.symbol}</span>
                     <input
+                      id="prj-budget"
                       type="number"
                       min="0"
                       step="100"
@@ -1286,108 +1170,76 @@ export const ProjectModal = ({ isOpen, onClose, project = null }) => {
                         setIsDirty(true);
                         if (errors.budget) setErrors((p) => ({ ...p, budget: undefined }));
                       }}
-                      className={`${inputCls} pl-11 font-mono tabular-nums`}
+                      className={`${inputCls} pl-11 tabular-nums`}
                     />
                   </div>
-                  {errors.budget && <p className="text-xs text-rose-500 mt-1">{errors.budget}</p>}
-                </div>
+                </Field>
               </div>
             </section>
+          )}
 
-            {/* SECTION 7: ATTACHMENTS (CREATE MODE, PERMISSION GATED) */}
-            {!isEditing && canUploadAttachments && (
-              <section className="space-y-3 rounded-2xl border border-[#EAECF0] dark:border-[#1A3125] p-4 bg-slate-50/50 dark:bg-[#0A110D]/40">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                  7. Project Documents & Attachments
+          {/* Attachments (create only, permission gated) */}
+          {!isEditing && canUploadAttachments && (
+            <section className="space-y-3">
+              <div className={sectionHead}>
+                <h3 className={sectionTitle}>
+                  <Paperclip className="h-4 w-4 text-slate-400" /> Attachments <span className="text-xs font-normal text-slate-400">(optional)</span>
                 </h3>
-
-                <div
-                  onClick={() => fileInputRef.current?.click()}
-                  onDragOver={(e) => e.preventDefault()}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    handleAddFiles(e.dataTransfer.files);
-                  }}
-                  className="flex flex-col items-center justify-center p-5 border-2 border-dashed border-slate-200 dark:border-[#1A3125] hover:border-[#00C471] rounded-2xl cursor-pointer bg-white dark:bg-[#111D17] transition"
-                >
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    multiple
-                    onChange={(e) => handleAddFiles(e.target.files)}
-                    className="hidden"
-                  />
-                  <UploadCloud className="w-7 h-7 text-slate-400 mb-1.5" />
-                  <p className="text-xs font-medium text-slate-700 dark:text-slate-200">
-                    Click or drag & drop Scope of Work, Contracts, or Briefs
-                  </p>
-                  <p className="text-[11px] text-slate-400 mt-0.5">
-                    PDF, Office docs, Images, CSV, ZIP (Max 25 MB per file)
-                  </p>
-                </div>
-
-                {queuedFiles.length > 0 && (
-                  <div className="space-y-1.5">
-                    {queuedFiles.map((file, idx) => (
-                      <div
-                        key={`${file.name}-${idx}`}
-                        className="flex items-center justify-between px-3 py-2 rounded-xl bg-white dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 text-xs"
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <FileText className="w-4 h-4 text-[#00C471] shrink-0" />
-                          <span className="font-medium text-slate-800 dark:text-slate-200 truncate">
-                            {file.name}
-                          </span>
-                          <span className="text-[11px] text-slate-400 shrink-0">
-                            ({formatFileSize(file.size)})
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setQueuedFiles((prev) => prev.filter((_, i) => i !== idx))}
-                          className="p-1 text-rose-500 hover:bg-rose-50 rounded-lg"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </section>
-            )}
-
-            {/* Sticky Footer */}
-            <div className="sticky bottom-0 flex items-center justify-between gap-3 pt-4 pb-1 border-t border-[#EAECF0] dark:border-[#1A3125] bg-white dark:bg-[#111D17]">
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                {selectedClient ? selectedClient.companyName : 'No client'} · {currencyMeta.code}
-                {!isEditing && ` · ${selectedMembers.length} member(s)`}
-              </p>
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={handleRequestClose}
-                  disabled={isSubmitting}
-                  className="px-4 py-2 text-xs font-medium rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSubmitting}
-                  className="flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-xl bg-[#00C471] hover:bg-[#049856] text-white shadow-sm transition disabled:opacity-50"
-                >
-                  {isSubmitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                  {isUploadingFiles
-                    ? 'Uploading Attachments...'
-                    : isEditing
-                      ? 'Update Project'
-                      : 'Create Project'}
-                </button>
               </div>
-            </div>
-          </form>
-        </div>
-      </div>
+
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  handleAddFiles(e.dataTransfer.files);
+                }}
+                className="flex w-full flex-col items-center justify-center rounded-lg border-2 border-dashed border-slate-200 bg-white p-5 transition-colors hover:border-[#00C471] dark:border-[#1A3125] dark:bg-[#0A110D] cursor-pointer"
+              >
+                <UploadCloud className="mb-1.5 h-6 w-6 text-slate-400" />
+                <span className="text-sm font-medium text-slate-700 dark:text-slate-200">Click or drop files: scope of work, contracts, briefs</span>
+                <span className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">PDF, Office, images, CSV or ZIP, up to 25 MB each</span>
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                onChange={(e) => {
+                  handleAddFiles(e.target.files);
+                  e.target.value = '';
+                }}
+                className="hidden"
+              />
+
+              {queuedFiles.length > 0 && (
+                <ul className="space-y-1.5">
+                  {queuedFiles.map((file, idx) => (
+                    <li
+                      key={`${file.name}-${idx}`}
+                      className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm dark:border-[#1A3125] dark:bg-[#0A110D]"
+                    >
+                      <div className="flex min-w-0 items-center gap-2">
+                        <FileText className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                        <span className="truncate font-medium text-slate-800 dark:text-slate-200">{file.name}</span>
+                        <span className="shrink-0 text-xs text-slate-500 dark:text-slate-400">{formatFileSize(file.size)}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setQueuedFiles((prev) => prev.filter((_, i) => i !== idx))}
+                        aria-label={`Remove ${file.name}`}
+                        className="rounded-md p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/30 cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          )}
+        </form>
+      </Dialog>
 
       <ConfirmDialog
         isOpen={isDiscardOpen}
@@ -1397,10 +1249,10 @@ export const ProjectModal = ({ isOpen, onClose, project = null }) => {
           setIsDirty(false);
           onClose();
         }}
-        title="Discard Unsaved Project Changes?"
-        message="You have unsaved project configuration changes. Closing now will discard your edits."
-        confirmText="Discard Changes"
-        cancelText="Keep Editing"
+        title="Discard project changes?"
+        message="Your unsaved changes to this project will be lost."
+        confirmText="Discard"
+        cancelText="Keep editing"
         isDestructive
       />
     </>

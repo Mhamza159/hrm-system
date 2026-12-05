@@ -1,630 +1,327 @@
 /**
  * @file TemplateModal.jsx
- * @description Centered modal for creating and editing Project Charters and Task Templates.
- * 
- * SPECIFICATION:
- * - Module: M22 Projects & Teams (Plan 42-11: Reusable Project & Task Templates Infrastructure)
- * - Design: Elvara Emerald / Linear Dark Craft (#0B0F17, #111827, #1E293B, #10B981)
+ * @description Create or edit a project template (milestones and tasks on a relative day plan)
+ * or a task template (a checklist that becomes subtasks).
  */
 
-import React, { useState, useEffect } from 'react';
-import {
-  X,
-  Layers,
-  CheckSquare,
-  Plus,
-  Trash2,
-  FolderKanban,
-  Flag,
-  Calendar,
-  Clock,
-  Sparkles,
-  Loader2
-} from 'lucide-react';
-import {
-  useCreateTemplateMutation,
-  useUpdateTemplateMutation
-} from '../templatesApi.js';
+import React, { useEffect, useState } from 'react';
+import { CheckSquare, FolderKanban, Globe2, Layers, Loader2, Lock, Plus, Trash2, Users, Building2 } from 'lucide-react';
 import { toast } from 'sonner';
-import { useModalDismiss } from '../../../hooks/useModalDismiss.js';
+import { Choice, Dialog, Field, btn, inputCls, textareaCls } from '../../../components/common/kit.jsx';
+import { cn, extractArray } from '../../../lib/utils.js';
+import { useCreateTemplateMutation, useUpdateTemplateMutation } from '../templatesApi.js';
+import { useGetDepartmentsQuery } from '../../departments/departmentsApi.js';
+import { useGetTeamsQuery } from '../teamsApi.js';
+import { TASK_PRIORITY } from './projectParts.jsx';
+import { useMyDepartment } from './templateParts.jsx';
+
+export const TEMPLATE_CATEGORIES = ['Software Development', 'Design Sprint', 'HR Onboarding', 'Marketing', 'Infrastructure', 'General'];
+const idOf = (v) => (v && typeof v === 'object' ? v._id : v) || '';
+const rowCls = 'h-8 rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#00C471]/30 dark:border-[#1A3125] dark:bg-[#0A110D] dark:text-slate-100';
+const iconBtn = 'grid h-8 w-8 shrink-0 place-items-center rounded-md text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/10 dark:hover:text-rose-400 cursor-pointer';
+const sectionTitle = 'text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400';
+
+const blankTask = (n, milestoneName = '') => ({ title: `Task ${n}`, priority: 'medium', dayOffset: 0, durationDays: 7, estimatedHours: 8, milestoneName, subtasks: [] });
+const initialState = (t) => {
+  const pd = t?.projectData || {};
+  const td = t?.taskData || {};
+  return {
+    type: t?.type || 'project',
+    name: t?.name || '',
+    code: t?.code || '',
+    category: t?.category || 'General',
+    scope: t?.scope || 'global',
+    departmentId: idOf(t?.departmentId),
+    teamId: idOf(t?.teamId),
+    description: t?.description || '',
+    defaultDurationDays: pd.defaultDurationDays || 30,
+    priority: (t?.type === 'task' ? td.priority : pd.priority) || 'medium',
+    milestones: t ? (pd.milestones || []).map((m) => ({ ...m })) : [{ name: 'First delivery', dayOffset: 14, description: '' }],
+    tasks: t ? (pd.tasks || []).map((x) => ({ ...x })) : [blankTask(1, 'First delivery')],
+    taskEstimatedHours: td.estimatedHours ?? 4,
+    checklist: td.checklist?.length ? [...td.checklist] : (td.subtasks || []).map((s) => s.title)
+  };
+};
 
 export const TemplateModal = ({ isOpen, onClose, template = null }) => {
-  useModalDismiss(isOpen, onClose);
   const isEditing = !!template;
   const [createTemplate, { isLoading: isCreating }] = useCreateTemplateMutation();
   const [updateTemplate, { isLoading: isUpdating }] = useUpdateTemplateMutation();
   const isSubmitting = isCreating || isUpdating;
-
-  const [type, setType] = useState('project');
-  const [name, setName] = useState('');
-  const [code, setCode] = useState('');
-  const [category, setCategory] = useState('Software Development');
-  const [scope, setScope] = useState('global');
-  const [description, setDescription] = useState('');
-
-  // Project template fields
-  const [defaultDurationDays, setDefaultDurationDays] = useState(30);
-  const [priority, setPriority] = useState('medium');
-  const [milestones, setMilestones] = useState([
-    { name: 'Sprint 1 Delivery', dayOffset: 14, description: '' }
-  ]);
-  const [tasks, setTasks] = useState([
-    {
-      title: 'Initial Architecture & Setup',
-      priority: 'high',
-      dayOffset: 0,
-      durationDays: 5,
-      estimatedHours: 20,
-      milestoneName: 'Sprint 1 Delivery',
-      subtasks: [{ title: 'Setup repository & CI/CD', description: '' }]
-    }
-  ]);
-
-  // Task template fields
-  const [taskEstimatedHours, setTaskEstimatedHours] = useState(4);
-  const [checklist, setChecklist] = useState([
-    'Review PR against coding standards',
-    'Verify unit test coverage',
-    'Check security vulnerabilities'
-  ]);
+  const myDept = useMyDepartment();
+  const [s, setS] = useState(() => initialState(template));
+  const set = (k, v) => setS((p) => ({ ...p, [k]: v }));
 
   useEffect(() => {
-    if (template) {
-      setType(template.type || 'project');
-      setName(template.name || '');
-      setCode(template.code || '');
-      setCategory(template.category || 'Software Development');
-      setScope(template.scope || 'global');
-      setDescription(template.description || '');
-
-      if (template.type === 'project' && template.projectData) {
-        setDefaultDurationDays(template.projectData.defaultDurationDays || 30);
-        setPriority(template.projectData.priority || 'medium');
-        setMilestones(template.projectData.milestones || []);
-        setTasks(template.projectData.tasks || []);
-      } else if (template.taskData) {
-        setPriority(template.taskData.priority || 'medium');
-        setTaskEstimatedHours(template.taskData.estimatedHours || 4);
-        setChecklist(
-          template.taskData.checklist ||
-            (template.taskData.subtasks || []).map((s) => s.title) ||
-            []
-        );
-      }
-    } else {
-      setType('project');
-      setName('');
-      setCode('');
-      setCategory('Software Development');
-      setScope('global');
-      setDescription('');
-      setDefaultDurationDays(30);
-      setPriority('medium');
-      setMilestones([{ name: 'Sprint 1 Delivery', dayOffset: 14, description: '' }]);
-      setTasks([
-        {
-          title: 'Initial Architecture & Setup',
-          priority: 'high',
-          dayOffset: 0,
-          durationDays: 5,
-          estimatedHours: 20,
-          milestoneName: 'Sprint 1 Delivery',
-          subtasks: [{ title: 'Setup repository & CI/CD', description: '' }]
-        }
-      ]);
-      setChecklist([
-        'Review PR against coding standards',
-        'Verify unit test coverage',
-        'Check security vulnerabilities'
-      ]);
-    }
+    if (isOpen) setS(initialState(template));
   }, [template, isOpen]);
 
-  if (!isOpen) return null;
+  const needsDept = s.scope === 'department' || s.scope === 'team';
+  const deptId = myDept.locked ? myDept.id : s.departmentId;
+  const { data: departmentsRes } = useGetDepartmentsQuery({ limit: 100 }, { skip: !isOpen || !needsDept || myDept.locked });
+  const { data: teamsRes } = useGetTeamsQuery({ departmentId: deptId || undefined, status: 'active', limit: 100 }, { skip: !isOpen || s.scope !== 'team' });
+  const departments = extractArray(departmentsRes);
+  const teams = extractArray(teamsRes);
 
-  // Milestone handlers
-  const handleAddMilestone = () => {
-    setMilestones([
-      ...milestones,
-      { name: `Milestone ${milestones.length + 1}`, dayOffset: (milestones.length + 1) * 14, description: '' }
-    ]);
-  };
+  const editRow = (key, i, field, value) => setS((p) => ({ ...p, [key]: p[key].map((r, j) => (j === i ? { ...r, [field]: value } : r)) }));
+  const removeRow = (key, i) => setS((p) => ({ ...p, [key]: p[key].filter((_, j) => j !== i) }));
+  // Tasks point at milestones by name, so a rename carries the link along
+  const renameMilestone = (i, name) =>
+    setS((p) => {
+      const old = p.milestones[i].name;
+      return {
+        ...p,
+        milestones: p.milestones.map((m, j) => (j === i ? { ...m, name } : m)),
+        tasks: p.tasks.map((t) => (t.milestoneName && t.milestoneName === old ? { ...t, milestoneName: name } : t))
+      };
+    });
 
-  const handleRemoveMilestone = (index) => {
-    setMilestones(milestones.filter((_, i) => i !== index));
-  };
-
-  const handleMilestoneChange = (index, field, value) => {
-    const updated = [...milestones];
-    updated[index][field] = value;
-    setMilestones(updated);
-  };
-
-  // Task handlers
-  const handleAddTask = () => {
-    setTasks([
-      ...tasks,
-      {
-        title: `New Task ${tasks.length + 1}`,
-        priority: 'medium',
-        dayOffset: 0,
-        durationDays: 7,
-        estimatedHours: 8,
-        milestoneName: milestones[0]?.name || '',
-        subtasks: []
-      }
-    ]);
-  };
-
-  const handleRemoveTask = (index) => {
-    setTasks(tasks.filter((_, i) => i !== index));
-  };
-
-  const handleTaskChange = (index, field, value) => {
-    const updated = [...tasks];
-    updated[index][field] = value;
-    setTasks(updated);
-  };
-
-  // Checklist handlers
-  const handleAddChecklistItem = () => {
-    setChecklist([...checklist, '']);
-  };
-
-  const handleChecklistChange = (index, value) => {
-    const updated = [...checklist];
-    updated[index] = value;
-    setChecklist(updated);
-  };
-
-  const handleRemoveChecklistItem = (index) => {
-    setChecklist(checklist.filter((_, i) => i !== index));
+  const validate = () => {
+    if (s.name.trim().length < 2) return 'Give the template a name (2 characters or more)';
+    if (needsDept && !deptId) return myDept.locked ? 'Your profile has no department, so choose the global scope' : 'Choose the department this template belongs to';
+    if (s.scope === 'team' && !s.teamId) return 'Choose the team this template belongs to';
+    if (s.type === 'project') {
+      const names = s.milestones.map((m) => m.name.trim().toLowerCase());
+      if (names.some((n) => n.length < 2)) return 'Every milestone needs a name of 2 characters or more';
+      if (new Set(names).size !== names.length) return 'Two milestones have the same name; tasks link to milestones by name';
+      if (s.tasks.some((t) => t.title.trim().length < 2)) return 'Every task needs a title of 2 characters or more';
+    }
+    return null;
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!name.trim()) {
-      toast.error('Template name is required');
-      return;
-    }
-
-    try {
-      const payload = {
-        name: name.trim(),
-        code: code.trim().toUpperCase() || undefined,
-        description: description.trim(),
-        type,
-        category,
-        scope
+    const problem = validate();
+    if (problem) return toast.error(problem);
+    const payload = {
+      name: s.name.trim(),
+      code: s.code.trim().toUpperCase() || undefined,
+      description: s.description.trim(),
+      type: s.type,
+      category: s.category.trim() || 'General',
+      scope: s.scope,
+      departmentId: needsDept ? deptId : null,
+      teamId: s.scope === 'team' ? s.teamId : null
+    };
+    if (s.type === 'project') {
+      payload.projectData = {
+        defaultDurationDays: Number(s.defaultDurationDays) || 30,
+        priority: s.priority,
+        milestones: s.milestones.map((m) => ({ name: m.name.trim(), dayOffset: Number(m.dayOffset) || 0, description: m.description || '' })),
+        tasks: s.tasks.map((t) => ({
+          title: t.title.trim(),
+          description: t.description || '',
+          priority: t.priority || 'medium',
+          dayOffset: Number(t.dayOffset) || 0,
+          durationDays: Number(t.durationDays) || 7,
+          estimatedHours: Number(t.estimatedHours) || 0,
+          milestoneName: t.milestoneName || '',
+          subtasks: (t.subtasks || []).map((st) => ({ title: typeof st === 'string' ? st : st.title, description: '' }))
+        }))
       };
-
-      if (type === 'project') {
-        payload.projectData = {
-          defaultDurationDays: Number(defaultDurationDays) || 30,
-          priority,
-          milestones: milestones.map((m) => ({
-            name: m.name.trim(),
-            dayOffset: Number(m.dayOffset) || 0,
-            description: m.description || ''
-          })),
-          tasks: tasks.map((t) => ({
-            title: t.title.trim(),
-            description: t.description || '',
-            priority: t.priority || 'medium',
-            dayOffset: Number(t.dayOffset) || 0,
-            durationDays: Number(t.durationDays) || 7,
-            estimatedHours: Number(t.estimatedHours) || 0,
-            milestoneName: t.milestoneName || '',
-            subtasks: (t.subtasks || []).map((st) => ({
-              title: typeof st === 'string' ? st : st.title,
-              description: ''
-            }))
-          }))
-        };
-      } else {
-        const cleanChecklist = checklist.filter((item) => item.trim());
-        payload.taskData = {
-          priority,
-          estimatedHours: Number(taskEstimatedHours) || 0,
-          checklist: cleanChecklist,
-          subtasks: cleanChecklist.map((title) => ({ title, description: '' }))
-        };
-      }
-
-      if (isEditing) {
-        await updateTemplate({ id: template._id, ...payload }).unwrap();
-        toast.success('Template updated successfully');
-      } else {
-        await createTemplate(payload).unwrap();
-        toast.success('Template created successfully');
-      }
+    } else {
+      const checklist = s.checklist.map((c) => c.trim()).filter(Boolean);
+      payload.taskData = { priority: s.priority, estimatedHours: Number(s.taskEstimatedHours) || 0, checklist, subtasks: checklist.map((title) => ({ title, description: '' })) };
+    }
+    try {
+      if (isEditing) await updateTemplate({ id: template._id, ...payload }).unwrap();
+      else await createTemplate(payload).unwrap();
+      toast.success(isEditing ? 'Template saved' : 'Template created');
       onClose();
     } catch (err) {
-      toast.error(err?.data?.message || 'Failed to save template');
+      toast.error(err?.data?.message || 'Could not save the template. Try again.');
     }
   };
 
+  const msNames = s.milestones.map((m) => m.name.trim()).filter(Boolean);
+
   return (
-    <div
-      onClick={onClose}
-      className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-200"
-    >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="relative w-full max-w-3xl max-h-[90vh] flex flex-col bg-[#0F111A] border border-[#1E2235] rounded-xl shadow-2xl text-slate-100 overflow-hidden"
-      >
-        {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-[#1E2235] bg-[#161926]/50">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-lg bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-              <Layers className="w-5 h-5" />
-            </div>
-            <div>
-              <h2 className="text-base font-semibold text-slate-100">
-                {isEditing ? 'Edit Template' : 'Create Standard Template'}
-              </h2>
-              <p className="text-xs text-slate-400">
-                Standardize charters, sprint setups, and task checklists
-              </p>
-            </div>
-          </div>
-          <button
-            onClick={onClose}
-            className="p-1 text-slate-400 transition-colors rounded-lg hover:text-slate-100 hover:bg-[#1E2235]"
-          >
-            <X className="w-5 h-5" />
+    <Dialog width="max-w-4xl" height="h-[85vh]"
+      open={isOpen}
+      onClose={onClose}
+      busy={isSubmitting}
+      title={isEditing ? 'Edit template' : 'New template'}
+      subtitle={isEditing ? template.code : 'Reusable milestones, tasks and checklists'}
+      icon={Layers}
+     
+      footer={
+        <>
+          <button type="button" className={btn.quiet} onClick={onClose} disabled={isSubmitting}>Cancel</button>
+          <button type="submit" form="template-form" className={btn.primary} disabled={isSubmitting}>
+            {isSubmitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />} {isEditing ? 'Save changes' : 'Create template'}
           </button>
+        </>
+      }
+    >
+      <form id="template-form" onSubmit={handleSubmit} className="space-y-6">
+        {!isEditing && (
+          <Choice
+            name="tpl-type"
+            value={s.type}
+            onChange={(v) => set('type', v)}
+            options={[
+              { value: 'project', label: 'Project template', description: 'Milestones and tasks for a whole new project', icon: FolderKanban },
+              { value: 'task', label: 'Task template', description: 'One task with a checklist, added to an existing project', icon: CheckSquare }
+            ]}
+          />
+        )}
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="sm:col-span-2">
+            <Field label="Name" htmlFor="tpl-name">
+              <input id="tpl-name" className={inputCls} value={s.name} onChange={(e) => set('name', e.target.value)} maxLength={150} placeholder={s.type === 'project' ? 'Website launch' : 'Release checklist'} />
+            </Field>
+          </div>
+          <Field label="Code" htmlFor="tpl-code" optional hint="Left blank, one is generated">
+            <input id="tpl-code" className={cn(inputCls, 'font-mono uppercase')} value={s.code} onChange={(e) => set('code', e.target.value)} maxLength={40} />
+          </Field>
+          <Field label="Category" htmlFor="tpl-cat" hint="Pick one or type your own">
+            <input id="tpl-cat" list="tpl-cat-list" className={inputCls} value={s.category} onChange={(e) => set('category', e.target.value)} />
+            <datalist id="tpl-cat-list">{TEMPLATE_CATEGORIES.map((c) => <option key={c} value={c} />)}</datalist>
+          </Field>
+          <div className="sm:col-span-2">
+            <Field label="Description" htmlFor="tpl-desc" optional>
+              <textarea id="tpl-desc" rows={2} className={textareaCls} value={s.description} onChange={(e) => set('description', e.target.value)} />
+            </Field>
+          </div>
         </div>
 
-        {/* Form Body */}
-        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-6 space-y-6">
-          {/* Template Type Picker */}
-          {!isEditing && (
-            <div className="grid grid-cols-2 gap-3 p-1 bg-[#090A0F] border border-[#1E2235] rounded-lg">
-              <button
-                type="button"
-                onClick={() => setType('project')}
-                className={`flex items-center justify-center gap-2 py-2 text-xs font-medium rounded-md transition-all ${
-                  type === 'project'
-                    ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                <FolderKanban className="w-4 h-4" />
-                Project Charter Template
-              </button>
-              <button
-                type="button"
-                onClick={() => setType('task')}
-                className={`flex items-center justify-center gap-2 py-2 text-xs font-medium rounded-md transition-all ${
-                  type === 'task'
-                    ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                <CheckSquare className="w-4 h-4" />
-                Task Checklist Template
-              </button>
+        <div className="space-y-3">
+          <p className={sectionTitle}>Who can see it</p>
+          <Choice
+            name="tpl-scope"
+            columns={3}
+            value={s.scope}
+            onChange={(v) => setS((p) => ({ ...p, scope: v, teamId: v === 'team' ? p.teamId : '' }))}
+            options={[
+              { value: 'global', label: 'Everyone', description: 'All project viewers', icon: Globe2 },
+              { value: 'department', label: 'A department', description: 'Its members only', icon: Building2 },
+              { value: 'team', label: 'A team', description: 'Its members only', icon: Users }
+            ]}
+          />
+          {needsDept && (
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Department" htmlFor="tpl-dept" hint={myDept.locked ? 'Limited to your own department' : undefined}>
+                {myDept.locked ? (
+                  <div id="tpl-dept" className={cn(inputCls, 'flex items-center gap-2')}>
+                    <Lock className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" /> {myDept.name || 'No department on your profile'}
+                  </div>
+                ) : (
+                  <select id="tpl-dept" className={inputCls} value={s.departmentId} onChange={(e) => setS((p) => ({ ...p, departmentId: e.target.value, teamId: '' }))}>
+                    <option value="">Choose a department</option>
+                    {departments.map((d) => <option key={d._id} value={d._id}>{d.name}</option>)}
+                  </select>
+                )}
+              </Field>
+              {s.scope === 'team' && (
+                <Field label="Team" htmlFor="tpl-team">
+                  <select id="tpl-team" className={inputCls} value={s.teamId} onChange={(e) => set('teamId', e.target.value)} disabled={!deptId}>
+                    <option value="">{deptId ? 'Choose a team' : 'Choose a department first'}</option>
+                    {teams.map((t) => <option key={t._id} value={t._id}>{t.name}</option>)}
+                  </select>
+                </Field>
+              )}
             </div>
           )}
+        </div>
 
-          {/* Core Info */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="md:col-span-2">
-              <label className="block text-xs font-medium text-slate-300 mb-1">
-                Template Name <span className="text-emerald-400">*</span>
-              </label>
-              <input
-                type="text"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder={type === 'project' ? 'e.g., Standard Agile Sprint' : 'e.g., Pull Request Quality Checklist'}
-                className="w-full px-3 py-2 bg-[#090A0F] border border-[#1E2235] rounded-lg text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-emerald-500/50"
-                required
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1">Category</label>
-              <select
-                value={category}
-                onChange={(e) => setCategory(e.target.value)}
-                className="w-full px-3 py-2 bg-[#090A0F] border border-[#1E2235] rounded-lg text-sm text-slate-100 focus:outline-none focus:border-emerald-500/50"
-              >
-                <option value="Software Development">Software Development</option>
-                <option value="Design Sprint">Design Sprint</option>
-                <option value="HR Onboarding">HR Onboarding</option>
-                <option value="Marketing">Marketing</option>
-                <option value="Infrastructure">Infrastructure</option>
-                <option value="General">General</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1">Scope</label>
-              <select
-                value={scope}
-                onChange={(e) => setScope(e.target.value)}
-                className="w-full px-3 py-2 bg-[#090A0F] border border-[#1E2235] rounded-lg text-sm text-slate-100 focus:outline-none focus:border-emerald-500/50"
-              >
-                <option value="global">Global (All Teams)</option>
-                <option value="department">Department Scoped</option>
-                <option value="team">Team Scoped</option>
-              </select>
-            </div>
-
-            <div className="md:col-span-2">
-              <label className="block text-xs font-medium text-slate-300 mb-1">Description</label>
-              <textarea
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="Brief description of the template purpose..."
-                rows={2}
-                className="w-full px-3 py-2 bg-[#090A0F] border border-[#1E2235] rounded-lg text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-emerald-500/50 resize-none"
-              />
-            </div>
-          </div>
-
-          {/* Project Template Specific Sections */}
-          {type === 'project' ? (
-            <div className="space-y-6 pt-2 border-t border-[#1E2235]">
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1 flex items-center gap-1.5">
-                    <Calendar className="w-3.5 h-3.5 text-emerald-400" /> Default Duration (Days)
-                  </label>
-                  <input
-                    type="number"
-                    min="1"
-                    value={defaultDurationDays}
-                    onChange={(e) => setDefaultDurationDays(e.target.value)}
-                    className="w-full px-3 py-2 bg-[#090A0F] border border-[#1E2235] rounded-lg text-sm text-slate-100 focus:outline-none focus:border-emerald-500/50"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1 flex items-center gap-1.5">
-                    <Flag className="w-3.5 h-3.5 text-emerald-400" /> Default Priority
-                  </label>
-                  <select
-                    value={priority}
-                    onChange={(e) => setPriority(e.target.value)}
-                    className="w-full px-3 py-2 bg-[#090A0F] border border-[#1E2235] rounded-lg text-sm text-slate-100 focus:outline-none focus:border-emerald-500/50"
-                  >
-                    <option value="low">Low</option>
-                    <option value="medium">Medium</option>
-                    <option value="high">High</option>
-                    <option value="urgent">Urgent</option>
-                  </select>
-                </div>
-              </div>
-
-              {/* Milestones Builder */}
-              <div>
-                <div className="flex items-center justify-between mb-2">
-                  <h3 className="text-xs font-semibold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
-                    <Sparkles className="w-3.5 h-3.5 text-emerald-400" /> Default Milestones ({milestones.length})
-                  </h3>
-                  <button
-                    type="button"
-                    onClick={handleAddMilestone}
-                    className="flex items-center gap-1 text-xs text-emerald-400 hover:text-emerald-300 transition-colors"
-                  >
-                    <Plus className="w-3.5 h-3.5" /> Add Milestone
-                  </button>
-                </div>
-                <div className="space-y-2">
-                  {milestones.map((m, idx) => (
-                    <div
-                      key={idx}
-                      className="flex items-center gap-2 p-2.5 bg-[#090A0F] border border-[#1E2235] rounded-lg"
-                    >
-                      <input
-                        type="text"
-                        value={m.name}
-                        onChange={(e) => handleMilestoneChange(idx, 'name', e.target.value)}
-                        placeholder="Milestone Name"
-                        className="flex-1 px-2.5 py-1.5 bg-[#161926] border border-[#1E2235] rounded text-xs text-slate-100 focus:outline-none"
-                      />
-                      <div className="flex items-center gap-1 text-xs text-slate-400">
-                        <span>Day +</span>
-                        <input
-                          type="number"
-                          value={m.dayOffset}
-                          onChange={(e) => handleMilestoneChange(idx, 'dayOffset', e.target.value)}
-                          className="w-16 px-2 py-1.5 bg-[#161926] border border-[#1E2235] rounded text-xs text-slate-100 text-center focus:outline-none"
-                        />
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveMilestone(idx)}
-                        className="p-1.5 text-slate-400 hover:text-rose-400 transition-colors rounded"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* Tasks Builder */}
-              <div>
-                <div className="flex items-center justify-between mb-2">
-                  <h3 className="text-xs font-semibold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
-                    <CheckSquare className="w-3.5 h-3.5 text-emerald-400" /> Default Tasks ({tasks.length})
-                  </h3>
-                  <button
-                    type="button"
-                    onClick={handleAddTask}
-                    className="flex items-center gap-1 text-xs text-emerald-400 hover:text-emerald-300 transition-colors"
-                  >
-                    <Plus className="w-3.5 h-3.5" /> Add Task
-                  </button>
-                </div>
-                <div className="space-y-3">
-                  {tasks.map((t, idx) => (
-                    <div
-                      key={idx}
-                      className="p-3 bg-[#090A0F] border border-[#1E2235] rounded-lg space-y-2"
-                    >
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="text"
-                          value={t.title}
-                          onChange={(e) => handleTaskChange(idx, 'title', e.target.value)}
-                          placeholder="Task Title"
-                          className="flex-1 px-2.5 py-1.5 bg-[#161926] border border-[#1E2235] rounded text-xs text-slate-100 focus:outline-none"
-                        />
-                        <select
-                          value={t.priority}
-                          onChange={(e) => handleTaskChange(idx, 'priority', e.target.value)}
-                          className="px-2 py-1.5 bg-[#161926] border border-[#1E2235] rounded text-xs text-slate-300 focus:outline-none"
-                        >
-                          <option value="low">Low</option>
-                          <option value="medium">Medium</option>
-                          <option value="high">High</option>
-                          <option value="urgent">Urgent</option>
-                        </select>
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveTask(idx)}
-                          className="p-1.5 text-slate-400 hover:text-rose-400 transition-colors rounded"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                      <div className="grid grid-cols-3 gap-2 text-xs">
-                        <div className="flex items-center gap-1 text-slate-400">
-                          <span>Offset:</span>
-                          <input
-                            type="number"
-                            value={t.dayOffset}
-                            onChange={(e) => handleTaskChange(idx, 'dayOffset', e.target.value)}
-                            className="w-14 px-2 py-1 bg-[#161926] border border-[#1E2235] rounded text-slate-100 text-center"
-                          />
-                          <span>d</span>
-                        </div>
-                        <div className="flex items-center gap-1 text-slate-400">
-                          <span>Duration:</span>
-                          <input
-                            type="number"
-                            value={t.durationDays}
-                            onChange={(e) => handleTaskChange(idx, 'durationDays', e.target.value)}
-                            className="w-14 px-2 py-1 bg-[#161926] border border-[#1E2235] rounded text-slate-100 text-center"
-                          />
-                          <span>d</span>
-                        </div>
-                        <div className="flex items-center gap-1 text-slate-400">
-                          <span>Est:</span>
-                          <input
-                            type="number"
-                            value={t.estimatedHours}
-                            onChange={(e) => handleTaskChange(idx, 'estimatedHours', e.target.value)}
-                            className="w-14 px-2 py-1 bg-[#161926] border border-[#1E2235] rounded text-slate-100 text-center"
-                          />
-                          <span>hrs</span>
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
+        <div className="grid gap-4 sm:grid-cols-2">
+          {s.type === 'project' ? (
+            <Field label="Project length (days)" htmlFor="tpl-days" hint="The end date is the start date plus this">
+              <input id="tpl-days" type="number" min="1" className={inputCls} value={s.defaultDurationDays} onChange={(e) => set('defaultDurationDays', e.target.value)} />
+            </Field>
           ) : (
-            /* Task Template Specific Section */
-            <div className="space-y-4 pt-2 border-t border-[#1E2235]">
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1 flex items-center gap-1.5">
-                    <Flag className="w-3.5 h-3.5 text-emerald-400" /> Default Priority
-                  </label>
-                  <select
-                    value={priority}
-                    onChange={(e) => setPriority(e.target.value)}
-                    className="w-full px-3 py-2 bg-[#090A0F] border border-[#1E2235] rounded-lg text-sm text-slate-100 focus:outline-none focus:border-emerald-500/50"
-                  >
-                    <option value="low">Low</option>
-                    <option value="medium">Medium</option>
-                    <option value="high">High</option>
-                    <option value="urgent">Urgent</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1 flex items-center gap-1.5">
-                    <Clock className="w-3.5 h-3.5 text-emerald-400" /> Estimated Hours
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    value={taskEstimatedHours}
-                    onChange={(e) => setTaskEstimatedHours(e.target.value)}
-                    className="w-full px-3 py-2 bg-[#090A0F] border border-[#1E2235] rounded-lg text-sm text-slate-100 focus:outline-none focus:border-emerald-500/50"
-                  />
-                </div>
-              </div>
+            <Field label="Estimated hours" htmlFor="tpl-hours">
+              <input id="tpl-hours" type="number" min="0" step="0.5" className={inputCls} value={s.taskEstimatedHours} onChange={(e) => set('taskEstimatedHours', e.target.value)} />
+            </Field>
+          )}
+          <Field label="Default priority" htmlFor="tpl-prio">
+            <select id="tpl-prio" className={inputCls} value={s.priority} onChange={(e) => set('priority', e.target.value)}>
+              {Object.entries(TASK_PRIORITY).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
+            </select>
+          </Field>
+        </div>
 
-              {/* Checklist Builder */}
-              <div>
-                <div className="flex items-center justify-between mb-2">
-                  <h3 className="text-xs font-semibold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
-                    <CheckSquare className="w-3.5 h-3.5 text-emerald-400" /> Reusable Checklist Items ({checklist.length})
-                  </h3>
-                  <button
-                    type="button"
-                    onClick={handleAddChecklistItem}
-                    className="flex items-center gap-1 text-xs text-emerald-400 hover:text-emerald-300 transition-colors"
-                  >
-                    <Plus className="w-3.5 h-3.5" /> Add Item
+        {s.type === 'project' ? (
+          <>
+            <section className="space-y-2">
+              <div className="flex items-center justify-between">
+                <p className={sectionTitle}>Milestones ({s.milestones.length})</p>
+                <button type="button" className={btn.ghost} onClick={() => set('milestones', [...s.milestones, { name: `Milestone ${s.milestones.length + 1}`, dayOffset: (s.milestones.length + 1) * 14, description: '' }])}>
+                  <Plus className="h-3.5 w-3.5" /> Add milestone
+                </button>
+              </div>
+              {s.milestones.length === 0 && <p className="text-xs text-slate-400">No milestones. Tasks are created without one.</p>}
+              {s.milestones.map((m, i) => (
+                <div key={i} className="flex items-center gap-2">
+                  <input aria-label={`Milestone ${i + 1} name`} className={cn(rowCls, 'min-w-0 flex-1')} value={m.name} onChange={(e) => renameMilestone(i, e.target.value)} maxLength={120} />
+                  <label className="flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400">
+                    Due day <input type="number" min="0" className={cn(rowCls, 'w-16 text-center')} value={m.dayOffset} onChange={(e) => editRow('milestones', i, 'dayOffset', e.target.value)} />
+                  </label>
+                  <button type="button" className={iconBtn} aria-label={`Remove milestone ${m.name}`} onClick={() => removeRow('milestones', i)}>
+                    <Trash2 className="h-3.5 w-3.5" />
                   </button>
                 </div>
-                <div className="space-y-2">
-                  {checklist.map((item, idx) => (
-                    <div
-                      key={idx}
-                      className="flex items-center gap-2 p-2 bg-[#090A0F] border border-[#1E2235] rounded-lg"
-                    >
-                      <input
-                        type="text"
-                        value={item}
-                        onChange={(e) => handleChecklistChange(idx, e.target.value)}
-                        placeholder={`Checklist item ${idx + 1}`}
-                        className="flex-1 px-2.5 py-1.5 bg-[#161926] border border-[#1E2235] rounded text-xs text-slate-100 focus:outline-none"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveChecklistItem(idx)}
-                        className="p-1.5 text-slate-400 hover:text-rose-400 transition-colors rounded"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-          )}
+              ))}
+            </section>
 
-          {/* Footer Controls */}
-          <div className="flex items-center justify-end gap-3 pt-4 border-t border-[#1E2235]">
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={isSubmitting}
-              className="px-4 py-2 text-xs font-medium text-slate-400 hover:text-slate-200 transition-colors"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              className="flex items-center gap-2 px-5 py-2 text-xs font-medium text-white bg-emerald-600 hover:bg-emerald-500 rounded-lg transition-all shadow-lg shadow-emerald-950/40 disabled:opacity-50"
-            >
-              {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
-              {isEditing ? 'Save Changes' : 'Create Template'}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+            <section className="space-y-2">
+              <div className="flex items-center justify-between">
+                <p className={sectionTitle}>Tasks ({s.tasks.length})</p>
+                <button type="button" className={btn.ghost} onClick={() => set('tasks', [...s.tasks, blankTask(s.tasks.length + 1, msNames[0] || '')])}>
+                  <Plus className="h-3.5 w-3.5" /> Add task
+                </button>
+              </div>
+              {s.tasks.length === 0 && <p className="text-xs text-slate-400">No tasks yet. Add the work every project of this kind starts with.</p>}
+              {s.tasks.map((t, i) => (
+                <div key={i} className="space-y-2 rounded-lg border border-slate-200 p-2.5 dark:border-[#1A3125]">
+                  <div className="flex items-center gap-2">
+                    <input aria-label={`Task ${i + 1} title`} className={cn(rowCls, 'min-w-0 flex-1')} value={t.title} onChange={(e) => editRow('tasks', i, 'title', e.target.value)} maxLength={150} />
+                    <select aria-label="Priority" className={rowCls} value={t.priority || 'medium'} onChange={(e) => editRow('tasks', i, 'priority', e.target.value)}>
+                      {Object.entries(TASK_PRIORITY).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
+                    </select>
+                    <button type="button" className={iconBtn} aria-label={`Remove task ${t.title}`} onClick={() => removeRow('tasks', i)}>
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-500 dark:text-slate-400">
+                    <label className="flex items-center gap-1">
+                      Milestone
+                      <select className={rowCls} value={t.milestoneName || ''} onChange={(e) => editRow('tasks', i, 'milestoneName', e.target.value)}>
+                        <option value="">None</option>
+                        {msNames.map((n) => <option key={n} value={n}>{n}</option>)}
+                      </select>
+                    </label>
+                    <label className="flex items-center gap-1">Starts day <input type="number" min="0" className={cn(rowCls, 'w-14 text-center')} value={t.dayOffset} onChange={(e) => editRow('tasks', i, 'dayOffset', e.target.value)} /></label>
+                    <label className="flex items-center gap-1">Lasts <input type="number" min="1" className={cn(rowCls, 'w-14 text-center')} value={t.durationDays} onChange={(e) => editRow('tasks', i, 'durationDays', e.target.value)} /> days</label>
+                    <label className="flex items-center gap-1"><input type="number" min="0" step="0.5" className={cn(rowCls, 'w-14 text-center')} value={t.estimatedHours} onChange={(e) => editRow('tasks', i, 'estimatedHours', e.target.value)} /> hours</label>
+                    {t.subtasks?.length > 0 && <span>{t.subtasks.length} subtasks kept</span>}
+                  </div>
+                </div>
+              ))}
+            </section>
+          </>
+        ) : (
+          <section className="space-y-2">
+            <div className="flex items-center justify-between">
+              <p className={sectionTitle}>Checklist ({s.checklist.length})</p>
+              <button type="button" className={btn.ghost} onClick={() => set('checklist', [...s.checklist, ''])}>
+                <Plus className="h-3.5 w-3.5" /> Add item
+              </button>
+            </div>
+            {s.checklist.length === 0 && <p className="text-xs text-slate-400">No items. Each item becomes a subtask of the created task.</p>}
+            {s.checklist.map((item, i) => (
+              <div key={i} className="flex items-center gap-2">
+                <input aria-label={`Checklist item ${i + 1}`} className={cn(rowCls, 'min-w-0 flex-1')} value={item} placeholder={`Item ${i + 1}`} onChange={(e) => set('checklist', s.checklist.map((c, j) => (j === i ? e.target.value : c)))} />
+                <button type="button" className={iconBtn} aria-label={`Remove item ${i + 1}`} onClick={() => set('checklist', s.checklist.filter((_, j) => j !== i))}>
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ))}
+          </section>
+        )}
+      </form>
+    </Dialog>
   );
 };
 

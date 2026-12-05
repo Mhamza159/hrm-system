@@ -17,7 +17,10 @@ import { Employee } from '../../models/employee.model.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { recordAuditLog } from '../../services/audit.service.js';
 import { broadcastCacheInvalidation } from '../../services/socket.service.js';
-import { normalizeToUtcMidnight } from './project.service.js';
+import { normalizeToUtcMidnight, assertProjectInScope } from './project.service.js';
+
+// Fields a milestone form may set; its project and deletion are not among them
+const MILESTONE_FIELDS = ['name', 'code', 'description', 'ownerId', 'startDate', 'dueDate', 'priority', 'status', 'order', 'deliverables', 'dependencies'];
 
 export const generateMilestoneCode = async (projectId) => {
   const latest = await Milestone.findOne({
@@ -111,7 +114,8 @@ export const createMilestone = async ({ projectId, milestoneData, user, scope = 
 /**
  * Retrieves all active milestones for a project, sorted by order and dueDate.
  */
-export const getMilestones = async ({ projectId }) => {
+export const getMilestones = async ({ projectId, user, scope = 'all' }) => {
+  if (user) await assertProjectInScope(projectId, user, scope);
   const milestones = await Milestone.find({
     projectId,
     isDeleted: false
@@ -151,7 +155,7 @@ export const getMilestones = async ({ projectId }) => {
 /**
  * Retrieves a single milestone by ID.
  */
-export const getMilestoneById = async (id) => {
+export const getMilestoneById = async (id, { user, scope = 'all' } = {}) => {
   const milestone = await Milestone.findOne({ _id: id, isDeleted: false })
     .populate('projectId', 'name code status departmentId')
     .populate({
@@ -168,6 +172,7 @@ export const getMilestoneById = async (id) => {
   if (!milestone) {
     throw new ApiError(404, 'Milestone not found');
   }
+  if (user) await assertProjectInScope(milestone.projectId?._id || milestone.projectId, user, scope);
 
   const tasks = await Task.find({
     milestoneId: id,
@@ -183,7 +188,8 @@ export const getMilestoneById = async (id) => {
 /**
  * Updates a milestone.
  */
-export const updateMilestone = async ({ id, updateData, user, scope = 'all', ipAddress, userAgent }) => {
+export const updateMilestone = async ({ id, updateData: rawUpdate, user, scope = 'all', ipAddress, userAgent }) => {
+  const updateData = Object.fromEntries(Object.entries(rawUpdate || {}).filter(([k, v]) => MILESTONE_FIELDS.includes(k) && v !== undefined));
   const milestone = await Milestone.findOne({ _id: id, isDeleted: false });
   if (!milestone) {
     throw new ApiError(404, 'Milestone not found');
@@ -221,6 +227,10 @@ export const updateMilestone = async ({ id, updateData, user, scope = 'all', ipA
   if (Array.isArray(updateData.dependencies)) {
     if (updateData.dependencies.some((d) => String(d) === String(id))) {
       throw new ApiError(400, 'A milestone cannot depend on itself');
+    }
+    const sameProject = await Milestone.countDocuments({ _id: { $in: updateData.dependencies }, projectId: milestone.projectId, isDeleted: false });
+    if (sameProject !== new Set(updateData.dependencies.map(String)).size) {
+      throw new ApiError(400, 'A milestone can only depend on milestones of the same project');
     }
   }
 

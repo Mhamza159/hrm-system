@@ -1,272 +1,116 @@
 /**
  * @file TaskCalendarView.jsx
- * @description Monthly calendar view with task schedule mapping, day inspections, and status pills.
- * 
- * SPECIFICATION:
- * - Module: M22 Project & Team Management (Phase 42 Plan 42-09)
- * - Design: ELVARA Emerald / Linear Dark Craft, hairline borders, responsive day cells.
+ * @description Month calendar of tasks (Monday first). A task shows on every day from its start
+ * to its due date; overdue tasks are marked. Clicking a day lists its tasks.
  */
 
 import React, { useState } from 'react';
-import {
-  ChevronLeft,
-  ChevronRight,
-  Calendar as CalendarIcon,
-  Clock,
-  AlertCircle
-} from 'lucide-react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { btn, cardCls } from '../../../components/common/kit.jsx';
 import { TaskCalendarDayModal } from './TaskCalendarDayModal.jsx';
+import { STATUS_DOT, isOverdue } from './tasksParts.jsx';
 
-export const TaskCalendarView = ({
-  tasks = [],
-  onSelectTask
-}) => {
-  const [currentDate, setCurrentDate] = useState(new Date());
-  const [selectedDayModal, setSelectedDayModal] = useState({ isOpen: false, date: null, tasks: [] });
+// Local calendar day as YYYY-MM-DD (toISOString would shift it to UTC)
+const localYMD = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+// Task dates are stored as dates, so read them in UTC
+const taskYMD = (v) => (v ? new Date(v).toISOString().slice(0, 10) : null);
 
-  const year = currentDate.getFullYear();
-  const month = currentDate.getMonth();
+export const TaskCalendarView = ({ tasks = [], onSelectTask }) => {
+  const [cursor, setCursor] = useState(() => new Date());
+  const [day, setDay] = useState(null); // { date, tasks }
 
-  // Navigation handlers
-  const handlePrevMonth = () => {
-    setCurrentDate(new Date(year, month - 1, 1));
-  };
+  const year = cursor.getFullYear();
+  const month = cursor.getMonth();
+  const lead = (new Date(year, month, 1).getDay() + 6) % 7;
+  const days = new Date(year, month + 1, 0).getDate();
+  const cells = Array.from({ length: lead + days > 35 ? 42 : 35 }, (_, i) => new Date(year, month, i - lead + 1));
+  const todayYMD = localYMD(new Date());
 
-  const handleNextMonth = () => {
-    setCurrentDate(new Date(year, month + 1, 1));
-  };
-
-  const handleToday = () => {
-    setCurrentDate(new Date());
-  };
-
-  // Calendar calculations (Mon - Sun standard grid)
-  const firstDayOfMonth = new Date(year, month, 1);
-  const lastDayOfMonth = new Date(year, month + 1, 0);
-  const daysInMonth = lastDayOfMonth.getDate();
-
-  // Day of week: 0 = Sun, 1 = Mon, ..., 6 = Sat -> convert to Monday=0, Sunday=6
-  const startingDayIndex = (firstDayOfMonth.getDay() + 6) % 7;
-
-  // Previous month padding days
-  const prevMonthLastDay = new Date(year, month, 0).getDate();
-  const prevMonthDays = [];
-  for (let i = startingDayIndex - 1; i >= 0; i--) {
-    prevMonthDays.push({
-      day: prevMonthLastDay - i,
-      date: new Date(year, month - 1, prevMonthLastDay - i),
-      isCurrentMonth: false
-    });
-  }
-
-  // Current month days
-  const currentMonthDays = [];
-  for (let i = 1; i <= daysInMonth; i++) {
-    currentMonthDays.push({
-      day: i,
-      date: new Date(year, month, i),
-      isCurrentMonth: true
-    });
-  }
-
-  // Next month padding days to fill 35 or 42 slots
-  const totalDaysSoFar = prevMonthDays.length + currentMonthDays.length;
-  const totalCells = totalDaysSoFar > 35 ? 42 : 35;
-  const nextMonthDays = [];
-  for (let i = 1; i <= totalCells - totalDaysSoFar; i++) {
-    nextMonthDays.push({
-      day: i,
-      date: new Date(year, month + 1, i),
-      isCurrentMonth: false
-    });
-  }
-
-  const allCells = [...prevMonthDays, ...currentMonthDays, ...nextMonthDays];
-
-  // Map tasks to a specific day
-  const getTasksForDate = (cellDate) => {
-    const targetYMD = cellDate.toISOString().slice(0, 10);
-
+  const tasksOn = (date) => {
+    const ymd = localYMD(date);
     return tasks.filter((t) => {
-      if (!t.dueDate && !t.startDate) return false;
-      const dueYMD = t.dueDate ? new Date(t.dueDate).toISOString().slice(0, 10) : null;
-      const startYMD = t.startDate ? new Date(t.startDate).toISOString().slice(0, 10) : null;
-
-      if (dueYMD === targetYMD) return true;
-      if (startYMD === targetYMD) return true;
-      if (startYMD && dueYMD && targetYMD >= startYMD && targetYMD <= dueYMD) return true;
-      return false;
+      const s = taskYMD(t.startDate);
+      const d = taskYMD(t.dueDate);
+      if (!s && !d) return false;
+      return ymd === s || ymd === d || (s && d && ymd >= s && ymd <= d);
     });
   };
-
-  const isToday = (d) => {
-    const today = new Date();
-    return (
-      d.getDate() === today.getDate() &&
-      d.getMonth() === today.getMonth() &&
-      d.getFullYear() === today.getFullYear()
-    );
-  };
-
-  const getStatusDot = (status) => {
-    switch (status) {
-      case 'completed':
-        return 'bg-emerald-500';
-      case 'in_progress':
-        return 'bg-blue-500';
-      case 'in_review':
-        return 'bg-purple-500';
-      case 'blocked':
-        return 'bg-rose-500';
-      default:
-        return 'bg-slate-400';
-    }
-  };
-
-  const monthLabel = currentDate.toLocaleDateString(undefined, {
-    month: 'long',
-    year: 'numeric'
-  });
+  const scheduled = tasks.filter((t) => t.startDate || t.dueDate).length;
 
   return (
-    <div className="space-y-4">
-      {/* Calendar Header Controls */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 p-4 rounded-xl border border-border bg-card">
-        <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
-            <CalendarIcon className="h-5 w-5" />
-          </div>
-          <div>
-            <h2 className="text-lg font-bold text-foreground">{monthLabel}</h2>
-            <p className="text-xs text-muted-foreground">
-              {tasks.length} total tasks scheduled across projects
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <button
-            onClick={handleToday}
-            className="px-3 py-1.5 text-xs font-medium rounded-lg border border-border bg-background hover:bg-muted text-foreground transition"
-          >
-            Today
-          </button>
-          <div className="flex items-center rounded-lg border border-border bg-background p-0.5">
-            <button
-              onClick={handlePrevMonth}
-              title="Previous Month"
-              className="p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition"
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </button>
-            <button
-              onClick={handleNextMonth}
-              title="Next Month"
-              className="p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition"
-            >
-              <ChevronRight className="h-4 w-4" />
-            </button>
-          </div>
-        </div>
+    <div className={`${cardCls} overflow-hidden`}>
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 px-4 py-3 dark:border-[#1A3125]">
+        <h2 className="text-sm font-bold text-slate-900 dark:text-white">{cursor.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</h2>
+        <span className="text-xs text-slate-500 dark:text-slate-400">
+          {scheduled} of {tasks.length} tasks have dates
+        </span>
+        <span className="flex-1" />
+        <button type="button" className={btn.quiet + ' h-8'} onClick={() => setCursor(new Date())}>
+          Today
+        </button>
+        <button type="button" aria-label="Previous month" className={btn.ghost} onClick={() => setCursor(new Date(year, month - 1, 1))}>
+          <ChevronLeft className="h-4 w-4" />
+        </button>
+        <button type="button" aria-label="Next month" className={btn.ghost} onClick={() => setCursor(new Date(year, month + 1, 1))}>
+          <ChevronRight className="h-4 w-4" />
+        </button>
       </div>
 
-      {/* Calendar Grid Container */}
-      <div className="rounded-xl border border-border bg-card overflow-hidden shadow-xs">
-        {/* Day-of-week header */}
-        <div className="grid grid-cols-7 border-b border-border bg-muted/40 text-center text-xs font-semibold uppercase tracking-wider text-muted-foreground py-2.5">
-          <div>Mon</div>
-          <div>Tue</div>
-          <div>Wed</div>
-          <div>Thu</div>
-          <div>Fri</div>
-          <div>Sat</div>
-          <div>Sun</div>
-        </div>
-
-        {/* Day Cells Grid */}
-        <div className="grid grid-cols-7 divide-x divide-y divide-border/60">
-          {allCells.map((cell, idx) => {
-            const dayTasks = getTasksForDate(cell.date);
-            const today = isToday(cell.date);
-
-            return (
-              <div
-                key={idx}
-                onClick={() => {
-                  setSelectedDayModal({
-                    isOpen: true,
-                    date: cell.date,
-                    tasks: dayTasks
-                  });
-                }}
-                className={`min-h-[110px] p-2 flex flex-col justify-between transition-colors cursor-pointer group ${
-                  cell.isCurrentMonth
-                    ? 'bg-card hover:bg-muted/30'
-                    : 'bg-muted/10 text-muted-foreground/50 hover:bg-muted/20'
-                }`}
-              >
-                {/* Cell Header: Date Number & Badge */}
-                <div className="flex items-center justify-between mb-1.5">
+      <div className="overflow-x-auto">
+        <div className="min-w-[700px]">
+          <div className="grid grid-cols-7 border-b border-slate-100 bg-slate-50/70 py-2 text-center text-[11px] font-semibold text-slate-500 dark:border-[#1A3125] dark:bg-[#0E1A14] dark:text-slate-400">
+            {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => (
+              <div key={d}>{d}</div>
+            ))}
+          </div>
+          <div className="grid grid-cols-7">
+            {cells.map((date) => {
+              const list = tasksOn(date);
+              const inMonth = date.getMonth() === month;
+              const isToday = localYMD(date) === todayYMD;
+              return (
+                <button
+                  type="button"
+                  key={date.getTime()}
+                  onClick={() => setDay({ date, tasks: list })}
+                  aria-label={`${date.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}, ${list.length} tasks`}
+                  className={`flex min-h-[108px] flex-col gap-1 border-b border-r border-slate-100 p-1.5 text-left transition-colors dark:border-[#1A3125] cursor-pointer ${
+                    inMonth ? 'bg-white hover:bg-slate-50 dark:bg-[#111D17] dark:hover:bg-[#13221B]' : 'bg-slate-50/60 dark:bg-[#0E1A14]'
+                  }`}
+                >
                   <span
-                    className={`inline-flex items-center justify-center text-xs font-semibold rounded-full h-6 w-6 transition-colors ${
-                      today
-                        ? 'bg-emerald-600 text-white font-bold ring-2 ring-emerald-500/20'
-                        : cell.isCurrentMonth
-                        ? 'text-foreground'
-                        : 'text-muted-foreground/50'
+                    className={`grid h-6 w-6 place-items-center rounded-full text-xs tabular-nums ${
+                      isToday ? 'bg-[#00C471] font-bold text-white' : inMonth ? 'font-semibold text-slate-700 dark:text-slate-200' : 'text-slate-400 dark:text-slate-600'
                     }`}
                   >
-                    {cell.day}
+                    {date.getDate()}
                   </span>
-
-                  {dayTasks.length > 0 && (
-                    <span className="text-[10px] font-mono text-muted-foreground">
-                      {dayTasks.length} task{dayTasks.length === 1 ? '' : 's'}
-                    </span>
-                  )}
-                </div>
-
-                {/* Task Pills */}
-                <div className="space-y-1 flex-1 overflow-hidden">
-                  {dayTasks.slice(0, 3).map((t) => (
-                    <div
+                  {list.slice(0, 3).map((t) => (
+                    <span
                       key={t._id}
+                      role="link"
+                      tabIndex={-1}
                       onClick={(e) => {
                         e.stopPropagation();
                         onSelectTask(t._id);
                       }}
-                      className="px-1.5 py-0.5 rounded text-[11px] border border-border/80 bg-background/80 hover:border-emerald-500/50 hover:bg-background transition flex items-center gap-1.5 truncate group/task shadow-2xs"
+                      className={`flex items-center gap-1 truncate rounded px-1.5 py-0.5 text-[11px] ${
+                        isOverdue(t) ? 'bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-300' : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-[#1A3125] dark:text-slate-200 dark:hover:bg-[#24402F]'
+                      }`}
                     >
-                      <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${getStatusDot(t.status)}`} />
-                      <span className="font-mono text-[9px] font-bold text-muted-foreground shrink-0">
-                        {t.taskCode}
-                      </span>
-                      <span className="truncate text-foreground group-hover/task:text-emerald-500 transition-colors">
-                        {t.title}
-                      </span>
-                    </div>
+                      <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${STATUS_DOT[t.status] || STATUS_DOT.todo}`} aria-hidden="true" />
+                      <span className="truncate">{t.title}</span>
+                    </span>
                   ))}
-
-                  {dayTasks.length > 3 && (
-                    <div className="text-[10px] font-medium text-emerald-600 dark:text-emerald-400 pl-1 pt-0.5">
-                      +{dayTasks.length - 3} more
-                    </div>
-                  )}
-                </div>
-              </div>
-            );
-          })}
+                  {list.length > 3 && <span className="px-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">+{list.length - 3} more</span>}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 
-      {/* Centered Day Inspection Modal */}
-      <TaskCalendarDayModal
-        isOpen={selectedDayModal.isOpen}
-        date={selectedDayModal.date}
-        tasks={selectedDayModal.tasks}
-        onClose={() => setSelectedDayModal({ isOpen: false, date: null, tasks: [] })}
-        onSelectTask={onSelectTask}
-      />
+      <TaskCalendarDayModal isOpen={Boolean(day)} date={day?.date} tasks={day?.tasks || []} onClose={() => setDay(null)} onSelectTask={onSelectTask} />
     </div>
   );
 };

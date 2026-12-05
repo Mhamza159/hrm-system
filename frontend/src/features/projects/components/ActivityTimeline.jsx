@@ -43,7 +43,7 @@ const TONES = {
   rose: { chip: 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800/60', dot: 'bg-rose-500 text-white' },
   amber: { chip: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800/60', dot: 'bg-amber-500 text-white' },
   blue: { chip: 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800/60', dot: 'bg-blue-500 text-white' },
-  slate: { chip: 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700', dot: 'bg-slate-500 text-white' }
+  slate: { chip: 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-[#1A3125]', dot: 'bg-slate-500 text-white' }
 };
 
 const humanize = (s = '') => s.toLowerCase().replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
@@ -100,9 +100,11 @@ const formatTimestamp = (dateString) => {
 };
 
 export const ActivityTimeline = ({
-  targetType = 'task', // 'project' | 'task' | 'team'
-  targetId,
-  title = 'Activity & Audit Trail'
+  entityType,
+  entityId,
+  targetType = entityType || 'task', // 'project' | 'task' | 'team' (entityType/entityId accepted as aliases)
+  targetId = entityId,
+  title = 'Activity'
 }) => {
   const [page, setPage] = useState(1);
   const [actionFilter, setActionFilter] = useState('');
@@ -121,7 +123,7 @@ export const ActivityTimeline = ({
   return (
     <div className="space-y-4">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-[#1A3125]">
         <div className="flex items-center gap-2">
           <History className="h-4 w-4 text-emerald-500" />
           <h3 className="text-sm font-bold text-slate-900 dark:text-white">{title}</h3>
@@ -136,9 +138,9 @@ export const ActivityTimeline = ({
             setActionFilter(e.target.value);
             setPage(1);
           }}
-          className="h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500"
+          className="h-9 px-3 rounded-xl border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#111D17] text-xs text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500"
         >
-          <option value="">All Actions</option>
+          <option value="">All actions</option>
           <option value="CREATE">Created</option>
           <option value="UPDATE">Updated</option>
           <option value="DELETE">Deleted</option>
@@ -151,13 +153,13 @@ export const ActivityTimeline = ({
           <span>Loading activity history...</span>
         </div>
       ) : activities.length === 0 ? (
-        <div className="py-12 text-center rounded-2xl border border-dashed border-slate-200 dark:border-slate-800">
+        <div className="py-12 text-center rounded-2xl border border-dashed border-slate-200 dark:border-[#1A3125]">
           <FileText className="h-8 w-8 text-slate-300 dark:text-slate-700 mx-auto mb-2" />
           <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">No activity recorded yet</p>
           <p className="text-[11px] text-slate-400 mt-0.5">Changes to this {targetType} will appear here.</p>
         </div>
       ) : (
-        <ol className="relative space-y-3 pl-9 before:absolute before:left-[13px] before:top-3 before:bottom-3 before:w-px before:bg-slate-200 dark:before:bg-slate-800">
+        <ol className="relative space-y-3 pl-9 before:absolute before:left-[13px] before:top-3 before:bottom-3 before:w-px before:bg-slate-200 dark:before:bg-[#1A3125]">
           {activities.map((item) => {
             const style = getActionStyle(item.action);
             const Icon = style.icon;
@@ -168,15 +170,15 @@ export const ActivityTimeline = ({
 
             return (
               <li key={item._id} className="relative">
-                <span className={`absolute -left-9 top-3 flex h-7 w-7 items-center justify-center rounded-full ring-4 ring-white dark:ring-slate-900 ${style.dot}`}>
+                <span className={`absolute -left-9 top-3 flex h-7 w-7 items-center justify-center rounded-full ring-4 ring-white dark:ring-[#111D17] ${style.dot}`}>
                   <Icon className="h-3.5 w-3.5" />
                 </span>
 
-                <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 hover:border-emerald-500/40 transition-colors">
+                <div className="rounded-2xl border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#111D17] p-3.5 hover:border-emerald-500/40 transition-colors">
                   <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
                     <div className="flex items-center gap-2.5 min-w-0">
                       {item.actorId?.avatar ? (
-                        <img src={item.actorId.avatar} alt={actorName} className="h-8 w-8 rounded-full object-cover border border-slate-200 dark:border-slate-700 shrink-0" />
+                        <img src={item.actorId.avatar} alt={actorName} className="h-8 w-8 rounded-full object-cover border border-slate-200 dark:border-[#1A3125] shrink-0" />
                       ) : (
                         <div className="h-8 w-8 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center text-[11px] font-bold shrink-0">
                           {initials || 'SY'}
@@ -218,7 +220,7 @@ export const ActivityTimeline = ({
                       </button>
 
                       {isOpen && (
-                        <dl className="mt-2 divide-y divide-slate-100 dark:divide-slate-800 rounded-xl border border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/40 text-[11px]">
+                        <dl className="mt-2 divide-y divide-slate-100 dark:divide-[#1A3125] rounded-xl border border-slate-100 dark:border-[#1A3125] bg-slate-50 dark:bg-[#0A110D] text-[11px]">
                           {rows.map((r) => (
                             <div key={r.field} className="grid grid-cols-[120px_1fr] gap-3 px-3 py-2">
                               <dt className="font-semibold text-slate-500 dark:text-slate-400 truncate">{r.field}</dt>
@@ -245,7 +247,7 @@ export const ActivityTimeline = ({
       )}
 
       {meta.pages > 1 && (
-        <div className="flex items-center justify-between pt-3 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-500">
+        <div className="flex items-center justify-between pt-3 border-t border-slate-100 dark:border-[#1A3125] text-xs text-slate-500">
           <span>
             Page {meta.page} of {meta.pages}
           </span>
@@ -254,7 +256,7 @@ export const ActivityTimeline = ({
               type="button"
               onClick={() => setPage((p) => Math.max(1, p - 1))}
               disabled={page <= 1 || isFetching}
-              className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 cursor-pointer"
+              className="p-1.5 rounded-lg border border-slate-200 dark:border-[#1A3125] hover:bg-slate-50 dark:hover:bg-[#13221B] disabled:opacity-40 cursor-pointer"
               title="Previous page"
             >
               <ChevronLeft className="h-3.5 w-3.5" />
@@ -263,7 +265,7 @@ export const ActivityTimeline = ({
               type="button"
               onClick={() => setPage((p) => Math.min(meta.pages, p + 1))}
               disabled={page >= meta.pages || isFetching}
-              className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 cursor-pointer"
+              className="p-1.5 rounded-lg border border-slate-200 dark:border-[#1A3125] hover:bg-slate-50 dark:hover:bg-[#13221B] disabled:opacity-40 cursor-pointer"
               title="Next page"
             >
               <ChevronRight className="h-3.5 w-3.5" />

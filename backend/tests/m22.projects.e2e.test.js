@@ -396,7 +396,7 @@ describe('Module M22 — Projects & Timesheets E2E Test Suite', () => {
         });
 
       expect(res.status).toBe(400);
-      expect(res.body.message).toContain('7 days in the future');
+      expect(res.body.message).toContain('today or earlier');
     });
   });
 

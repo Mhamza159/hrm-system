@@ -268,7 +268,11 @@ export const baseApi = createApi({
     'Report',
     'Activities',
     'Attachments',
-    'Comments'
+    'Comments',
+    'Tasks',
+    'ProjectsDashboard',
+    'Milestones',
+    'Templates'
   ],
   endpoints: () => ({})
 });

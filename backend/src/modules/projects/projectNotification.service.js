@@ -182,6 +182,12 @@ export const notifyUpcomingDeadlines = async () => {
 
   let alertCount = 0;
   for (const task of upcomingTasks) {
+    // Claim the reminder atomically: the hourly run (or a second server) never repeats it
+    const claimed = await Task.updateOne(
+      { _id: task._id, deadlineAlertedFor: { $ne: task.dueDate } },
+      { $set: { deadlineAlertedFor: task.dueDate } }
+    );
+    if (!claimed.modifiedCount) continue;
     const userIds = await resolveUserIdsFromEmployees(task.assigneeIds);
     for (const uid of userIds) {
       // Awaited (cron job, not a request path) so alertCount reflects alerts actually delivered
@@ -199,6 +205,19 @@ export const notifyUpcomingDeadlines = async () => {
   }
 
   return { taskCount: upcomingTasks.length, alertCount };
+};
+
+/**
+ * Milestones whose due date has passed without being achieved become 'missed'.
+ * Achieving one later still works (status is editable), so this only records the slip.
+ */
+export const markMissedMilestones = async () => {
+  const { Milestone } = await import('../../models/milestone.model.js');
+  const res = await Milestone.updateMany(
+    { isDeleted: { $ne: true }, status: { $in: ['pending', 'in_progress'] }, dueDate: { $lt: new Date() } },
+    { $set: { status: 'missed' } }
+  );
+  return { missedCount: res.modifiedCount || 0 };
 };
 
 /**

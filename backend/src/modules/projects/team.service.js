@@ -23,6 +23,9 @@ import { ApiError } from '../../utils/ApiError.js';
 import { recordAuditLog } from '../../services/audit.service.js';
 import { notify } from '../../services/notify.service.js';
 import { broadcastCacheInvalidation } from '../../services/socket.service.js';
+import { isUserSuperAdmin } from '../../utils/hrApprovalGuard.js';
+
+const escapeRegex = (str = '') => String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /**
  * Resolves user employee reference safely (sync).
@@ -55,6 +58,39 @@ const resolveDepartmentId = async (user) => {
   if (!empId) return null;
   const emp = await Employee.findById(empId).select('departmentId').lean();
   return emp?.departmentId || null;
+};
+
+/**
+ * 403 unless the team is inside the user's scope.
+ * view: a department grant sees its department's teams plus teams it leads or belongs to;
+ * own/team grants see teams they lead or actively belong to.
+ * write: a department grant changes only its department's teams; own/team only teams they lead.
+ */
+export const assertTeamInScope = async (team, user, scope = 'all', { write = false } = {}) => {
+  if (!scope || scope === 'all' || isUserSuperAdmin(user)) return;
+  const empId = await resolveEmployeeIdAsync(user);
+  const deptId = await resolveDepartmentId(user);
+  const leaderId = team.leaderId?._id || team.leaderId;
+  const isLeader = empId && String(leaderId) === String(empId);
+  const isMember = empId && (team.members || []).some((m) => String(m.employeeId?._id || m.employeeId) === String(empId) && m.status !== 'inactive');
+  const inDept = deptId && String(team.departmentId?._id || team.departmentId) === String(deptId);
+
+  const ok = scope === 'department'
+    ? (write ? inDept : inDept || isLeader || isMember)
+    : (write ? isLeader : isLeader || isMember);
+  if (!ok) {
+    throw new ApiError(403, write
+      ? 'You can only change teams within your own department'
+      : 'You can only view teams in your department or that you belong to');
+  }
+};
+
+/** Under a department grant, the person must belong to the team's department */
+const assertSameDepartment = async (employeeDoc, team, scope) => {
+  if (scope !== 'department') return;
+  if (String(employeeDoc.departmentId) !== String(team.departmentId?._id || team.departmentId)) {
+    throw new ApiError(403, 'Forbidden: Cannot assign cross-department employees under department scope.');
+  }
 };
 
 // =========================================================================
@@ -224,8 +260,8 @@ export const getTeams = async ({ query = {}, user, scope = 'all' }) => {
   }
 
   // Search filter
-  if (query.search?.trim()) {
-    const s = query.search.trim();
+  if (typeof query.search === 'string' && query.search.trim()) {
+    const s = escapeRegex(query.search.trim());
     // Also find employees matching name or code to search by leader/member
     const matchingEmployees = await Employee.find({
       $or: [
@@ -352,7 +388,7 @@ export const getTeams = async ({ query = {}, user, scope = 'all' }) => {
 // 3. RETRIEVE SINGLE TEAM BY ID
 // =========================================================================
 
-export const getTeamById = async ({ id, user }) => {
+export const getTeamById = async ({ id, user, scope = 'all' }) => {
   if (!mongoose.isValidObjectId(id)) {
     throw new ApiError(400, 'Invalid team ID format');
   }
@@ -368,6 +404,7 @@ export const getTeamById = async ({ id, user }) => {
   if (!team) {
     throw new ApiError(404, 'Team not found or has been deleted');
   }
+  await assertTeamInScope(team, user, scope);
 
   // Count active projects associated with team members
   const memberEmployeeIds = team.members.filter((m) => m.status === 'active').map((m) => m.employeeId?._id || m.employeeId);
@@ -387,7 +424,7 @@ export const getTeamById = async ({ id, user }) => {
 // 4. UPDATE TEAM CHARTER
 // =========================================================================
 
-export const updateTeam = async ({ id, updateData, user, ipAddress, userAgent }) => {
+export const updateTeam = async ({ id, updateData, user, scope = 'all', ipAddress, userAgent }) => {
   if (!mongoose.isValidObjectId(id)) {
     throw new ApiError(400, 'Invalid team ID');
   }
@@ -396,13 +433,14 @@ export const updateTeam = async ({ id, updateData, user, ipAddress, userAgent })
   if (!team) {
     throw new ApiError(404, 'Team not found');
   }
+  await assertTeamInScope(team, user, scope, { write: true });
 
   const before = team.toObject();
 
   if (updateData.name && updateData.name.trim() !== team.name) {
     const duplicate = await Team.findOne({
       _id: { $ne: id },
-      name: new RegExp(`^${updateData.name.trim()}$`, 'i'),
+      name: new RegExp('^' + escapeRegex(updateData.name.trim()) + '$', 'i'),
       isDeleted: false
     });
     if (duplicate) {
@@ -421,6 +459,7 @@ export const updateTeam = async ({ id, updateData, user, ipAddress, userAgent })
     if (!newLeader) {
       throw new ApiError(400, 'Selected new Team Leader is invalid or inactive');
     }
+    await assertSameDepartment(newLeader, team, scope);
 
     const previousLeaderId = team.leaderId;
     team.leaderId = newLeader._id;
@@ -493,7 +532,7 @@ export const updateTeam = async ({ id, updateData, user, ipAddress, userAgent })
 // 5. MANAGE TEAM MEMBERSHIP (ADD, REMOVE, ROLE CHANGE)
 // =========================================================================
 
-export const manageTeamMembership = async ({ id, action, employeeId, role = 'Member', reason = '', user, ipAddress, userAgent }) => {
+export const manageTeamMembership = async ({ id, action, employeeId, role = 'Member', reason = '', user, scope = 'all', ipAddress, userAgent }) => {
   if (!mongoose.isValidObjectId(id) || !mongoose.isValidObjectId(employeeId)) {
     throw new ApiError(400, 'Invalid team or employee ID');
   }
@@ -503,6 +542,7 @@ export const manageTeamMembership = async ({ id, action, employeeId, role = 'Mem
     throw new ApiError(404, 'Team not found');
   }
 
+  await assertTeamInScope(team, user, scope, { write: true });
   if (team.status === 'archived') {
     throw new ApiError(400, 'Cannot modify membership of an archived team. Restore team first.');
   }
@@ -515,6 +555,10 @@ export const manageTeamMembership = async ({ id, action, employeeId, role = 'Mem
   const empIdStr = employeeId.toString();
 
   if (action === 'add') {
+    if (['Resigned', 'Terminated', 'Suspended'].includes(employee.status)) {
+      throw new ApiError(400, `${employee.name} no longer works here and cannot join a team`);
+    }
+    await assertSameDepartment(employee, team, scope);
     const existing = team.members.find((m) => m.employeeId.toString() === empIdStr);
     if (existing && existing.status === 'active') {
       throw new ApiError(400, `Employee "${employee.name}" is already an active member of this team`);
@@ -653,7 +697,7 @@ export const manageTeamMembership = async ({ id, action, employeeId, role = 'Mem
 // 6. ARCHIVE & RESTORE LIFECYCLE
 // =========================================================================
 
-export const archiveTeam = async ({ id, reason = '', user, ipAddress, userAgent }) => {
+export const archiveTeam = async ({ id, reason = '', user, scope = 'all', ipAddress, userAgent }) => {
   if (!mongoose.isValidObjectId(id)) {
     throw new ApiError(400, 'Invalid team ID');
   }
@@ -662,6 +706,7 @@ export const archiveTeam = async ({ id, reason = '', user, ipAddress, userAgent 
   if (!team) {
     throw new ApiError(404, 'Team not found');
   }
+  await assertTeamInScope(team, user, scope, { write: true });
 
   if (team.status === 'archived') {
     throw new ApiError(400, 'Team is already archived');
@@ -692,7 +737,7 @@ export const archiveTeam = async ({ id, reason = '', user, ipAddress, userAgent 
   return team;
 };
 
-export const restoreTeam = async ({ id, user, ipAddress, userAgent }) => {
+export const restoreTeam = async ({ id, user, scope = 'all', ipAddress, userAgent }) => {
   if (!mongoose.isValidObjectId(id)) {
     throw new ApiError(400, 'Invalid team ID');
   }
@@ -701,6 +746,7 @@ export const restoreTeam = async ({ id, user, ipAddress, userAgent }) => {
   if (!team) {
     throw new ApiError(404, 'Team not found');
   }
+  await assertTeamInScope(team, user, scope, { write: true });
 
   if (team.status === 'active') {
     throw new ApiError(400, 'Team is already active');
@@ -746,7 +792,7 @@ const memberProfilePopulate = (path, extraFields = '') => ({
   ]
 });
 
-export const getTeamDashboard = async ({ id, user }) => {
+export const getTeamDashboard = async ({ id, user, scope = 'all' }) => {
   if (!mongoose.isValidObjectId(id)) {
     throw new ApiError(400, 'Invalid team ID');
   }
@@ -765,6 +811,7 @@ export const getTeamDashboard = async ({ id, user }) => {
   if (!team) {
     throw new ApiError(404, 'Team not found');
   }
+  await assertTeamInScope(team, user, scope);
 
   const activeMembers = team.members.filter((m) => m.status === 'active');
   const activeMemberIds = activeMembers.map((m) => m.employeeId?._id || m.employeeId);
@@ -908,12 +955,12 @@ export const getMyTeamTasks = async ({ teamId, user, scope = 'own' }) => {
     (m) => m.employeeId?.toString() === userEmpId?.toString() && m.status === 'active'
   );
 
-  const isAdmin = user?.roles?.some((r) =>
-    typeof r === 'object' ? r.name === 'Super Admin' : r === 'Super Admin'
-  );
+  // Company-wide or department team viewers see the whole squad's work, inside their scope
+  const isAdmin = isUserSuperAdmin(user);
+  const broadViewer = isAdmin || ((scope === 'all' || scope === 'department') &&
+    (await assertTeamInScope(team, user, scope).then(() => true, () => false)));
 
-  // If user is neither a team member, team leader, nor admin, block access
-  if (!isLeader && !isMember && !isAdmin) {
+  if (!isLeader && !isMember && !broadViewer) {
     throw new ApiError(403, 'Forbidden: You are not assigned to this squad.');
   }
 
@@ -934,16 +981,9 @@ export const getMyTeamTasks = async ({ teamId, user, scope = 'own' }) => {
   };
 
   // If regular member without team.manage or elevated task scope, only return own tasks
-  const canViewAllTeamTasks =
-    isAdmin ||
-    isLeader ||
-    user?.roles?.some((r) =>
-      typeof r === 'object'
-        ? r.name === 'Department Manager' || r.name === 'HR Manager'
-        : r === 'Department Manager' || r === 'HR Manager'
-    );
+  const canViewAllTeamTasks = broadViewer || isLeader;
 
-  if (!canViewAllTeamTasks && scope === 'own') {
+  if (!canViewAllTeamTasks) {
     taskQuery.$or = [{ assigneeIds: userEmpId }, { assigneeId: userEmpId }];
   }
 

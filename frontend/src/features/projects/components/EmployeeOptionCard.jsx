@@ -55,7 +55,7 @@ export function EmployeeOptionCard({
       } ${
         selected
           ? 'bg-emerald-50/80 dark:bg-emerald-950/30 border-emerald-300 dark:border-emerald-700/70'
-          : 'bg-white dark:bg-slate-900/60 border-slate-200/80 dark:border-slate-800 hover:border-emerald-300/70 dark:hover:border-emerald-800/70'
+          : 'bg-white dark:bg-[#111D17] border-slate-200/80 dark:border-[#1A3125] hover:border-emerald-300/70 dark:hover:border-emerald-800/70'
       }`}
     >
       <div className="flex items-start gap-3 min-w-0 flex-1">

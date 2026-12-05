@@ -25,8 +25,8 @@ export const springs = {
 /** Enter/exit props that drop the movement (keeping a short fade) when the user prefers reduced motion. */
 export function useSafeMotion(distance = motionTokens.distance.md) {
   const reduce = useReducedMotion();
+  // Spread straight onto motion elements: only motion props here, or they leak to the DOM
   return {
-    reduce,
     initial: { opacity: 0, y: reduce ? 0 : distance },
     animate: { opacity: 1, y: 0 },
     exit: { opacity: 0, y: reduce ? 0 : -distance / 2 },

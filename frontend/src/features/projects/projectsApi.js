@@ -204,7 +204,10 @@ export const projectsApi = baseApi.injectEndpoints({
       }),
       invalidatesTags: [
         { type: 'Timesheets', id: 'MY_WEEK' },
-        { type: 'Timesheets', id: 'LIST' }
+        { type: 'Timesheets', id: 'LIST' },
+        { type: 'Timesheets', id: 'REPORTS' },
+        'Tasks',
+        'ProjectsDashboard'
       ]
     }),
 
@@ -216,7 +219,10 @@ export const projectsApi = baseApi.injectEndpoints({
       }),
       invalidatesTags: [
         { type: 'Timesheets', id: 'MY_WEEK' },
-        { type: 'Timesheets', id: 'LIST' }
+        { type: 'Timesheets', id: 'LIST' },
+        { type: 'Timesheets', id: 'REPORTS' },
+        'Tasks',
+        'ProjectsDashboard'
       ]
     }),
 
@@ -227,7 +233,10 @@ export const projectsApi = baseApi.injectEndpoints({
       }),
       invalidatesTags: [
         { type: 'Timesheets', id: 'MY_WEEK' },
-        { type: 'Timesheets', id: 'LIST' }
+        { type: 'Timesheets', id: 'LIST' },
+        { type: 'Timesheets', id: 'REPORTS' },
+        'Tasks',
+        'ProjectsDashboard'
       ]
     }),
 
@@ -242,7 +251,8 @@ export const projectsApi = baseApi.injectEndpoints({
       }),
       invalidatesTags: [
         { type: 'Timesheets', id: 'MY_WEEK' },
-        { type: 'Timesheets', id: 'PENDING' }
+        { type: 'Timesheets', id: 'PENDING' },
+        { type: 'Timesheets', id: 'COMPLIANCE' }
       ]
     }),
 
@@ -254,6 +264,14 @@ export const projectsApi = baseApi.injectEndpoints({
       providesTags: (result) => [{ type: 'Timesheets', id: 'PENDING' }]
     }),
 
+    getDecidedTimesheets: builder.query({
+      query: (params = {}) => ({
+        url: '/timesheets/decided',
+        params
+      }),
+      providesTags: [{ type: 'Timesheets', id: 'DECIDED' }]
+    }),
+
     decideTimesheet: builder.mutation({
       query: ({ id, ...body }) => ({
         url: `/timesheets/${id}/decide`,
@@ -262,7 +280,9 @@ export const projectsApi = baseApi.injectEndpoints({
       }),
       invalidatesTags: [
         { type: 'Timesheets', id: 'PENDING' },
+        { type: 'Timesheets', id: 'DECIDED' },
         { type: 'Timesheets', id: 'MY_WEEK' },
+        { type: 'Timesheets', id: 'REPORTS' },
         'Tasks',
         'Projects',
         'ProjectsDashboard',
@@ -278,7 +298,9 @@ export const projectsApi = baseApi.injectEndpoints({
       }),
       invalidatesTags: [
         { type: 'Timesheets', id: 'PENDING' },
+        { type: 'Timesheets', id: 'DECIDED' },
         { type: 'Timesheets', id: 'MY_WEEK' },
+        { type: 'Timesheets', id: 'REPORTS' },
         'Tasks',
         'Projects',
         'ProjectsDashboard',
@@ -293,14 +315,16 @@ export const projectsApi = baseApi.injectEndpoints({
       query: (params = {}) => ({
         url: '/reports/utilization',
         params
-      })
+      }),
+      providesTags: [{ type: 'Timesheets', id: 'REPORTS' }]
     }),
 
     // =======================================================================
     // 22.6: Project Profitability Endpoint (Super Admin Only)
     // =======================================================================
     getProjectProfitabilityReport: builder.query({
-      query: () => '/reports/project-profitability'
+      query: (params = {}) => ({ url: '/reports/project-profitability', params }),
+      providesTags: [{ type: 'Timesheets', id: 'REPORTS' }, 'Projects']
     }),
 
     // =======================================================================
@@ -309,6 +333,14 @@ export const projectsApi = baseApi.injectEndpoints({
     getMissingTimesheets: builder.query({
       query: (params = {}) => ({
         url: '/timesheets/missing',
+        params
+      }),
+      providesTags: [{ type: 'Timesheets', id: 'COMPLIANCE' }]
+    }),
+
+    getComplianceTrend: builder.query({
+      query: (params = {}) => ({
+        url: '/timesheets/compliance-trend',
         params
       }),
       providesTags: [{ type: 'Timesheets', id: 'COMPLIANCE' }]
@@ -347,11 +379,13 @@ export const {
   useDeleteTimesheetMutation,
   useSubmitWeekTimesheetsMutation,
   useGetPendingTimesheetsQuery,
+  useGetDecidedTimesheetsQuery,
   useDecideTimesheetMutation,
   useBatchDecideTimesheetsMutation,
   useGetUtilizationReportQuery,
   useGetProjectProfitabilityReportQuery,
   useGetMissingTimesheetsQuery,
+  useGetComplianceTrendQuery,
   useRemindMissingTimesheetsMutation
 } = projectsApi;
 

@@ -1,330 +1,238 @@
 /**
  * @file TemplatesPage.jsx
- * @description Catalog and management console for reusable Project and Task Templates.
- * 
- * SPECIFICATION:
- * - Module: M22 Projects & Teams (Plan 42-11: Reusable Project & Task Templates Infrastructure)
- * - Design: Elvara Emerald / Linear Dark Craft (#0B0F17, #111827, #1E293B, #10B981)
+ * @description Template library: reusable project templates (milestones and tasks) and task templates
+ * (checklists). Browse, preview, start a project from one, or add a task template to an open project.
  */
 
-import React, { useState } from 'react';
-import {
-  Layers,
-  Plus,
-  Search,
-  FolderKanban,
-  CheckSquare,
-  Sparkles,
-  Calendar,
-  Clock,
-  MoreVertical,
-  Play,
-  Edit2,
-  Trash2,
-  Tag,
-  Loader2,
-  Users
-} from 'lucide-react';
-import {
-  useGetTemplatesQuery,
-  useDeleteTemplateMutation
-} from '../templatesApi.js';
+import React, { useMemo, useState } from 'react';
+import { useLocation } from 'react-router-dom';
+import { BackButton } from '../../../components/common/BackButton.jsx';
+import { CheckSquare, Clock, Copy, FolderKanban, Layers, ListPlus, Pencil, Play, Plus, Repeat, Search, Trash2 } from 'lucide-react';
+import { toast } from 'sonner';
+import { Dialog, StaggerItem, StaggerList, btn, inputCls, CountUp } from '../../../components/common/kit.jsx';
+import { cn } from '../../../lib/utils.js';
+import { Empty, Stat, Tabs } from '../../recruitment/components/recruitmentParts.jsx';
+import { useCreateTemplateMutation, useDeleteTemplateMutation, useGetTemplatesQuery } from '../templatesApi.js';
 import { TemplateModal } from '../components/TemplateModal.jsx';
 import { InstantiateProjectModal } from '../components/InstantiateProjectModal.jsx';
-import { Can } from '../../../components/common/Can.jsx';
-import { toast } from 'sonner';
+import { useProjectAccess, hrs } from '../components/projectParts.jsx';
+import { AddTemplateToProjectModal, TemplatePreview, fmtDate, templateFacts } from '../components/templateParts.jsx';
+
+const idOf = (v) => (v && typeof v === 'object' ? v._id : v) || null;
+const SCOPE_LABEL = { global: 'Everyone', department: 'Department', team: 'Team' };
 
 export const TemplatesPage = () => {
-  const [selectedType, setSelectedType] = useState('all'); // 'all' | 'project' | 'task'
-  const [selectedCategory, setSelectedCategory] = useState('All');
+  const fromProjects = useLocation().state?.from === 'projects';
+  const { canManageProjects, canManageTasks } = useProjectAccess();
+  const { data, isLoading, isError, refetch } = useGetTemplatesQuery({});
+  const [deleteTemplate, { isLoading: deleting }] = useDeleteTemplateMutation();
+  const [createTemplate] = useCreateTemplateMutation();
+  const all = useMemo(() => data?.data || [], [data]);
+
+  const [type, setType] = useState('all');
+  const [category, setCategory] = useState('All');
   const [search, setSearch] = useState('');
+  const [editing, setEditing] = useState(undefined); // undefined closed, null new, object edit
+  const [previewing, setPreviewing] = useState(null);
+  const [using, setUsing] = useState(null);
+  const [adding, setAdding] = useState(null);
+  const [confirmDelete, setConfirmDelete] = useState(null);
 
-  const queryParams = {};
-  if (selectedType !== 'all') queryParams.type = selectedType;
-  if (selectedCategory !== 'All') queryParams.category = selectedCategory;
-  if (search.trim()) queryParams.search = search.trim();
+  const stats = useMemo(() => ({
+    total: all.length,
+    project: all.filter((t) => t.type === 'project').length,
+    task: all.filter((t) => t.type === 'task').length,
+    uses: all.reduce((s, t) => s + (t.usageCount || 0), 0)
+  }), [all]);
+  const categories = useMemo(() => ['All', ...[...new Set(all.map((t) => t.category || 'General'))].sort()], [all]);
 
-  const { data: templatesData, isLoading, refetch } = useGetTemplatesQuery(queryParams);
-  const [deleteTemplate] = useDeleteTemplateMutation();
+  const templates = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return all.filter((t) =>
+      (type === 'all' || t.type === type) &&
+      (category === 'All' || (t.category || 'General') === category) &&
+      (!q || [t.name, t.code, t.description, ...(t.tags || [])].some((v) => String(v || '').toLowerCase().includes(q))));
+  }, [all, type, category, search]);
 
-  const templates = templatesData?.data || [];
+  const openPreviewAction = (fn) => (tpl) => { setPreviewing(null); fn(tpl); };
 
-  // Modals state
-  const [isTemplateModalOpen, setIsTemplateModalOpen] = useState(false);
-  const [editingTemplate, setEditingTemplate] = useState(null);
-  const [instantiateTemplate, setInstantiateTemplate] = useState(null);
-
-  const categories = [
-    'All',
-    'Software Development',
-    'Design Sprint',
-    'HR Onboarding',
-    'Marketing',
-    'Infrastructure',
-    'General'
-  ];
-
-  const handleEdit = (tpl) => {
-    setEditingTemplate(tpl);
-    setIsTemplateModalOpen(true);
-  };
-
-  const handleDelete = async (id, name) => {
-    if (!window.confirm(`Are you sure you want to delete template "${name}"?`)) return;
+  const duplicate = async (tpl) => {
     try {
-      await deleteTemplate(id).unwrap();
-      toast.success('Template deleted successfully');
+      await createTemplate({
+        name: `${tpl.name} (copy)`.slice(0, 150),
+        description: tpl.description || '',
+        type: tpl.type,
+        category: tpl.category || 'General',
+        scope: tpl.scope || 'global',
+        departmentId: idOf(tpl.departmentId),
+        teamId: idOf(tpl.teamId),
+        projectData: tpl.type === 'project' ? tpl.projectData : undefined,
+        taskData: tpl.type === 'task' ? tpl.taskData : undefined,
+        tags: tpl.tags || []
+      }).unwrap();
+      toast.success(`Copied "${tpl.name}"`);
     } catch (err) {
-      toast.error(err?.data?.message || 'Failed to delete template');
+      toast.error(err?.data?.message || 'Could not copy the template. Try again.');
     }
   };
 
+  const remove = async () => {
+    try {
+      await deleteTemplate(confirmDelete._id).unwrap();
+      toast.success('Template deleted');
+      setConfirmDelete(null);
+    } catch (err) {
+      toast.error(err?.data?.message || 'Could not delete the template. Try again.');
+    }
+  };
+
+  const filtered = search || type !== 'all' || category !== 'All';
+
   return (
-    <div className="min-h-screen bg-[#090A0F] text-slate-100 p-6 space-y-6">
-      {/* Page Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-6 border-b border-[#1E2235]">
+    <div className="space-y-6">
+      {fromProjects && <BackButton fallback="/projects" />}
+      <header className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div>
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-lg bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-              <Layers className="w-5 h-5" />
-            </div>
-            <div>
-              <h1 className="text-xl font-bold text-slate-100">Project & Task Templates</h1>
-              <p className="text-xs text-slate-400">
-                Standardize charters, sprints, delivery pipelines, and task checklists
-              </p>
-            </div>
-          </div>
+          <h1 className="flex items-center gap-2 text-xl font-bold tracking-tight text-slate-900 dark:text-white">
+            <Layers className="h-5 w-5 text-[#00C471]" aria-hidden="true" /> Templates
+          </h1>
+          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">Start projects with their milestones and tasks already planned, or drop a ready checklist into a project.</p>
         </div>
-
-        <Can I="project.manage">
-          <button
-            onClick={() => {
-              setEditingTemplate(null);
-              setIsTemplateModalOpen(true);
-            }}
-            className="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-semibold shadow-lg shadow-emerald-950/40 transition-all cursor-pointer self-start md:self-auto"
-          >
-            <Plus className="w-4 h-4" />
-            Create Template
+        {canManageProjects && (
+          <button type="button" className={btn.primary} onClick={() => setEditing(null)}>
+            <Plus className="h-4 w-4" /> New template
           </button>
-        </Can>
+        )}
+      </header>
+
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Stat label="Templates" value={<CountUp value={stats.total} />} icon={Layers} tone="emerald" />
+        <Stat label="Project templates" value={<CountUp value={stats.project} />} icon={FolderKanban} tone="blue" />
+        <Stat label="Task templates" value={<CountUp value={stats.task} />} icon={CheckSquare} tone="slate" />
+        <Stat label="Times used" value={<CountUp value={stats.uses} />} icon={Repeat} tone="amber" hint="Projects and tasks created from them" />
       </div>
 
-      {/* Filter Toolbar */}
-      <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-4">
-        {/* Type Switcher Pills */}
-        <div className="flex items-center gap-1.5 p-1 bg-[#0F111A] border border-[#1E2235] rounded-lg">
-          <button
-            onClick={() => setSelectedType('all')}
-            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-all ${
-              selectedType === 'all'
-                ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            All Templates ({templates.length})
-          </button>
-          <button
-            onClick={() => setSelectedType('project')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-all ${
-              selectedType === 'project'
-                ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            <FolderKanban className="w-3.5 h-3.5" /> Project Charters
-          </button>
-          <button
-            onClick={() => setSelectedType('task')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-all ${
-              selectedType === 'task'
-                ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            <CheckSquare className="w-3.5 h-3.5" /> Task Checklists
-          </button>
-        </div>
-
-        {/* Search */}
+      <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+        <Tabs
+          label="Template type"
+          value={type}
+          onChange={setType}
+          tabs={[
+            { value: 'all', label: 'All', count: stats.total },
+            { value: 'project', label: 'Projects', icon: FolderKanban, count: stats.project },
+            { value: 'task', label: 'Tasks', icon: CheckSquare, count: stats.task }
+          ]}
+        />
         <div className="relative w-full md:w-72">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search templates, tags, codes..."
-            className="w-full pl-9 pr-3 py-1.5 bg-[#0F111A] border border-[#1E2235] rounded-lg text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-emerald-500/50"
-          />
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden="true" />
+          <input type="search" aria-label="Search templates" className={cn(inputCls, 'pl-9')} value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search name, code or tag" />
         </div>
       </div>
 
-      {/* Category Pills */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1 text-xs">
-        {categories.map((cat) => (
-          <button
-            key={cat}
-            onClick={() => setSelectedCategory(cat)}
-            className={`px-3 py-1 rounded-full whitespace-nowrap transition-all ${
-              selectedCategory === cat
-                ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 font-medium'
-                : 'bg-[#0F111A] text-slate-400 hover:text-slate-200 border border-[#1E2235]'
-            }`}
-          >
-            {cat}
-          </button>
-        ))}
-      </div>
-
-      {/* Templates Grid */}
-      {isLoading ? (
-        <div className="flex items-center justify-center py-24 text-slate-400">
-          <Loader2 className="w-6 h-6 animate-spin mr-2 text-emerald-400" />
-          Loading organization templates...
-        </div>
-      ) : templates.length === 0 ? (
-        <div className="flex flex-col items-center justify-center py-20 border border-dashed border-[#1E2235] rounded-xl bg-[#0F111A]/40 text-center">
-          <Layers className="w-10 h-10 text-slate-600 mb-3" />
-          <h3 className="text-sm font-semibold text-slate-300">No Templates Found</h3>
-          <p className="text-xs text-slate-500 max-w-sm mt-1">
-            Create reusable project charters and checklist blueprints to accelerate execution.
-          </p>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-          {templates.map((tpl) => {
-            const isProject = tpl.type === 'project';
-            const milestonesCount = tpl.projectData?.milestones?.length || 0;
-            const tasksCount = tpl.projectData?.tasks?.length || 0;
-            const checklistCount =
-              tpl.taskData?.checklist?.length || tpl.taskData?.subtasks?.length || 0;
-
-            return (
-              <div
-                key={tpl._id}
-                className="group flex flex-col justify-between p-5 bg-[#0F111A] border border-[#1E2235] rounded-xl hover:border-emerald-500/40 transition-all shadow-lg hover:shadow-emerald-950/20"
-              >
-                <div>
-                  {/* Top Badges & Actions */}
-                  <div className="flex items-start justify-between gap-3 mb-3">
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded text-[11px] font-medium border ${
-                          isProject
-                            ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
-                            : 'bg-indigo-500/10 text-indigo-400 border-indigo-500/20'
-                        }`}
-                      >
-                        {isProject ? <FolderKanban className="w-3 h-3" /> : <CheckSquare className="w-3 h-3" />}
-                        {isProject ? 'Project' : 'Task'}
-                      </span>
-                      <span className="font-mono text-[11px] text-slate-400">
-                        {tpl.code}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center gap-1">
-                      <Can I="project.manage">
-                        <button
-                          onClick={() => handleEdit(tpl)}
-                          className="p-1 text-slate-400 hover:text-slate-100 hover:bg-[#1E2235] rounded"
-                          title="Edit Template"
-                        >
-                          <Edit2 className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          onClick={() => handleDelete(tpl._id, tpl.name)}
-                          className="p-1 text-slate-400 hover:text-rose-400 hover:bg-[#1E2235] rounded"
-                          title="Delete Template"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </Can>
-                    </div>
-                  </div>
-
-                  {/* Title & Description */}
-                  <h3 className="text-sm font-semibold text-slate-100 group-hover:text-emerald-400 transition-colors">
-                    {tpl.name}
-                  </h3>
-                  <p className="text-xs text-slate-400 mt-1 line-clamp-2">
-                    {tpl.description || 'Standardized template for fast deployment.'}
-                  </p>
-
-                  {/* Content Metrics */}
-                  <div className="mt-4 pt-3 border-t border-[#1E2235]/60 flex items-center justify-between text-[11px] text-slate-400">
-                    {isProject ? (
-                      <div className="flex items-center gap-3">
-                        <span className="flex items-center gap-1">
-                          <Calendar className="w-3.5 h-3.5 text-emerald-400" />
-                          {tpl.projectData?.defaultDurationDays || 30}d
-                        </span>
-                        <span>•</span>
-                        <span>{milestonesCount} Milestones</span>
-                        <span>•</span>
-                        <span>{tasksCount} Tasks</span>
-                      </div>
-                    ) : (
-                      <div className="flex items-center gap-3">
-                        <span className="flex items-center gap-1">
-                          <Clock className="w-3.5 h-3.5 text-indigo-400" />
-                          {tpl.taskData?.estimatedHours || 0}h
-                        </span>
-                        <span>•</span>
-                        <span>{checklistCount} Checklist Items</span>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* Card Footer */}
-                <div className="mt-5 pt-3 border-t border-[#1E2235] flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <span className="text-[11px] px-2 py-0.5 rounded bg-[#161926] text-slate-400 border border-[#1E2235]">
-                      {tpl.category}
-                    </span>
-                    <span className="text-[11px] text-slate-500">
-                      {tpl.usageCount || 0} used
-                    </span>
-                  </div>
-
-                  {isProject ? (
-                    <Can I="project.manage">
-                      <button
-                        onClick={() => setInstantiateTemplate(tpl)}
-                        className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-400 border border-emerald-500/30 rounded-lg text-xs font-medium transition-all"
-                      >
-                        <Play className="w-3.5 h-3.5 fill-emerald-400" /> Use Template
-                      </button>
-                    </Can>
-                  ) : (
-                    <span className="text-[11px] text-slate-400 font-mono">
-                      Checklist Available
-                    </span>
-                  )}
-                </div>
-              </div>
-            );
-          })}
+      {categories.length > 2 && (
+        <div className="flex gap-2 overflow-x-auto pb-1" role="group" aria-label="Category">
+          {categories.map((c) => (
+            <button key={c} type="button" aria-pressed={category === c} onClick={() => setCategory(c)}
+              className={cn('h-7 shrink-0 rounded-full border px-3 text-xs font-medium transition-colors cursor-pointer',
+                category === c ? 'border-[#00C471] bg-emerald-50 text-emerald-700 dark:bg-[#00C471]/10 dark:text-emerald-300' : 'border-slate-200 text-slate-600 hover:border-slate-300 dark:border-[#1A3125] dark:text-slate-300 dark:hover:border-[#24402F]')}>
+              {c}
+            </button>
+          ))}
         </div>
       )}
 
-      {/* Modals */}
-      <TemplateModal
-        isOpen={isTemplateModalOpen}
-        onClose={() => {
-          setIsTemplateModalOpen(false);
-          setEditingTemplate(null);
-        }}
-        template={editingTemplate}
-      />
+      {isLoading ? (
+        <ul className="grid gap-4 md:grid-cols-2 xl:grid-cols-3" aria-busy="true">
+          {[0, 1, 2].map((i) => <li key={i} className="h-56 animate-pulse rounded-2xl border border-slate-200 bg-slate-50 dark:border-[#1A3125] dark:bg-[#111D17]" />)}
+        </ul>
+      ) : isError ? (
+        <Empty icon={Layers} title="Templates did not load" action={<button type="button" className={btn.quiet} onClick={refetch}>Try again</button>}>
+          Check your connection and try again.
+        </Empty>
+      ) : templates.length === 0 ? (
+        <Empty icon={Layers} title={filtered ? 'No templates match' : 'No templates yet'}
+          action={filtered ? <button type="button" className={btn.quiet} onClick={() => { setSearch(''); setType('all'); setCategory('All'); }}>Clear filters</button>
+            : canManageProjects && <button type="button" className={btn.primary} onClick={() => setEditing(null)}><Plus className="h-4 w-4" /> New template</button>}>
+          {filtered ? 'Try another search, type or category.' : canManageProjects ? 'Save the milestones and tasks your projects always start with, so the next one is set up in a minute.' : 'Templates your managers create appear here.'}
+        </Empty>
+      ) : (
+        <StaggerList className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {templates.map((tpl) => {
+            const f = templateFacts(tpl);
+            const isProject = tpl.type === 'project';
+            return (
+              <StaggerItem key={tpl._id} className="flex flex-col rounded-2xl border border-slate-200 bg-white transition-[border-color,box-shadow] hover:border-[#00C471]/50 hover:shadow-md dark:border-[#1A3125] dark:bg-[#111D17]">
+                <button type="button" onClick={() => setPreviewing(tpl)} className="flex-1 space-y-3 rounded-t-2xl p-5 text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00C471]/40" aria-label={`Preview ${tpl.name}`}>
+                  <div className="flex items-center justify-between gap-3">
+                    <span className={cn('inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold',
+                      isProject ? 'bg-emerald-50 text-emerald-700 dark:bg-[#00C471]/10 dark:text-emerald-300' : 'bg-sky-50 text-sky-700 dark:bg-sky-500/10 dark:text-sky-300')}>
+                      {isProject ? <FolderKanban className="h-3 w-3" /> : <CheckSquare className="h-3 w-3" />} {isProject ? 'Project' : 'Task'}
+                    </span>
+                    <span className="font-mono text-[11px] text-slate-400">{tpl.code}</span>
+                  </div>
+                  <div>
+                    <h3 className="text-[15px] font-bold leading-snug text-slate-900 dark:text-white">{tpl.name}</h3>
+                    <p className="mt-1 line-clamp-2 text-xs text-slate-500 dark:text-slate-400">{tpl.description || 'No description'}</p>
+                  </div>
+                  <dl className="grid grid-cols-3 gap-2 text-xs">
+                    {(isProject
+                      ? [['Milestones', f.milestones.length], ['Tasks', f.tasks.length], ['Estimated', hrs(f.hours)]]
+                      : [['Checklist', f.checklist.length], ['Due after', '7 days'], ['Estimated', hrs(f.hours)]]
+                    ).map(([k, v]) => (
+                      <div key={k} className="rounded-lg bg-slate-50 px-2 py-1.5 dark:bg-[#0A110D]">
+                        <dt className="text-[10px] text-slate-500 dark:text-slate-400">{k}</dt>
+                        <dd className="font-semibold tabular-nums text-slate-900 dark:text-white">{v}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                  <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400">
+                    <span className="rounded-md border border-slate-200 px-1.5 py-0.5 dark:border-[#1A3125]">{tpl.category || 'General'}</span>
+                    <span>{SCOPE_LABEL[tpl.scope] || 'Everyone'}{tpl.departmentId?.name ? `: ${tpl.departmentId.name}` : ''}{tpl.teamId?.name ? ` / ${tpl.teamId.name}` : ''}</span>
+                    {isProject && <span className="inline-flex items-center gap-1"><Clock className="h-3 w-3" aria-hidden="true" />{f.days} days</span>}
+                  </p>
+                  <p className="text-[11px] text-slate-400">
+                    {tpl.usageCount ? `Used ${tpl.usageCount} ${tpl.usageCount === 1 ? 'time' : 'times'}` : 'Not used yet'}{tpl.lastUsedAt ? ` · last used ${fmtDate(tpl.lastUsedAt)}` : ''}
+                  </p>
+                </button>
+                {(canManageProjects || (!isProject && canManageTasks)) && (
+                  <div className="flex items-center gap-1 border-t border-slate-100 px-3 py-2 dark:border-[#1A3125]">
+                    {canManageProjects && (
+                      <>
+                        <button type="button" className={btn.ghost} onClick={() => setEditing(tpl)} aria-label={`Edit ${tpl.name}`} title="Edit"><Pencil className="h-3.5 w-3.5" /></button>
+                        <button type="button" className={btn.ghost} onClick={() => duplicate(tpl)} aria-label={`Copy ${tpl.name}`} title="Make a copy"><Copy className="h-3.5 w-3.5" /></button>
+                        <button type="button" className={cn(btn.ghost, 'hover:text-rose-600 dark:hover:text-rose-400')} onClick={() => setConfirmDelete(tpl)} aria-label={`Delete ${tpl.name}`} title="Delete"><Trash2 className="h-3.5 w-3.5" /></button>
+                      </>
+                    )}
+                    {isProject && canManageProjects && (
+                      <button type="button" className={cn(btn.primary, 'ms-auto h-8')} onClick={() => setUsing(tpl)}><Play className="h-3.5 w-3.5" /> Use template</button>
+                    )}
+                    {!isProject && canManageTasks && (
+                      <button type="button" className={cn(btn.primary, 'ms-auto h-8')} onClick={() => setAdding(tpl)}><ListPlus className="h-3.5 w-3.5" /> Add to a project</button>
+                    )}
+                  </div>
+                )}
+              </StaggerItem>
+            );
+          })}
+        </StaggerList>
+      )}
 
-      <InstantiateProjectModal
-        isOpen={!!instantiateTemplate}
-        onClose={() => setInstantiateTemplate(null)}
-        template={instantiateTemplate}
-      />
+      <TemplatePreview template={previewing} onClose={() => setPreviewing(null)}
+        onUse={openPreviewAction(setUsing)} onAddToProject={openPreviewAction(setAdding)} onEdit={openPreviewAction(setEditing)} />
+      {canManageProjects && <TemplateModal isOpen={editing !== undefined} onClose={() => setEditing(undefined)} template={editing || null} />}
+      {canManageProjects && <InstantiateProjectModal isOpen={!!using} onClose={() => setUsing(null)} template={using} />}
+      {canManageTasks && <AddTemplateToProjectModal template={adding} onClose={() => setAdding(null)} />}
+      <Dialog open={!!confirmDelete} onClose={() => setConfirmDelete(null)} busy={deleting} title="Delete template?" icon={Trash2}
+        footer={
+          <>
+            <button type="button" className={btn.quiet} onClick={() => setConfirmDelete(null)} disabled={deleting}>Cancel</button>
+            <button type="button" className={btn.danger} onClick={remove} disabled={deleting}>Delete template</button>
+          </>
+        }>
+        <p className="text-sm text-slate-600 dark:text-slate-300">
+          “{confirmDelete?.name}” leaves the library. Projects and tasks already created from it stay as they are.
+        </p>
+      </Dialog>
     </div>
   );
 };

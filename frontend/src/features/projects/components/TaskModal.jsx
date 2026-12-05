@@ -1,931 +1,498 @@
 /**
  * @file TaskModal.jsx
- * @description Enterprise Create/Edit Task & Checklist Modal with Rich Assignee Selection,
- * Timeline Validation, Subtask Checklist Builder, Dependencies, and Recurring Configuration.
- * 
- * SPECIFICATION & THEME:
- * - Module: M22 Project & Team Management (Phase 42 · Plan 42-18)
- * - Design System: ELVARA Emerald (100% Light & Dark Mode Compatible, Centered z-[100])
- * - Reuses shared EmployeeOptionCard, ConfirmDialog, TaskDependencySelector, RecurringTaskConfig.
+ * @description Create or edit a task (task.manage only; callers hide the entry points otherwise).
+ * Sends only fields the backend accepts. New tasks always start as "To do" (status moves from the
+ * task detail). Closed projects (completed / archived / cancelled) are not offered.
  */
 
-import React, { useState, useEffect, useMemo } from 'react';
-import {
-  X,
-  CheckSquare,
-  Hash,
-  Calendar,
-  Clock,
-  Users,
-  AlertCircle,
-  Plus,
-  Trash2,
-  ShieldCheck,
-  Building2,
-  Flag,
-  Search,
-  Check,
-  ChevronDown,
-  Sparkles,
-  Layers
-} from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { CheckSquare, Hash, Calendar, Clock, Users, AlertCircle, Plus, Trash2, Search, Check, Sparkles, X, Loader2, ShieldCheck } from 'lucide-react';
+import { toast } from 'sonner';
 import { useCreateTaskMutation, useUpdateTaskMutation, useGetTasksQuery } from '../tasksApi.js';
 import { useGetProjectsQuery } from '../projectsApi.js';
 import { useGetMilestonesQuery } from '../milestonesApi.js';
 import { useGetEmployeesQuery } from '../../employees/employeesApi.js';
+import { useGetTemplatesQuery } from '../templatesApi.js';
 import { TaskDependencySelector } from './TaskDependencySelector.jsx';
 import { RecurringTaskConfig } from './RecurringTaskConfig.jsx';
-import { useGetTemplatesQuery } from '../templatesApi.js';
 import { EmployeeOptionCard, getEmployeeRoleName, matchesEmployeeQuery } from './EmployeeOptionCard.jsx';
-import { PersonAvatar } from '../../../components/common/Person.jsx';
-import { ConfirmDialog } from '../../../components/common/ConfirmDialog.jsx';
-import { useModalDismiss } from '../../../hooks/useModalDismiss.js';
+import { TASK_PRIORITY } from './projectParts.jsx';
+import { Avatar, Dialog, Field, btn, inputCls, textareaCls } from '../../../components/common/kit.jsx';
 import { extractArray } from '../../../lib/utils.js';
-import { toast } from 'sonner';
+
+const CLOSED_PROJECT = ['completed', 'archived', 'cancelled'];
+const toDay = (d) => (d ? new Date(d).toISOString().slice(0, 10) : '');
+const idOf = (v) => (v && typeof v === 'object' ? v._id : v) || '';
+
+const blankForm = (projectId) => ({
+  title: '',
+  taskCode: '',
+  description: '',
+  projectId,
+  milestoneId: '',
+  reviewerId: '',
+  dependencies: [],
+  isRecurring: false,
+  recurrence: { frequency: 'weekly', interval: 1, endDate: null },
+  assigneeIds: [],
+  priority: 'medium',
+  startDate: toDay(Date.now()),
+  dueDate: toDay(Date.now() + 7 * 86_400_000),
+  estimatedHours: '8',
+  requiresApproval: false,
+  subtasks: []
+});
+
+const fromTask = (task) => ({
+  title: task.title || '',
+  taskCode: task.taskCode || '',
+  description: task.description || '',
+  projectId: idOf(task.projectId),
+  milestoneId: idOf(task.milestoneId),
+  reviewerId: idOf(task.reviewerId),
+  dependencies: (task.dependencies || []).map((d) => ({ taskId: idOf(d.taskId) || d, type: d.type || 'FS' })),
+  isRecurring: Boolean(task.isRecurring),
+  recurrence: task.recurrence || { frequency: 'weekly', interval: 1, endDate: null },
+  assigneeIds: (task.assigneeIds || []).map(idOf),
+  priority: task.priority || 'medium',
+  startDate: toDay(task.startDate),
+  dueDate: toDay(task.dueDate),
+  estimatedHours: task.estimatedHours != null ? String(task.estimatedHours) : '0',
+  requiresApproval: Boolean(task.requiresApproval),
+  subtasks: (task.subtasks || []).map((s) => ({ _id: s._id, title: s.title, isCompleted: Boolean(s.isCompleted), dueDate: toDay(s.dueDate) }))
+});
+
+const sectionHead = 'flex items-center justify-between gap-2 border-b border-slate-100 pb-2 dark:border-[#1A3125]';
+const sectionTitle = 'flex items-center gap-1.5 text-sm font-semibold text-slate-900 dark:text-white';
 
 export const TaskModal = ({ isOpen, onClose, task = null, initialProjectId = '' }) => {
   const isEditing = Boolean(task);
-
   const [createTask, { isLoading: isCreating }] = useCreateTaskMutation();
   const [updateTask, { isLoading: isUpdating }] = useUpdateTaskMutation();
   const isSubmitting = isCreating || isUpdating;
 
-  // Data fetching
   const { data: projectsRes } = useGetProjectsQuery({ limit: 100 }, { skip: !isOpen });
   const { data: employeesRes } = useGetEmployeesQuery({ status: 'Active', limit: 200 }, { skip: !isOpen });
+  const currentProjectId = idOf(task?.projectId);
+  // Closed projects take no new work; a task already in one keeps showing its own project
+  const projects = useMemo(() => extractArray(projectsRes).filter((p) => !CLOSED_PROJECT.includes(p.status) || p._id === currentProjectId), [projectsRes, currentProjectId]);
+  const employees = useMemo(() => extractArray(employeesRes), [employeesRes]);
 
-  const projects = useMemo(() => {
-    return extractArray(projectsRes).filter((p) => p.status !== 'archived');
-  }, [projectsRes]);
-
-  const employees = useMemo(() => {
-    return extractArray(employeesRes);
-  }, [employeesRes]);
-
-  // Form State
-  const [formData, setFormData] = useState({
-    title: '',
-    taskCode: '',
-    description: '',
-    projectId: '',
-    milestoneId: '',
-    dependencies: [],
-    isRecurring: false,
-    recurrence: { frequency: 'weekly', interval: 1, endDate: null },
-    assigneeIds: [],
-    priority: 'medium',
-    status: 'todo',
-    startDate: '',
-    dueDate: '',
-    estimatedHours: '8',
-    requiresApproval: false,
-    subtasks: []
-  });
-
-  // Assignee picker states
+  const [formData, setFormData] = useState(() => blankForm(''));
+  const set = (patch) => setFormData((prev) => ({ ...prev, ...patch }));
   const [assigneeSearch, setAssigneeSearch] = useState('');
   const [assigneeRoleFilter, setAssigneeRoleFilter] = useState('');
   const [visibleAssigneeLimit, setVisibleAssigneeLimit] = useState(25);
-
-  // Subtasks & Unsaved guards
   const [newSubtaskTitle, setNewSubtaskTitle] = useState('');
   const [showUnsavedConfirm, setShowUnsavedConfirm] = useState(false);
 
-  // Project Milestones
-  const { data: milestonesRes } = useGetMilestonesQuery(formData.projectId, {
-    skip: !formData.projectId || !isOpen
-  });
+  const { data: milestonesRes } = useGetMilestonesQuery(formData.projectId, { skip: !formData.projectId || !isOpen });
   const milestones = useMemo(() => extractArray(milestonesRes), [milestonesRes]);
-
-  // Project Tasks (for dependency cycle checking)
-  const { data: projectTasksRes } = useGetTasksQuery(
-    { projectId: formData.projectId, limit: 100 },
-    { skip: !formData.projectId || !isOpen }
-  );
+  const { data: projectTasksRes } = useGetTasksQuery({ projectId: formData.projectId, limit: 100 }, { skip: !formData.projectId || !isOpen });
   const projectTasks = useMemo(() => extractArray(projectTasksRes), [projectTasksRes]);
-
-  // Task Templates
   const { data: taskTemplatesRes } = useGetTemplatesQuery({ type: 'task' }, { skip: !isOpen });
   const taskTemplates = useMemo(() => extractArray(taskTemplatesRes), [taskTemplatesRes]);
 
-  // Form Hydration
+  const openProjectIds = projects.map((p) => p._id).join(',');
   useEffect(() => {
     if (!isOpen) return;
-
-    if (task) {
-      setFormData({
-        title: task.title || '',
-        taskCode: task.taskCode || '',
-        description: task.description || '',
-        projectId: task.projectId?._id || task.projectId || '',
-        milestoneId: task.milestoneId?._id || task.milestoneId || '',
-        dependencies: (task.dependencies || []).map((d) => ({
-          taskId: d.taskId?._id || d.taskId || d,
-          type: d.type || 'FS'
-        })),
-        isRecurring: Boolean(task.isRecurring),
-        recurrence: task.recurrence || { frequency: 'weekly', interval: 1, endDate: null },
-        assigneeIds: (task.assigneeIds || []).map((a) => a?._id || a),
-        priority: task.priority || 'medium',
-        status: task.status || 'todo',
-        startDate: task.startDate ? new Date(task.startDate).toISOString().split('T')[0] : '',
-        dueDate: task.dueDate ? new Date(task.dueDate).toISOString().split('T')[0] : '',
-        estimatedHours: task.estimatedHours !== undefined ? task.estimatedHours.toString() : '0',
-        requiresApproval: Boolean(task.requiresApproval),
-        subtasks: (task.subtasks || []).map((s) => ({
-          _id: s._id,
-          title: s.title,
-          isCompleted: Boolean(s.isCompleted),
-          dueDate: s.dueDate ? new Date(s.dueDate).toISOString().split('T')[0] : ''
-        }))
-      });
-    } else {
-      const defaultProject = initialProjectId || projects[0]?._id || '';
-      setFormData({
-        title: '',
-        taskCode: '',
-        description: '',
-        projectId: defaultProject,
-        milestoneId: '',
-        dependencies: [],
-        isRecurring: false,
-        recurrence: { frequency: 'weekly', interval: 1, endDate: null },
-        assigneeIds: [],
-        priority: 'medium',
-        status: 'todo',
-        startDate: new Date().toISOString().split('T')[0],
-        dueDate: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
-        estimatedHours: '8',
-        requiresApproval: false,
-        subtasks: []
-      });
+    if (task) setFormData(fromTask(task));
+    else {
+      const ids = openProjectIds.split(',').filter(Boolean);
+      setFormData(blankForm(ids.includes(initialProjectId) ? initialProjectId : ids[0] || ''));
     }
-
     setAssigneeSearch('');
     setAssigneeRoleFilter('');
     setVisibleAssigneeLimit(25);
     setNewSubtaskTitle('');
     setShowUnsavedConfirm(false);
-  }, [task, isOpen, projects, initialProjectId]);
+  }, [task, isOpen, openProjectIds, initialProjectId]);
 
-  // Selected project details
-  const selectedProject = useMemo(() => {
-    return projects.find((p) => p._id === formData.projectId) || null;
-  }, [projects, formData.projectId]);
+  const selectedProject = projects.find((p) => p._id === formData.projectId) || null;
+  const selectedAssignees = formData.assigneeIds.map((id) => employees.find((e) => e._id === id)).filter(Boolean);
+  const availableRoles = useMemo(() => [...new Set(employees.map(getEmployeeRoleName))], [employees]);
+  const filteredEmployees = useMemo(
+    () => employees.filter((emp) => matchesEmployeeQuery(emp, assigneeSearch) && (!assigneeRoleFilter || getEmployeeRoleName(emp) === assigneeRoleFilter)),
+    [employees, assigneeSearch, assigneeRoleFilter]
+  );
+  // Reviewer is a user account; only employees with a login can review
+  const reviewerOptions = employees.filter((e) => idOf(e.userId) && !formData.assigneeIds.includes(e._id));
 
-  // Selected assignees objects
-  const selectedAssigneeObjects = useMemo(() => {
-    return formData.assigneeIds
-      .map((id) => employees.find((e) => e._id === id))
-      .filter(Boolean);
-  }, [formData.assigneeIds, employees]);
-
-  // Available roles for filter
-  const availableRoles = useMemo(() => {
-    const roles = new Set(employees.map((e) => getEmployeeRoleName(e)));
-    return Array.from(roles);
-  }, [employees]);
-
-  // Filtered employees for assignees list
-  const filteredEmployees = useMemo(() => {
-    return employees.filter((emp) => {
-      if (!matchesEmployeeQuery(emp, assigneeSearch)) return false;
-      if (assigneeRoleFilter && getEmployeeRoleName(emp) !== assigneeRoleFilter) return false;
-      return true;
-    });
-  }, [employees, assigneeSearch, assigneeRoleFilter]);
-
-  // Date range & duration computation
-  const durationDays = useMemo(() => {
-    if (!formData.startDate || !formData.dueDate) return null;
-    const start = new Date(formData.startDate);
-    const due = new Date(formData.dueDate);
-    const diffTime = due.getTime() - start.getTime();
-    const diffDays = Math.round(diffTime / (1000 * 3600 * 24));
-    return diffDays;
-  }, [formData.startDate, formData.dueDate]);
-
-  const isDateRangeInvalid = useMemo(() => {
-    if (!formData.startDate || !formData.dueDate) return false;
-    return new Date(formData.dueDate) < new Date(formData.startDate);
-  }, [formData.startDate, formData.dueDate]);
-
-  // Unsaved changes check
-  const isDirty = useMemo(() => {
-    if (isEditing) return false;
-    return Boolean(
-      formData.title.trim() ||
-      formData.description.trim() ||
-      formData.assigneeIds.length > 0 ||
-      formData.subtasks.length > 0
-    );
-  }, [isEditing, formData]);
+  const isDateRangeInvalid = Boolean(formData.startDate && formData.dueDate && new Date(formData.dueDate) < new Date(formData.startDate));
+  const durationDays = formData.startDate && formData.dueDate && !isDateRangeInvalid ? Math.round((new Date(formData.dueDate) - new Date(formData.startDate)) / 86_400_000) : null;
+  const isFormValid = formData.title.trim().length >= 2 && Boolean(formData.projectId) && !isDateRangeInvalid;
+  const isDirty = !isEditing && Boolean(formData.title.trim() || formData.description.trim() || formData.assigneeIds.length || formData.subtasks.length);
 
   const requestClose = () => {
     if (isSubmitting) return;
-    if (isDirty) {
-      setShowUnsavedConfirm(true);
-    } else {
-      onClose();
-    }
+    if (isDirty) setShowUnsavedConfirm(true);
+    else onClose();
   };
 
-  useModalDismiss(isOpen && !showUnsavedConfirm, requestClose);
+  const toggleAssignee = (empId) => set({ assigneeIds: formData.assigneeIds.includes(empId) ? formData.assigneeIds.filter((id) => id !== empId) : [...formData.assigneeIds, empId] });
 
-  if (!isOpen) return null;
-
-  // Handlers
-  const handleToggleAssignee = (empId) => {
-    setFormData((prev) => {
-      const exists = prev.assigneeIds.includes(empId);
-      return {
-        ...prev,
-        assigneeIds: exists ? prev.assigneeIds.filter((id) => id !== empId) : [...prev.assigneeIds, empId]
-      };
-    });
-  };
-
-  const handleRemoveAssignee = (empId) => {
-    setFormData((prev) => ({
-      ...prev,
-      assigneeIds: prev.assigneeIds.filter((id) => id !== empId)
-    }));
-  };
-
-  const handleAddSubtask = () => {
-    if (!newSubtaskTitle.trim()) return;
-    setFormData((prev) => ({
-      ...prev,
-      subtasks: [
-        ...prev.subtasks,
-        {
-          title: newSubtaskTitle.trim(),
-          isCompleted: false,
-          dueDate: prev.dueDate || ''
-        }
-      ]
-    }));
+  const addSubtask = () => {
+    const title = newSubtaskTitle.trim();
+    if (!title) return;
+    set({ subtasks: [...formData.subtasks, { title, isCompleted: false, dueDate: formData.dueDate || '' }] });
     setNewSubtaskTitle('');
   };
 
-  const handleRemoveSubtask = (index) => {
-    setFormData((prev) => ({
-      ...prev,
-      subtasks: prev.subtasks.filter((_, i) => i !== index)
-    }));
-  };
-
-  const handleApplyTaskTemplate = (tplId) => {
-    if (!tplId) return;
+  const applyTemplate = (tplId) => {
     const tpl = taskTemplates.find((t) => t._id === tplId);
-    if (!tpl) return;
-    const items = tpl.taskData?.checklist || (tpl.taskData?.subtasks || []).map((s) => s.title) || [];
-    if (items.length === 0) return;
-    const newItems = items.map((title) => ({
-      title,
-      isCompleted: false,
-      dueDate: formData.dueDate || ''
-    }));
-    setFormData((prev) => ({
-      ...prev,
-      subtasks: [...prev.subtasks, ...newItems]
-    }));
-    toast.success(`Applied ${items.length} checklist items from "${tpl.name}"`);
+    const items = tpl?.taskData?.checklist || (tpl?.taskData?.subtasks || []).map((s) => s.title);
+    if (!items?.length) return;
+    set({ subtasks: [...formData.subtasks, ...items.map((title) => ({ title, isCompleted: false, dueDate: formData.dueDate || '' }))] });
+    toast.success(`Added ${items.length} checklist items from ${tpl.name}`);
   };
-
-  const isFormValid = Boolean(
-    formData.title.trim().length >= 2 &&
-    formData.projectId &&
-    !isDateRangeInvalid
-  );
 
   const handleSubmit = async (e) => {
-    e.preventDefault();
-
+    e?.preventDefault();
     if (!isFormValid) {
-      if (isDateRangeInvalid) {
-        toast.error('Due Date cannot be earlier than Start Date');
-      } else {
-        toast.error('Please enter a valid Task Title and select a Target Project');
-      }
+      toast.error(isDateRangeInvalid ? 'The due date is before the start date. Move one of them.' : 'Add a title (2+ characters) and choose a project.');
       return;
     }
-
     const payload = {
       title: formData.title.trim(),
       description: formData.description.trim(),
       projectId: formData.projectId,
       assigneeIds: formData.assigneeIds,
       priority: formData.priority,
-      status: formData.status,
       startDate: formData.startDate ? new Date(formData.startDate).toISOString() : null,
       dueDate: formData.dueDate ? new Date(formData.dueDate).toISOString() : null,
       estimatedHours: Number(formData.estimatedHours || 0),
       requiresApproval: formData.requiresApproval,
       milestoneId: formData.milestoneId || null,
-      dependencies: formData.dependencies,
+      dependencies: formData.dependencies.filter((d) => idOf(d.taskId)),
       isRecurring: formData.isRecurring,
       recurrence: formData.isRecurring ? formData.recurrence : undefined,
-      subtasks: formData.subtasks.map((s) => ({
-        ...(s._id ? { _id: s._id } : {}),
-        title: s.title,
-        isCompleted: s.isCompleted,
-        dueDate: s.dueDate ? new Date(s.dueDate).toISOString() : null
-      }))
+      subtasks: formData.subtasks.map((s) => ({ ...(s._id ? { _id: s._id } : {}), title: s.title, isCompleted: s.isCompleted, dueDate: s.dueDate ? new Date(s.dueDate).toISOString() : null }))
     };
-
-    if (formData.taskCode && formData.taskCode.trim()) {
-      payload.taskCode = formData.taskCode.trim().toUpperCase();
-    }
+    if (formData.reviewerId) payload.reviewerId = formData.reviewerId;
+    if (formData.taskCode.trim()) payload.taskCode = formData.taskCode.trim().toUpperCase();
 
     try {
       if (task) {
         await updateTask({ id: task._id, ...payload }).unwrap();
-        toast.success(`Task "${payload.title}" updated successfully`);
+        toast.success(`Saved ${payload.title}`);
       } else {
         await createTask(payload).unwrap();
-        toast.success(`Task "${payload.title}" created successfully`);
+        toast.success(`Created ${payload.title}`);
       }
       onClose();
     } catch (err) {
-      toast.error(err?.data?.message || 'Failed to save task');
+      toast.error(err?.data?.message || 'Could not save the task. Check the fields and try again.');
     }
   };
 
   return (
     <>
-      <div
-        role="dialog"
-        aria-modal="true"
-        onClick={requestClose}
-        className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150"
+      <Dialog width="max-w-4xl" height="h-[85vh]"
+        open={isOpen}
+        onClose={requestClose}
+        busy={isSubmitting}
+       
+        icon={CheckSquare}
+        title={isEditing ? 'Edit task' : 'New task'}
+        subtitle={isEditing ? task.taskCode || task.title : 'New tasks start in To do'}
+        footer={
+          <>
+            <span className="me-auto hidden text-xs text-slate-500 sm:inline dark:text-slate-400">
+              {formData.assigneeIds.length} assignee{formData.assigneeIds.length === 1 ? '' : 's'} · {formData.subtasks.length} checklist item{formData.subtasks.length === 1 ? '' : 's'}
+            </span>
+            <button type="button" onClick={requestClose} disabled={isSubmitting} className={btn.quiet}>
+              Cancel
+            </button>
+            <button type="button" onClick={handleSubmit} disabled={isSubmitting || !isFormValid} className={btn.primary}>
+              {isSubmitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              {isEditing ? 'Save changes' : 'Create task'}
+            </button>
+          </>
+        }
       >
-        <div
-          onClick={(e) => e.stopPropagation()}
-          className="relative w-full max-w-4xl max-h-[calc(100vh-2rem)] flex flex-col rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden animate-in zoom-in-95 duration-200"
-        >
-          {/* Pinned Header */}
-          <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 dark:border-slate-800 shrink-0 bg-white dark:bg-slate-900">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 flex items-center justify-center text-emerald-600 dark:text-emerald-400 shrink-0">
-                <CheckSquare className="w-5 h-5" />
-              </div>
-              <div>
-                <h2 className="text-base font-bold text-slate-900 dark:text-white tracking-tight">
-                  {isEditing ? 'Edit Task & Checklist' : 'Create Project Task'}
-                </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  {isEditing
-                    ? 'Update work item specifications, assignees, deadlines, and granular checklists'
-                    : 'Establish new actionable work items, link milestones, assign staff, and define acceptance criteria'}
-                </p>
-              </div>
+        <form onSubmit={handleSubmit} className="space-y-7">
+          {/* Basics */}
+          <section className="space-y-4">
+            <div className={sectionHead}>
+              <h3 className={sectionTitle}>Basics</h3>
             </div>
+            <div className="grid gap-4 sm:grid-cols-3">
+              <Field label="Project" htmlFor="task-project" hint={projects.length === 0 ? 'No open projects. Tasks can only be added to active projects.' : undefined}>
+                <select id="task-project" required value={formData.projectId} onChange={(e) => set({ projectId: e.target.value, milestoneId: '', dependencies: [] })} className={inputCls}>
+                  <option value="">Choose a project</option>
+                  {projects.map((p) => (
+                    <option key={p._id} value={p._id}>
+                      {p.name}
+                      {p.code ? ` (${p.code})` : ''}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Milestone" optional htmlFor="task-milestone">
+                <select id="task-milestone" value={formData.milestoneId} onChange={(e) => set({ milestoneId: e.target.value })} disabled={!formData.projectId} className={`${inputCls} disabled:opacity-60`}>
+                  <option value="">None</option>
+                  {milestones.map((m) => (
+                    <option key={m._id} value={m._id}>
+                      {m.name} ({m.progress || 0}%)
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Task code" optional htmlFor="task-code" hint="Generated if left empty">
+                <div className="relative">
+                  <Hash className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                  <input id="task-code" type="text" value={formData.taskCode} onChange={(e) => set({ taskCode: e.target.value.toUpperCase() })} placeholder={selectedProject?.code ? `${selectedProject.code}-T01` : 'Auto'} className={`${inputCls} pl-9 font-mono uppercase`} />
+                </div>
+              </Field>
+            </div>
+            <Field label="Title" htmlFor="task-title">
+              <input id="task-title" type="text" required value={formData.title} onChange={(e) => set({ title: e.target.value })} placeholder="e.g. Write the database migration for invoices" className={inputCls} />
+            </Field>
+            <Field label="Description" optional htmlFor="task-desc">
+              <textarea id="task-desc" rows={3} value={formData.description} onChange={(e) => set({ description: e.target.value })} placeholder="What done looks like: deliverables, tests, acceptance criteria" className={textareaCls} />
+            </Field>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Priority" htmlFor="task-priority">
+                <select id="task-priority" value={formData.priority} onChange={(e) => set({ priority: e.target.value })} className={inputCls}>
+                  {Object.entries(TASK_PRIORITY).map(([v, m]) => (
+                    <option key={v} value={v}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Estimated hours" htmlFor="task-est">
+                <div className="relative">
+                  <Clock className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                  <input id="task-est" type="number" min="0" max="1000" step="0.5" value={formData.estimatedHours} onChange={(e) => set({ estimatedHours: e.target.value })} className={`${inputCls} pl-9`} />
+                </div>
+              </Field>
+            </div>
+          </section>
+
+          {/* Schedule */}
+          <section className="space-y-4">
+            <div className={sectionHead}>
+              <h3 className={sectionTitle}>
+                <Calendar className="h-4 w-4 text-slate-400" /> Schedule
+              </h3>
+              {durationDays != null && <span className="text-xs text-slate-500 dark:text-slate-400">{durationDays} day{durationDays === 1 ? '' : 's'}</span>}
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Start date" htmlFor="task-start">
+                <input id="task-start" type="date" value={formData.startDate} onChange={(e) => set({ startDate: e.target.value })} className={inputCls} />
+              </Field>
+              <Field label="Due date" htmlFor="task-due" error={isDateRangeInvalid ? 'The due date is before the start date.' : undefined}>
+                <input id="task-due" type="date" value={formData.dueDate} onChange={(e) => set({ dueDate: e.target.value })} className={`${inputCls} ${isDateRangeInvalid ? '!border-rose-400' : ''}`} />
+              </Field>
+            </div>
+          </section>
+
+          {/* People */}
+          <section className="space-y-4">
+            <div className={sectionHead}>
+              <h3 className={sectionTitle}>
+                <Users className="h-4 w-4 text-slate-400" /> People
+              </h3>
+              <span className="text-xs text-slate-500 dark:text-slate-400">{formData.assigneeIds.length} selected</span>
+            </div>
+
+            {selectedAssignees.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {selectedAssignees.map((emp) => (
+                  <span key={emp._id} className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 py-1 pl-1 pr-2 text-xs dark:border-[#00C471]/30 dark:bg-[#00C471]/10">
+                    <Avatar name={emp.name} src={emp.avatar || emp.userId?.avatar} size="sm" />
+                    <span className="max-w-[140px] truncate font-semibold text-slate-800 dark:text-white">{emp.name}</span>
+                    <button type="button" onClick={() => toggleAssignee(emp._id)} aria-label={`Remove ${emp.name}`} className="rounded p-0.5 text-slate-400 hover:text-rose-600 cursor-pointer">
+                      <X className="h-3 w-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+
+            <div className="grid gap-2 sm:grid-cols-3">
+              <div className="relative sm:col-span-2">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                <input type="search" value={assigneeSearch} onChange={(e) => setAssigneeSearch(e.target.value)} placeholder="Search by name, code, role or department" aria-label="Search employees" className={`${inputCls} pl-9`} />
+              </div>
+              <select value={assigneeRoleFilter} onChange={(e) => setAssigneeRoleFilter(e.target.value)} aria-label="Filter by role" className={inputCls}>
+                <option value="">All roles</option>
+                {availableRoles.map((role) => (
+                  <option key={role} value={role}>
+                    {role}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="max-h-56 space-y-2 overflow-y-auto rounded-xl border border-slate-100 p-2 dark:border-[#1A3125]">
+              {filteredEmployees.length === 0 ? (
+                <p className="py-4 text-center text-xs text-slate-400">No active employees match. Clear the search or role filter.</p>
+              ) : (
+                <>
+                  {filteredEmployees.slice(0, visibleAssigneeLimit).map((emp) => {
+                    const on = formData.assigneeIds.includes(emp._id);
+                    return (
+                      <EmployeeOptionCard
+                        key={emp._id}
+                        emp={emp}
+                        selected={on}
+                        onClick={() => toggleAssignee(emp._id)}
+                        rightSlot={
+                          <span className={`grid h-5 w-5 place-items-center rounded-md border ${on ? 'border-[#00C471] bg-[#00C471] text-white' : 'border-slate-300 dark:border-[#24402F]'}`}>
+                            {on && <Check className="h-3.5 w-3.5 stroke-[3]" />}
+                          </span>
+                        }
+                      />
+                    );
+                  })}
+                  {filteredEmployees.length > visibleAssigneeLimit && (
+                    <button type="button" onClick={() => setVisibleAssigneeLimit((v) => v + 25)} className="w-full py-2 text-xs font-semibold text-emerald-600 hover:underline dark:text-emerald-400 cursor-pointer">
+                      Show {Math.min(25, filteredEmployees.length - visibleAssigneeLimit)} more
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+
+            <Field label="Reviewer" optional htmlFor="task-reviewer" hint="Approves the work when it is submitted. Assignees can't review their own task.">
+              <select id="task-reviewer" value={formData.reviewerId} onChange={(e) => set({ reviewerId: e.target.value })} className={inputCls}>
+                <option value="">Anyone who manages tasks</option>
+                {formData.reviewerId && !reviewerOptions.some((e) => idOf(e.userId) === formData.reviewerId) && <option value={formData.reviewerId}>{task?.reviewerId?.name || 'Current reviewer'}</option>}
+                {reviewerOptions.map((e) => (
+                  <option key={e._id} value={idOf(e.userId)}>
+                    {e.name}
+                    {e.employeeCode ? ` (${e.employeeCode})` : ''}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          </section>
+
+          {/* Checklist */}
+          <section className="space-y-3">
+            <div className={sectionHead}>
+              <h3 className={sectionTitle}>
+                <CheckSquare className="h-4 w-4 text-slate-400" /> Checklist ({formData.subtasks.length})
+              </h3>
+              {taskTemplates.length > 0 && (
+                <label className="flex items-center gap-1.5 text-xs text-slate-500">
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <select
+                    value=""
+                    onChange={(e) => applyTemplate(e.target.value)}
+                    aria-label="Add items from a template"
+                    className="h-8 cursor-pointer rounded-lg border border-slate-200 bg-white px-2 text-xs text-slate-700 dark:border-[#1A3125] dark:bg-[#0A110D] dark:text-slate-300"
+                  >
+                    <option value="" disabled>
+                      Add from template
+                    </option>
+                    {taskTemplates.map((t) => (
+                      <option key={t._id} value={t._id}>
+                        {t.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </div>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={newSubtaskTitle}
+                onChange={(e) => setNewSubtaskTitle(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    addSubtask();
+                  }
+                }}
+                placeholder="Add a step and press Enter"
+                aria-label="New checklist item"
+                className={inputCls}
+              />
+              <button type="button" onClick={addSubtask} disabled={!newSubtaskTitle.trim()} className={`${btn.primary} h-10`}>
+                <Plus className="h-3.5 w-3.5" /> Add
+              </button>
+            </div>
+            {formData.subtasks.length > 0 ? (
+              <ol className="max-h-56 divide-y divide-slate-100 overflow-y-auto rounded-xl border border-slate-200 dark:divide-[#1A3125] dark:border-[#1A3125]">
+                {formData.subtasks.map((sub, idx) => (
+                  <li key={sub._id || idx} className="flex items-center gap-3 px-3 py-2">
+                    <span className="w-5 shrink-0 text-right font-mono text-[11px] text-slate-400">{idx + 1}</span>
+                    <span className={`min-w-0 flex-1 truncate text-sm ${sub.isCompleted ? 'text-slate-400 line-through' : 'text-slate-800 dark:text-slate-200'}`}>{sub.title}</span>
+                    <input
+                      type="date"
+                      value={sub.dueDate || ''}
+                      max={formData.dueDate || undefined}
+                      onChange={(e) => set({ subtasks: formData.subtasks.map((s, i) => (i === idx ? { ...s, dueDate: e.target.value } : s)) })}
+                      aria-label={`Due date for ${sub.title}`}
+                      className="h-8 rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-600 dark:border-[#1A3125] dark:bg-[#0A110D] dark:text-slate-300"
+                    />
+                    <button type="button" onClick={() => set({ subtasks: formData.subtasks.filter((_, i) => i !== idx) })} aria-label={`Remove ${sub.title}`} className="grid h-8 w-8 place-items-center rounded-md text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/10 cursor-pointer">
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              <p className="text-xs text-slate-400">No checklist yet. Steps make progress visible to the team.</p>
+            )}
+          </section>
+
+          {/* Rules */}
+          <section className="space-y-4">
+            <div className={sectionHead}>
+              <h3 className={sectionTitle}>
+                <ShieldCheck className="h-4 w-4 text-slate-400" /> Approval, dependencies and repeat
+              </h3>
+            </div>
+            <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-slate-200 p-3 dark:border-[#1A3125]">
+              <input type="checkbox" checked={formData.requiresApproval} onChange={(e) => set({ requiresApproval: e.target.checked })} className="mt-0.5 h-4 w-4 accent-[#00C471]" />
+              <span className="text-xs">
+                <span className="block font-semibold text-slate-900 dark:text-white">Needs approval before it's done</span>
+                <span className="block text-slate-500 dark:text-slate-400">Finishing the task sends it to review; the reviewer approves it.</span>
+              </span>
+            </label>
+            {formData.projectId ? (
+              <TaskDependencySelector dependencies={formData.dependencies} onChange={(deps) => set({ dependencies: deps })} availableTasks={projectTasks} currentTaskId={task?._id} />
+            ) : (
+              <p className="flex items-center gap-1.5 text-xs text-slate-400">
+                <AlertCircle className="h-3.5 w-3.5" /> Choose a project to add dependencies.
+              </p>
+            )}
+            <RecurringTaskConfig isRecurring={formData.isRecurring} onToggleRecurring={(val) => set({ isRecurring: val })} recurrence={formData.recurrence} onChangeRecurrence={(rec) => set({ recurrence: rec })} />
+          </section>
+        </form>
+      </Dialog>
+
+      <Dialog
+        open={showUnsavedConfirm}
+        onClose={() => setShowUnsavedConfirm(false)}
+        icon={AlertCircle}
+        title="Discard this task?"
+        subtitle="What you've entered will be lost."
+        footer={
+          <>
+            <button type="button" onClick={() => setShowUnsavedConfirm(false)} className={btn.quiet}>
+              Keep editing
+            </button>
             <button
               type="button"
-              onClick={requestClose}
-              className="p-1.5 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-all cursor-pointer"
-              aria-label="Close dialog"
+              onClick={() => {
+                setShowUnsavedConfirm(false);
+                onClose();
+              }}
+              className={btn.danger}
             >
-              <X className="w-5 h-5" />
+              Discard
             </button>
-          </div>
-
-          {/* Scrollable Form Body */}
-          <form onSubmit={handleSubmit} className="flex-1 flex flex-col min-h-0 overflow-hidden">
-            <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6">
-
-              {/* SECTION 1 — PROJECT & BASIC TASK INFORMATION */}
-              <section className="space-y-4">
-                <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2">
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-                    <Building2 className="w-3.5 h-3.5 text-emerald-500" />
-                    1. Project & Basic Information
-                  </h3>
-                  <span className="text-[11px] text-slate-400">Required fields marked *</span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  {/* Target Project */}
-                  <div className="space-y-1.5">
-                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                      Target Project <span className="text-rose-500">*</span>
-                    </label>
-                    <select
-                      required
-                      value={formData.projectId}
-                      onChange={(e) => setFormData({ ...formData, projectId: e.target.value, milestoneId: '' })}
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all"
-                    >
-                      <option value="">Select Project</option>
-                      {projects.map((p) => (
-                        <option key={p._id} value={p._id}>
-                          {p.name} ({p.code || 'NO-CODE'})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  {/* Target Milestone */}
-                  <div className="space-y-1.5">
-                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center justify-between">
-                      <span>Milestone Roadmap</span>
-                      <span className="text-[10px] text-slate-400 font-normal">Optional</span>
-                    </label>
-                    <select
-                      value={formData.milestoneId}
-                      onChange={(e) => setFormData({ ...formData, milestoneId: e.target.value })}
-                      disabled={!formData.projectId}
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 disabled:opacity-60 transition-all"
-                    >
-                      <option value="">None (Standalone Task)</option>
-                      {milestones.map((m) => (
-                        <option key={m._id} value={m._id}>
-                          {m.code || 'MS'} — {m.name} ({m.progress || 0}%)
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  {/* Task Code */}
-                  <div className="space-y-1.5">
-                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center justify-between">
-                      <span>Task Code</span>
-                      <span className="text-[10px] text-slate-400 font-normal">Auto if empty</span>
-                    </label>
-                    <div className="relative">
-                      <Hash className="w-3.5 h-3.5 absolute left-3 top-3 text-slate-400" />
-                      <input
-                        type="text"
-                        value={formData.taskCode}
-                        onChange={(e) => setFormData({ ...formData, taskCode: e.target.value.toUpperCase() })}
-                        placeholder={selectedProject ? `${selectedProject.code}-T01` : 'Auto-generated'}
-                        className="w-full pl-9 pr-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50 text-xs font-mono font-bold text-emerald-600 dark:text-emerald-400 uppercase placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all"
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                {/* Title */}
-                <div className="space-y-1.5">
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    Task Title <span className="text-rose-500">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={formData.title}
-                    onChange={(e) => setFormData({ ...formData, title: e.target.value })}
-                    placeholder="e.g. Architect PostgreSQL migration schema and foreign key constraints"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all"
-                  />
-                </div>
-
-                {/* Description */}
-                <div className="space-y-1.5">
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    Task Description & Acceptance Criteria
-                  </label>
-                  <textarea
-                    rows={2}
-                    value={formData.description}
-                    onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                    placeholder="Outline specific technical deliverables, testing scenarios, or implementation requirements..."
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all resize-none"
-                  />
-                </div>
-
-                {/* Priority, Status, Estimated Hours */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  {/* Priority */}
-                  <div className="space-y-1.5">
-                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                      Priority Level
-                    </label>
-                    <select
-                      value={formData.priority}
-                      onChange={(e) => setFormData({ ...formData, priority: e.target.value })}
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all"
-                    >
-                      <option value="low">🟢 Low Priority</option>
-                      <option value="medium">🔵 Medium Priority</option>
-                      <option value="high">🟠 High Priority</option>
-                      <option value="urgent">🔴 Urgent / Critical</option>
-                    </select>
-                  </div>
-
-                  {/* Status */}
-                  <div className="space-y-1.5">
-                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                      Initial Status
-                    </label>
-                    <select
-                      value={formData.status}
-                      onChange={(e) => setFormData({ ...formData, status: e.target.value })}
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all capitalize"
-                    >
-                      <option value="todo">To Do</option>
-                      <option value="in_progress">In Progress</option>
-                      <option value="in_review">In Review</option>
-                      <option value="completed">Completed</option>
-                      <option value="blocked">Blocked</option>
-                      <option value="cancelled">Cancelled</option>
-                    </select>
-                  </div>
-
-                  {/* Estimated Hours */}
-                  <div className="space-y-1.5">
-                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                      Estimated Hours (Budget)
-                    </label>
-                    <div className="relative">
-                      <Clock className="w-3.5 h-3.5 absolute left-3 top-3 text-slate-400" />
-                      <input
-                        type="number"
-                        min="0"
-                        max="1000"
-                        step="0.5"
-                        value={formData.estimatedHours}
-                        onChange={(e) => setFormData({ ...formData, estimatedHours: e.target.value })}
-                        placeholder="8"
-                        className="w-full pl-9 pr-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all"
-                      />
-                    </div>
-                  </div>
-                </div>
-              </section>
-
-              {/* SECTION 2 — MULTI-ASSIGNEE SELECTION */}
-              <section className="space-y-4">
-                <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2">
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-                    <Users className="w-3.5 h-3.5 text-blue-500" />
-                    2. Employee Assignment ({formData.assigneeIds.length} Selected)
-                  </h3>
-                  <span className="text-[11px] text-slate-400">Multiple assignees permitted</span>
-                </div>
-
-                {/* Selected Assignees Summary Chips */}
-                {selectedAssigneeObjects.length > 0 && (
-                  <div className="p-3 rounded-2xl border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/50 dark:bg-emerald-950/20 space-y-2">
-                    <span className="text-[11px] font-bold text-emerald-800 dark:text-emerald-300 block">
-                      Assigned Squad Members:
-                    </span>
-                    <div className="flex flex-wrap gap-2">
-                      {selectedAssigneeObjects.map((emp) => (
-                        <div
-                          key={emp._id}
-                          className="inline-flex items-center gap-1.5 pl-1.5 pr-2 py-1 rounded-xl bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-700/60 text-xs shadow-xs"
-                        >
-                          <PersonAvatar name={emp.name} src={emp.avatar || emp.userId?.avatar} size="xs" className="w-6 h-6 shrink-0" />
-                          <span className="font-semibold text-slate-800 dark:text-white truncate max-w-[120px]">
-                            {emp.name}
-                          </span>
-                          <span className="font-mono text-[10px] text-slate-400">
-                            {emp.employeeCode}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveAssignee(emp._id)}
-                            className="p-0.5 ml-1 text-slate-400 hover:text-rose-500 transition cursor-pointer"
-                            title="Remove Assignee"
-                          >
-                            <X className="w-3 h-3" />
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {/* Search & Filter Controls */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  <div className="sm:col-span-2 relative">
-                    <Search className="w-3.5 h-3.5 absolute left-3 top-3 text-slate-400" />
-                    <input
-                      type="text"
-                      value={assigneeSearch}
-                      onChange={(e) => setAssigneeSearch(e.target.value)}
-                      placeholder="Search by name, ID, role, department..."
-                      className="w-full pl-9 pr-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all"
-                    />
-                  </div>
-
-                  <div>
-                    <select
-                      value={assigneeRoleFilter}
-                      onChange={(e) => setAssigneeRoleFilter(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50 text-xs text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all"
-                    >
-                      <option value="">All Roles</option>
-                      {availableRoles.map((role) => (
-                        <option key={role} value={role}>{role}</option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                {/* Rich Employee List */}
-                <div className="max-h-56 overflow-y-auto space-y-2 pr-1 border border-slate-100 dark:border-slate-800/80 p-2 rounded-2xl bg-slate-50/30 dark:bg-slate-950/20">
-                  {filteredEmployees.length === 0 ? (
-                    <p className="text-xs text-slate-400 text-center py-4">
-                      No employees match the current search or role filter.
-                    </p>
-                  ) : (
-                    <>
-                      {filteredEmployees.slice(0, visibleAssigneeLimit).map((emp) => {
-                        const isSelected = formData.assigneeIds.includes(emp._id);
-                        return (
-                          <EmployeeOptionCard
-                            key={emp._id}
-                            emp={emp}
-                            selected={isSelected}
-                            onClick={() => handleToggleAssignee(emp._id)}
-                            rightSlot={
-                              <div
-                                className={`w-5 h-5 rounded-lg border flex items-center justify-center transition-all ${
-                                  isSelected
-                                    ? 'bg-emerald-500 border-emerald-500 text-white'
-                                    : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900'
-                                }`}
-                              >
-                                {isSelected && <Check className="w-3.5 h-3.5 stroke-[3]" />}
-                              </div>
-                            }
-                          />
-                        );
-                      })}
-                      {filteredEmployees.length > visibleAssigneeLimit && (
-                        <button
-                          type="button"
-                          onClick={() => setVisibleAssigneeLimit((v) => v + 25)}
-                          className="w-full py-2 text-xs font-semibold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer"
-                        >
-                          Show more ({filteredEmployees.length - visibleAssigneeLimit} remaining)
-                        </button>
-                      )}
-                    </>
-                  )}
-                </div>
-              </section>
-
-              {/* SECTION 3 — TIMELINE & SCHEDULE */}
-              <section className="space-y-4">
-                <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2">
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-                    <Calendar className="w-3.5 h-3.5 text-purple-500" />
-                    3. Timeline & Target Schedule
-                  </h3>
-
-                  {/* Planned Duration Pill */}
-                  {durationDays !== null && !isDateRangeInvalid && (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-purple-500/10 text-purple-600 dark:text-purple-400 border border-purple-500/20">
-                      <Clock className="w-3 h-3" />
-                      {durationDays} {durationDays === 1 ? 'day' : 'days'} planned duration
-                    </span>
-                  )}
-                  {isDateRangeInvalid && (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20">
-                      <AlertCircle className="w-3 h-3" />
-                      Due Date cannot be earlier than Start Date
-                    </span>
-                  )}
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  {/* Start Date */}
-                  <div className="space-y-1.5">
-                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                      Start Date
-                    </label>
-                    <div className="relative">
-                      <Calendar className="w-3.5 h-3.5 absolute left-3 top-3 text-slate-400" />
-                      <input
-                        type="date"
-                        value={formData.startDate}
-                        onChange={(e) => setFormData({ ...formData, startDate: e.target.value })}
-                        className="w-full pl-9 pr-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Due Date */}
-                  <div className="space-y-1.5">
-                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                      Target Due Date / Deadline
-                    </label>
-                    <div className="relative">
-                      <Calendar className="w-3.5 h-3.5 absolute left-3 top-3 text-slate-400" />
-                      <input
-                        type="date"
-                        value={formData.dueDate}
-                        onChange={(e) => setFormData({ ...formData, dueDate: e.target.value })}
-                        className={`w-full pl-9 pr-3.5 py-2.5 rounded-xl border text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 transition-all ${
-                          isDateRangeInvalid
-                            ? 'border-rose-400 bg-rose-50/20 focus:ring-rose-500/20 focus:border-rose-500'
-                            : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50 focus:ring-emerald-500/20 focus:border-emerald-500'
-                        }`}
-                      />
-                    </div>
-                  </div>
-                </div>
-              </section>
-
-              {/* SECTION 4 — SUBTASKS & CHECKLIST BUILDER */}
-              <section className="space-y-4">
-                <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2">
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-                    <Layers className="w-3.5 h-3.5 text-amber-500" />
-                    4. Subtasks & Granular Checklist ({formData.subtasks.length})
-                  </h3>
-
-                  {/* Template Loader */}
-                  {taskTemplates.length > 0 && (
-                    <div className="flex items-center gap-1.5">
-                      <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-                      <select
-                        onChange={(e) => {
-                          handleApplyTaskTemplate(e.target.value);
-                          e.target.value = '';
-                        }}
-                        defaultValue=""
-                        className="text-[11px] font-semibold px-2 py-0.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-1 focus:ring-emerald-500 cursor-pointer"
-                      >
-                        <option value="" disabled>Load Checklist Template</option>
-                        {taskTemplates.map((t) => (
-                          <option key={t._id} value={t._id}>{t.name}</option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-                </div>
-
-                {/* Subtask Input */}
-                <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    value={newSubtaskTitle}
-                    onChange={(e) => setNewSubtaskTitle(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        handleAddSubtask();
-                      }
-                    }}
-                    placeholder="Add granular checklist item (e.g. Write integration test)..."
-                    className="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleAddSubtask}
-                    disabled={!newSubtaskTitle.trim()}
-                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 transition-all disabled:opacity-50 cursor-pointer shrink-0"
-                  >
-                    <Plus className="w-4 h-4" /> Add Item
-                  </button>
-                </div>
-
-                {/* Subtasks List */}
-                {formData.subtasks.length > 0 ? (
-                  <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
-                    {formData.subtasks.map((sub, idx) => (
-                      <div
-                        key={idx}
-                        className="flex items-center justify-between gap-3 p-2.5 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900/60 shadow-xs"
-                      >
-                        <div className="flex items-center gap-2.5 flex-1 min-w-0">
-                          <span className="w-5 h-5 rounded-lg bg-slate-100 dark:bg-slate-800 text-[10px] font-mono font-bold flex items-center justify-center text-slate-500 shrink-0">
-                            {idx + 1}
-                          </span>
-                          <span className="text-xs font-medium text-slate-800 dark:text-slate-200 truncate">
-                            {sub.title}
-                          </span>
-                        </div>
-
-                        <div className="flex items-center gap-2 shrink-0">
-                          <input
-                            type="date"
-                            value={sub.dueDate || ''}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              setFormData((prev) => {
-                                const updated = [...prev.subtasks];
-                                updated[idx] = { ...updated[idx], dueDate: val };
-                                return { ...prev, subtasks: updated };
-                              });
-                            }}
-                            className="text-[11px] px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50 text-slate-600 dark:text-slate-300"
-                            title="Subtask independent due date"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveSubtask(idx)}
-                            className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition cursor-pointer"
-                            title="Remove item"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-xs text-slate-400 italic text-center py-2">
-                    No subtask checklist items defined yet.
-                  </p>
-                )}
-              </section>
-
-              {/* SECTION 5 — GOVERNANCE, DEPENDENCIES & RECURRENCE */}
-              <section className="space-y-4">
-                <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2">
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
-                    5. Governance & Dependencies
-                  </h3>
-                </div>
-
-                {/* Approval Requirement Toggle Card */}
-                <label className="flex items-start gap-3 p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/30 cursor-pointer hover:border-emerald-300 dark:hover:border-emerald-800/80 transition-all">
-                  <input
-                    type="checkbox"
-                    checked={formData.requiresApproval}
-                    onChange={(e) => setFormData({ ...formData, requiresApproval: e.target.checked })}
-                    className="mt-0.5 h-4 w-4 rounded-md border-slate-300 text-emerald-600 focus:ring-emerald-500/20 cursor-pointer"
-                  />
-                  <div className="space-y-0.5 flex-1 text-xs">
-                    <span className="font-bold text-slate-900 dark:text-white block">
-                      Require Manager / Squad Lead Sign-Off
-                    </span>
-                    <span className="text-slate-500 dark:text-slate-400 block text-[11px]">
-                      When enabled, assignee completion automatically routes the task to 'In Review' state until formally approved by an authorized manager.
-                    </span>
-                  </div>
-                </label>
-
-                {/* Task Dependencies Selector (DAG Cycle Protected) */}
-                <TaskDependencySelector
-                  dependencies={formData.dependencies}
-                  onChange={(deps) => setFormData({ ...formData, dependencies: deps })}
-                  availableTasks={projectTasks}
-                  currentTaskId={task?._id}
-                />
-
-                {/* Recurring Schedule Config */}
-                <RecurringTaskConfig
-                  isRecurring={formData.isRecurring}
-                  onToggleRecurring={(val) => setFormData({ ...formData, isRecurring: val })}
-                  recurrence={formData.recurrence}
-                  onChangeRecurrence={(rec) => setFormData({ ...formData, recurrence: rec })}
-                />
-              </section>
-
-            </div>
-
-            {/* Pinned Sticky Footer */}
-            <div className="px-6 py-4 border-t border-slate-100 dark:border-slate-800 shrink-0 bg-slate-50/70 dark:bg-slate-900/90 flex items-center justify-between gap-3">
-              <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                {formData.assigneeIds.length} assignee(s) · {formData.subtasks.length} subtask(s)
-                {selectedProject && ` · Project: ${selectedProject.name}`}
-              </span>
-              <div className="flex items-center gap-3">
-                <button
-                  type="button"
-                  onClick={requestClose}
-                  disabled={isSubmitting}
-                  className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-all cursor-pointer disabled:opacity-50"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSubmitting || !isFormValid}
-                  className="px-5 py-2 rounded-xl text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 shadow-sm shadow-emerald-600/20 transition-all cursor-pointer disabled:opacity-50 flex items-center gap-2"
-                >
-                  {isSubmitting && (
-                    <div className="w-3.5 h-3.5 border-2 border-white/20 border-t-white rounded-full animate-spin" />
-                  )}
-                  {isEditing ? 'Save Changes' : 'Create Task'}
-                </button>
-              </div>
-            </div>
-          </form>
-        </div>
-      </div>
-
-      <ConfirmDialog
-        isOpen={showUnsavedConfirm}
-        title="Discard Task Draft?"
-        message="You have unsaved task parameters, assignees, or subtasks. Closing now will discard them."
-        confirmText="Discard"
-        cancelText="Keep Editing"
-        isDestructive
-        onConfirm={() => {
-          setShowUnsavedConfirm(false);
-          onClose();
-        }}
-        onClose={() => setShowUnsavedConfirm(false)}
-      />
+          </>
+        }
+      >
+        <p className="text-sm text-slate-600 dark:text-slate-300">The title, assignees and checklist you added won't be saved.</p>
+      </Dialog>
     </>
   );
 };

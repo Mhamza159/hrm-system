@@ -204,6 +204,11 @@ const templateSchema = new mongoose.Schema(
       default: 0,
       min: [0, 'Usage count cannot be negative']
     },
+    // Set on each instantiation (updatedAt also moves on edits, so it cannot stand in)
+    lastUsedAt: {
+      type: Date,
+      default: null
+    },
     createdById: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',

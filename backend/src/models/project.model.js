@@ -168,6 +168,11 @@ const projectSchema = new mongoose.Schema(
       type: Date,
       default: null
     },
+    // Status to return to when an archived project is restored
+    statusBeforeArchive: {
+      type: String,
+      default: null
+    },
     members: {
       type: [projectMemberSchema],
       default: []

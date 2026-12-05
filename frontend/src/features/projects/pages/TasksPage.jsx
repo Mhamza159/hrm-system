@@ -1,378 +1,311 @@
 /**
  * @file TasksPage.jsx
- * @description Master Task & Checklist management console with interactive multi-dimensional views:
- * Table, Kanban Board, Calendar, and Gantt Chart.
- * 
- * SPECIFICATION:
- * - Module: M22 Project & Team Management (BUILD-GUIDE Section 23 · Phase 42 Plan 42-09)
+ * @description Tasks & checklists: headline stats, one row of filters, and four views of the same
+ * list (board, table, calendar, timeline). Controls follow useProjectAccess(): create, import,
+ * bulk actions and delete need task.manage; assignees move status on their own tasks.
+ * Deep links: ?projectId= pre-filters the list, ?taskId= opens that task.
  */
 
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { BackButton } from '../../../components/common/BackButton.jsx';
-import {
-  CheckSquare,
-  Plus,
-  Clock,
-  CheckCircle2,
-  ShieldCheck,
-  Table,
-  Kanban,
-  Calendar,
-  GanttChart
-} from 'lucide-react';
-import {
-  useGetTasksQuery,
-  useDeleteTaskMutation
-} from '../tasksApi.js';
+import { motion } from 'motion/react';
+import { AlertCircle, Ban, CalendarDays, CheckCircle2, CircleDot, GanttChart, Kanban, ListChecks, Plus, ShieldCheck, Table, Trash2, Upload } from 'lucide-react';
+import { toast } from 'sonner';
+import { useGetTasksQuery, useDeleteTaskMutation, useUpdateTaskMutation } from '../tasksApi.js';
 import { useGetProjectsQuery } from '../projectsApi.js';
 import { TaskModal } from '../components/TaskModal.jsx';
 import { TaskDetailModal } from '../components/TaskDetailModal.jsx';
 import { TaskApprovalModal } from '../components/TaskApprovalModal.jsx';
-import { TaskFilterToolbar } from '../components/TaskFilterToolbar.jsx';
+import { TaskFilterToolbar, EMPTY_TASK_FILTERS } from '../components/TaskFilterToolbar.jsx';
 import { TaskTableView } from '../components/TaskTableView.jsx';
 import { TaskKanbanView } from '../components/TaskKanbanView.jsx';
 import { TaskCalendarView } from '../components/TaskCalendarView.jsx';
 import { TaskGanttView } from '../components/TaskGanttView.jsx';
 import { GlobalSearchModal } from '../components/GlobalSearchModal.jsx';
-import { Can } from '../../../components/common/Can.jsx';
+import { ProjectImportModal } from '../components/ProjectImportModal.jsx';
+import { useProjectAccess, TASK_STATUS } from '../components/projectParts.jsx';
+import { isOverdue } from '../components/tasksParts.jsx';
 import { ScreenSkeleton } from '../../../components/common/ScreenSkeleton.jsx';
 import { RefreshButton } from '../../../components/common/RefreshButton.jsx';
-import { useAuth } from '../../../hooks/useAuth.js';
-import { toast } from 'sonner';
+import { btn, Dialog, CountUp, StaggerList, StaggerItem } from '../../../components/common/kit.jsx';
+import { springs } from '../../../lib/motion.js';
+
+const VIEWS = [
+  { value: 'board', label: 'Board', icon: Kanban },
+  { value: 'table', label: 'Table', icon: Table },
+  { value: 'calendar', label: 'Calendar', icon: CalendarDays },
+  { value: 'timeline', label: 'Timeline', icon: GanttChart }
+];
+
+const startOfWeek = () => {
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); // Monday
+  return d;
+};
+
+const TONE = {
+  slate: 'bg-slate-100 text-slate-600 dark:bg-white/5 dark:text-slate-300',
+  violet: 'bg-violet-50 text-violet-700 dark:bg-violet-500/10 dark:text-violet-300',
+  rose: 'bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300',
+  emerald: 'bg-emerald-50 text-emerald-700 dark:bg-[#00C471]/15 dark:text-emerald-300'
+};
+
+function StatTile({ label, value, hint, icon: Icon, tone, active, onClick }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={active}
+      className={`flex w-full items-start gap-3 rounded-xl border p-4 text-left transition-colors cursor-pointer ${
+        active ? 'border-[#00C471] bg-emerald-50/50 dark:bg-[#00C471]/10' : 'border-slate-200 bg-white hover:border-slate-300 dark:border-[#1A3125] dark:bg-[#111D17] dark:hover:border-[#24402F]'
+      }`}
+    >
+      <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-lg ${TONE[tone]}`}>
+        <Icon className="h-4 w-4" aria-hidden="true" />
+      </span>
+      <span className="min-w-0">
+        <span className="block text-xs font-medium text-slate-500 dark:text-slate-400">{label}</span>
+        <span className="mt-0.5 block text-xl font-bold text-slate-900 dark:text-white">
+          <CountUp value={value} />
+        </span>
+        {hint && <span className="mt-0.5 block text-[11px] text-slate-400">{hint}</span>}
+      </span>
+    </button>
+  );
+}
 
 export const TasksPage = () => {
-  const { user } = useAuth();
-  const [activeTab, setActiveTab] = useState('all'); // 'all' | 'my' | 'review'
-  const [viewMode, setViewMode] = useState('table'); // 'table' | 'kanban' | 'calendar' | 'gantt'
-  const [filters, setFilters] = useState({ search: '', status: '', priority: '', overdue: false });
-  const [isGlobalSearchOpen, setIsGlobalSearchOpen] = useState(false);
-  const [searchParams] = useSearchParams();
-  // Opened from a squad's project card: /projects/tasks?projectId=...
-  const [projectFilter, setProjectFilter] = useState(searchParams.get('projectId') || '');
+  const access = useProjectAccess();
+  const [searchParams, setSearchParams] = useSearchParams();
+  // Opened from a project or team link (the params are cleared after use, so remember it once)
+  const [openedFromLink] = useState(() => Boolean(searchParams.get('projectId') || searchParams.get('taskId')));
+  const [view, setView] = useState('board');
+  const [filters, setFilters] = useState(() => ({ ...EMPTY_TASK_FILTERS, projectId: searchParams.get('projectId') || '' }));
 
-  // Modals state
-  const [isTaskModalOpen, setIsTaskModalOpen] = useState(false);
-  const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
-  const [isApprovalModalOpen, setIsApprovalModalOpen] = useState(false);
-  const [selectedTask, setSelectedTask] = useState(null);
-  const [selectedTaskId, setSelectedTaskId] = useState(null);
+  const [taskModal, setTaskModal] = useState({ open: false, task: null });
+  const [detailId, setDetailId] = useState(() => searchParams.get('taskId'));
+  const [reviewTask, setReviewTask] = useState(null);
+  const [confirmDelete, setConfirmDelete] = useState(null); // { tasks, done }
+  const [deleting, setDeleting] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
 
-  // Queries
-  const { data: tasksRes, isLoading: isTasksLoading, isFetching: isTasksFetching, refetch } = useGetTasksQuery({
+  // Deep links can change while the page is open (global search, notifications)
+  const linkProject = searchParams.get('projectId');
+  const linkTask = searchParams.get('taskId');
+  useEffect(() => {
+    if (linkProject) setFilters((f) => (f.projectId === linkProject ? f : { ...f, projectId: linkProject }));
+  }, [linkProject]);
+  useEffect(() => {
+    if (linkTask) setDetailId(linkTask);
+  }, [linkTask]);
+
+  const closeDetail = () => {
+    setDetailId(null);
+    if (linkTask) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('taskId');
+      setSearchParams(next, { replace: true });
+    }
+  };
+
+  // Status, overdue and review are applied here so the stats always describe the whole list
+  const { data: tasksRes, isLoading, isFetching, refetch } = useGetTasksQuery({
     search: filters.search.trim() || undefined,
-    status: activeTab === 'review' ? 'in_review' : (filters.status || undefined),
     priority: filters.priority || undefined,
-    overdue: filters.overdue || undefined,
-    projectId: projectFilter || undefined,
+    projectId: filters.projectId || undefined,
+    assigneeId: filters.mine && access.employeeId ? access.employeeId : undefined,
     limit: 100
   });
-
-  const { data: projectsRes } = useGetProjectsQuery({ limit: 100 });
+  const { data: projectsRes } = useGetProjectsQuery({ limit: 100 }, { skip: !access.canViewProjects });
   const [deleteTask] = useDeleteTaskMutation();
+  const [updateTask] = useUpdateTaskMutation();
 
-  const allTasks = tasksRes?.data || [];
-  const projects = (projectsRes?.data || []).filter((p) => p.status !== 'archived');
+  const allTasks = useMemo(() => tasksRes?.data || [], [tasksRes]);
+  const total = tasksRes?.meta?.total ?? allTasks.length;
+  const projects = useMemo(() => (projectsRes?.data || []).filter((p) => p.status !== 'archived'), [projectsRes]);
 
-  const currentEmpId = user?.employeeId?._id || user?.employeeId;
+  const stats = useMemo(() => {
+    const weekStart = startOfWeek();
+    const by = (s) => allTasks.filter((t) => t.status === s).length;
+    return {
+      open: by('todo') + by('in_progress'),
+      review: by('in_review'),
+      blocked: by('blocked'),
+      overdue: allTasks.filter(isOverdue).length,
+      doneWeek: allTasks.filter((t) => t.status === 'completed' && t.completedAt && new Date(t.completedAt) >= weekStart).length
+    };
+  }, [allTasks]);
 
-  // Filter based on active tab
-  const displayedTasks = allTasks.filter((t) => {
-    if (activeTab === 'review') return t.status === 'in_review';
-    if (activeTab === 'my') {
-      const isAssigned = (t.assigneeIds || []).some(
-        (a) => String(a?._id || a) === String(currentEmpId)
-      );
-      const isSubtaskAssigned = (t.subtasks || []).some(
-        (s) => String(s?.assigneeId?._id || s?.assigneeId) === String(currentEmpId)
-      );
-      return isAssigned || isSubtaskAssigned || String(t.reporterId?._id || t.reporterId) === String(user?._id);
-    }
-    return true;
-  });
+  const shown = useMemo(
+    () =>
+      allTasks.filter(
+        (t) =>
+          (!filters.status || t.status === filters.status) &&
+          (!filters.overdue || isOverdue(t)) &&
+          (!filters.review || access.canReview(t))
+      ),
+    // access.canReview depends only on the signed-in user
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [allTasks, filters.status, filters.overdue, filters.review]
+  );
+  const reviewable = allTasks.some((t) => access.canReview(t));
 
-  const inReviewCount = allTasks.filter((t) => t.status === 'in_review').length;
-  const inProgressCount = allTasks.filter((t) => t.status === 'in_progress').length;
-  const completedCount = allTasks.filter((t) => t.status === 'completed').length;
+  const openCreate = () => setTaskModal({ open: true, task: null });
+  const pickStatus = (s) => setFilters((f) => ({ ...f, status: f.status === s ? '' : s, overdue: false }));
 
-  const handleDeleteTask = async (taskItem) => {
-    if (!window.confirm(`Are you sure you want to delete task "${taskItem.title}" (${taskItem.taskCode})?`)) return;
-    try {
-      await deleteTask(taskItem._id).unwrap();
-      toast.success(`Task "${taskItem.title}" deleted successfully`);
-    } catch (err) {
-      toast.error(err?.data?.message || 'Failed to delete task');
-    }
+  const runDelete = async () => {
+    const { tasks, done } = confirmDelete;
+    setDeleting(true);
+    const results = await Promise.allSettled(tasks.map((t) => deleteTask(t._id).unwrap()));
+    setDeleting(false);
+    const failed = results.filter((r) => r.status === 'rejected');
+    if (failed.length) toast.error(failed[0].reason?.data?.message || `${failed.length} of ${tasks.length} tasks could not be deleted`);
+    if (failed.length < tasks.length) toast.success(tasks.length === 1 ? `Deleted "${tasks[0].title}"` : `Deleted ${tasks.length - failed.length} tasks`);
+    setConfirmDelete(null);
+    done?.();
   };
 
-  const handleOpenDetail = (taskId) => {
-    setSelectedTaskId(taskId);
-    setIsDetailModalOpen(true);
+  const bulkStatus = async (tasks, status) => {
+    const results = await Promise.allSettled(tasks.map((t) => updateTask({ id: t._id, status }).unwrap()));
+    const failed = results.filter((r) => r.status === 'rejected');
+    const routed = results.filter((r) => r.status === 'fulfilled' && r.value?.data?.status && r.value.data.status !== status).length;
+    if (failed.length) toast.error(`${failed.length} not moved: ${failed[0].reason?.data?.message || 'try again'}`);
+    if (failed.length < tasks.length) toast.success(`Moved ${tasks.length - failed.length} to ${TASK_STATUS[status].label}${routed ? ` (${routed} need sign-off and went to review)` : ''}`);
   };
 
-  const handleOpenEdit = (taskItem) => {
-    setSelectedTask(taskItem);
-    setIsTaskModalOpen(true);
-  };
+  if (isLoading && !tasksRes) return <ScreenSkeleton variant="table" />;
 
-  const handleOpenApproval = (taskItem) => {
-    setSelectedTask(taskItem);
-    setIsApprovalModalOpen(true);
-  };
-
-  if (isTasksLoading && !tasksRes) {
-    return (
-      <div className="space-y-6 animate-in fade-in duration-200">
-        <ScreenSkeleton variant="table" />
-      </div>
-    );
-  }
+  const tiles = [
+    { key: 'open', label: 'Open', icon: CircleDot, tone: 'slate', hint: 'To do and in progress', active: false, onClick: () => setFilters((f) => ({ ...f, status: '', overdue: false })) },
+    { key: 'review', label: 'In review', icon: ShieldCheck, tone: 'violet', active: filters.status === 'in_review', onClick: () => pickStatus('in_review') },
+    { key: 'blocked', label: 'Blocked', icon: Ban, tone: 'rose', active: filters.status === 'blocked', onClick: () => pickStatus('blocked') },
+    { key: 'overdue', label: 'Overdue', icon: AlertCircle, tone: 'rose', active: filters.overdue, onClick: () => setFilters((f) => ({ ...f, overdue: !f.overdue, status: '' })) },
+    { key: 'doneWeek', label: 'Done this week', icon: CheckCircle2, tone: 'emerald', hint: 'Since Monday', active: false, onClick: () => pickStatus('completed') }
+  ];
 
   return (
-    <div className="space-y-6 animate-in fade-in duration-200">
-      <BackButton fallback="/teams/my" />
-      {/* Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+    <div className="space-y-5">
+      {openedFromLink && <BackButton fallback="/projects" />}
+      <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-foreground flex items-center gap-2">
-            <CheckSquare className="h-7 w-7 text-primary" />
-            Tasks & Checklists
+          <h1 className="flex items-center gap-2 text-xl font-bold tracking-tight text-slate-900 dark:text-white">
+            <ListChecks className="h-5 w-5 text-[#00C471]" aria-hidden="true" /> Tasks
           </h1>
-          <p className="text-sm text-muted-foreground">
-            Multi-dimensional interactive work tracking across Table, Kanban, Calendar, and Gantt views.
-          </p>
+          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">Plan, move and review work across your projects.</p>
         </div>
-
-        <div className="flex items-center gap-2">
-          <RefreshButton onRefresh={refetch} isFetching={isTasksFetching} />
-          <Can I="task.manage">
-            <button
-              onClick={() => {
-                setSelectedTask(null);
-                setIsTaskModalOpen(true);
-              }}
-              className="flex items-center gap-1.5 px-4 py-2 text-sm font-medium rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 shadow-sm transition"
-            >
-              <Plus className="h-4 w-4" />
-              New Task
+        <div className="flex flex-wrap items-center gap-2">
+          <RefreshButton onRefresh={refetch} isFetching={isFetching} />
+          {access.canImportTasks && (
+            <button type="button" className={btn.quiet} onClick={() => setImportOpen(true)}>
+              <Upload className="h-4 w-4" /> Import
             </button>
-          </Can>
-        </div>
-      </div>
-
-      {/* KPI Stats Row */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="p-4 rounded-xl border border-border bg-card shadow-sm flex items-center gap-4">
-          <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-primary/10 text-primary">
-            <CheckSquare className="h-6 w-6" />
-          </div>
-          <div>
-            <p className="text-xs text-muted-foreground font-medium">Total Tasks</p>
-            <p className="text-xl font-bold text-foreground">{allTasks.length}</p>
-          </div>
-        </div>
-
-        <div className="p-4 rounded-xl border border-border bg-card shadow-sm flex items-center gap-4">
-          <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-blue-500/10 text-blue-600">
-            <Clock className="h-6 w-6" />
-          </div>
-          <div>
-            <p className="text-xs text-muted-foreground font-medium">In Progress</p>
-            <p className="text-xl font-bold text-foreground">{inProgressCount}</p>
-          </div>
-        </div>
-
-        <div className="p-4 rounded-xl border border-border bg-card shadow-sm flex items-center gap-4">
-          <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-amber-500/10 text-amber-600 dark:text-amber-400">
-            <ShieldCheck className="h-6 w-6" />
-          </div>
-          <div>
-            <p className="text-xs text-muted-foreground font-medium">Pending Review</p>
-            <p className="text-xl font-bold text-foreground">{inReviewCount}</p>
-          </div>
-        </div>
-
-        <div className="p-4 rounded-xl border border-border bg-card shadow-sm flex items-center gap-4">
-          <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
-            <CheckCircle2 className="h-6 w-6" />
-          </div>
-          <div>
-            <p className="text-xs text-muted-foreground font-medium">Completed</p>
-            <p className="text-xl font-bold text-foreground">{completedCount}</p>
-          </div>
-        </div>
-      </div>
-
-      {/* Task Multi-Criteria Filter Toolbar */}
-      <TaskFilterToolbar
-        filters={filters}
-        onChange={setFilters}
-        onOpenGlobalSearch={() => setIsGlobalSearchOpen(true)}
-      />
-
-      {/* View Switcher & Category Tabs Row */}
-      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 p-2 rounded-xl border border-border bg-card shadow-2xs">
-        {/* Category Tabs */}
-        <div className="flex items-center gap-1.5">
-          <button
-            onClick={() => setActiveTab('all')}
-            className={`px-3.5 py-1.5 text-xs font-medium rounded-lg transition ${
-              activeTab === 'all'
-                ? 'bg-primary text-primary-foreground shadow-xs'
-                : 'text-muted-foreground hover:bg-muted hover:text-foreground'
-            }`}
-          >
-            All Tasks ({allTasks.length})
-          </button>
-          <button
-            onClick={() => setActiveTab('my')}
-            className={`px-3.5 py-1.5 text-xs font-medium rounded-lg transition ${
-              activeTab === 'my'
-                ? 'bg-primary text-primary-foreground shadow-xs'
-                : 'text-muted-foreground hover:bg-muted hover:text-foreground'
-            }`}
-          >
-            My Assigned
-          </button>
-          <button
-            onClick={() => setActiveTab('review')}
-            className={`flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-lg transition ${
-              activeTab === 'review'
-                ? 'bg-primary text-primary-foreground shadow-xs'
-                : 'text-muted-foreground hover:bg-muted hover:text-foreground'
-            }`}
-          >
-            <ShieldCheck className="h-3.5 w-3.5" />
-            Pending Sign-off ({inReviewCount})
-          </button>
-        </div>
-
-        {/* View Mode Segmented Controls */}
-        <div className="flex items-center self-start md:self-auto gap-2">
-          {projects.length > 0 && (
-            <select
-              value={projectFilter}
-              onChange={(e) => setProjectFilter(e.target.value)}
-              className="px-2.5 py-1.5 text-xs rounded-lg border border-input bg-background focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition"
-            >
-              <option value="">All Projects</option>
-              {projects.map((p) => (
-                <option key={p._id} value={p._id}>
-                  {p.code} - {p.name}
-                </option>
-              ))}
-            </select>
           )}
+          {access.canManageTasks && (
+            <button type="button" className={btn.primary} onClick={openCreate}>
+              <Plus className="h-4 w-4" /> New task
+            </button>
+          )}
+        </div>
+      </header>
 
-          <div className="flex items-center rounded-lg border border-border bg-muted/30 p-1 gap-1">
-            <button
-              onClick={() => setViewMode('table')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition ${
-                viewMode === 'table'
-                  ? 'bg-background text-foreground shadow-2xs font-semibold'
-                  : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              <Table className="h-3.5 w-3.5" />
-              <span>Table</span>
-            </button>
-            <button
-              onClick={() => setViewMode('kanban')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition ${
-                viewMode === 'kanban'
-                  ? 'bg-background text-foreground shadow-2xs font-semibold'
-                  : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              <Kanban className="h-3.5 w-3.5" />
-              <span>Kanban</span>
-            </button>
-            <button
-              onClick={() => setViewMode('calendar')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition ${
-                viewMode === 'calendar'
-                  ? 'bg-background text-foreground shadow-2xs font-semibold'
-                  : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              <Calendar className="h-3.5 w-3.5" />
-              <span>Calendar</span>
-            </button>
-            <button
-              onClick={() => setViewMode('gantt')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition ${
-                viewMode === 'gantt'
-                  ? 'bg-background text-foreground shadow-2xs font-semibold'
-                  : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              <GanttChart className="h-3.5 w-3.5" />
-              <span>Gantt</span>
-            </button>
-          </div>
+      <StaggerList as="div" className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+        {tiles.map(({ key, ...tile }) => (
+          <StaggerItem as="div" key={key}>
+            <StatTile value={stats[key]} {...tile} />
+          </StaggerItem>
+        ))}
+      </StaggerList>
+
+      <div className="flex flex-col gap-3 2xl:flex-row 2xl:items-center">
+        <div role="tablist" aria-label="View" className="inline-flex shrink-0 self-start rounded-lg border border-slate-200 bg-slate-50 p-0.5 dark:border-[#1A3125] dark:bg-[#0A110D]">
+          {VIEWS.map((v) => {
+            const on = view === v.value;
+            const Icon = v.icon;
+            return (
+              <button
+                key={v.value}
+                type="button"
+                role="tab"
+                aria-selected={on}
+                onClick={() => setView(v.value)}
+                className={`relative inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors cursor-pointer ${on ? 'text-slate-900 dark:text-white' : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'}`}
+              >
+                {on && <motion.span layoutId="tasks-view-pill" transition={springs.snappy} className="absolute inset-0 rounded-md bg-white shadow-sm dark:bg-[#1A3125]" />}
+                <Icon className="relative h-3.5 w-3.5" aria-hidden="true" />
+                <span className="relative">{v.label}</span>
+              </button>
+            );
+          })}
+        </div>
+        <div className="min-w-0 flex-1">
+          <TaskFilterToolbar
+            filters={filters}
+            onChange={setFilters}
+            projects={projects}
+            showMine={Boolean(access.employeeId)}
+            showReview={reviewable || filters.review}
+            onOpenGlobalSearch={() => setSearchOpen(true)}
+          />
         </div>
       </div>
 
-      {/* Render Active View */}
-      {viewMode === 'table' && (
+      {total > allTasks.length && (
+        <p className="text-xs text-slate-500 dark:text-slate-400">
+          Showing the first {allTasks.length} of {total} tasks. Pick a project or search to narrow the list.
+        </p>
+      )}
+
+      {view === 'board' && <TaskKanbanView tasks={shown} onSelectTask={setDetailId} onCreateTask={access.canManageTasks ? openCreate : undefined} />}
+      {view === 'table' && (
         <TaskTableView
-          tasks={displayedTasks}
-          onSelectTask={handleOpenDetail}
-          onEditTask={handleOpenEdit}
-          onDeleteTask={handleDeleteTask}
-          onApproveTask={handleOpenApproval}
+          tasks={shown}
+          onSelectTask={setDetailId}
+          onEditTask={(task) => setTaskModal({ open: true, task })}
+          onDeleteTask={(task) => setConfirmDelete({ tasks: [task] })}
+          onApproveTask={setReviewTask}
+          onBulkStatus={access.canManageTasks ? bulkStatus : undefined}
+          onBulkDelete={access.canManageTasks ? (tasks, done) => setConfirmDelete({ tasks, done }) : undefined}
         />
       )}
+      {view === 'calendar' && <TaskCalendarView tasks={shown} onSelectTask={setDetailId} />}
+      {view === 'timeline' && <TaskGanttView tasks={shown} onSelectTask={setDetailId} />}
 
-      {viewMode === 'kanban' && (
-        <TaskKanbanView
-          tasks={displayedTasks}
-          onSelectTask={handleOpenDetail}
-          onCreateTask={() => {
-            setSelectedTask(null);
-            setIsTaskModalOpen(true);
-          }}
-        />
-      )}
+      <TaskModal isOpen={taskModal.open} onClose={() => setTaskModal({ open: false, task: null })} task={taskModal.task} initialProjectId={filters.projectId} />
+      <TaskDetailModal isOpen={Boolean(detailId)} onClose={closeDetail} taskId={detailId} onEdit={(task) => setTaskModal({ open: true, task })} />
+      <TaskApprovalModal isOpen={Boolean(reviewTask)} onClose={() => setReviewTask(null)} task={reviewTask} onOpenDetails={setDetailId} />
+      <GlobalSearchModal isOpen={searchOpen} onClose={() => setSearchOpen(false)} />
+      {access.canImportTasks && <ProjectImportModal isOpen={importOpen} onClose={() => setImportOpen(false)} />}
 
-      {viewMode === 'calendar' && (
-        <TaskCalendarView
-          tasks={displayedTasks}
-          onSelectTask={handleOpenDetail}
-        />
-      )}
-
-      {viewMode === 'gantt' && (
-        <TaskGanttView
-          tasks={displayedTasks}
-          onSelectTask={handleOpenDetail}
-        />
-      )}
-
-      {/* Modals */}
-      <TaskModal
-        isOpen={isTaskModalOpen}
-        onClose={() => setIsTaskModalOpen(false)}
-        task={selectedTask}
-      />
-      <TaskDetailModal
-        isOpen={isDetailModalOpen}
-        onClose={() => setIsDetailModalOpen(false)}
-        taskId={selectedTaskId}
-        onEdit={(taskItem) => {
-          setSelectedTask(taskItem);
-          setIsTaskModalOpen(true);
-        }}
-      />
-      <TaskApprovalModal
-        isOpen={isApprovalModalOpen}
-        onClose={() => setIsApprovalModalOpen(false)}
-        task={selectedTask}
-      />
-      <GlobalSearchModal
-        isOpen={isGlobalSearchOpen}
-        onClose={() => setIsGlobalSearchOpen(false)}
-      />
+      <Dialog
+        open={Boolean(confirmDelete)}
+        onClose={() => setConfirmDelete(null)}
+        busy={deleting}
+        icon={Trash2}
+        title={confirmDelete?.tasks.length === 1 ? 'Delete this task?' : `Delete ${confirmDelete?.tasks.length} tasks?`}
+        subtitle="They disappear from the project for everyone. This cannot be undone here."
+        footer={
+          <>
+            <button type="button" className={btn.quiet} onClick={() => setConfirmDelete(null)} disabled={deleting}>
+              Keep
+            </button>
+            <button type="button" className={btn.danger} onClick={runDelete} disabled={deleting}>
+              {deleting ? 'Deleting…' : confirmDelete?.tasks.length === 1 ? 'Delete task' : `Delete ${confirmDelete?.tasks.length} tasks`}
+            </button>
+          </>
+        }
+      >
+        <ul className="space-y-1 text-sm text-slate-700 dark:text-slate-200">
+          {(confirmDelete?.tasks || []).slice(0, 8).map((t) => (
+            <li key={t._id} className="truncate">
+              <span className="font-mono text-xs text-slate-400">{t.taskCode}</span> {t.title}
+            </li>
+          ))}
+          {(confirmDelete?.tasks.length || 0) > 8 && <li className="text-xs text-slate-400">and {confirmDelete.tasks.length - 8} more</li>}
+        </ul>
+      </Dialog>
     </div>
   );
 };

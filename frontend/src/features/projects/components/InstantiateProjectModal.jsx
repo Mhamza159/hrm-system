@@ -1,333 +1,261 @@
 /**
  * @file InstantiateProjectModal.jsx
- * @description Centered modal for spawning a new Project from a Project Template.
- * 
- * SPECIFICATION:
- * - Module: M22 Projects & Teams (Plan 42-11: Reusable Project & Task Templates Infrastructure)
- * - Auto-creates project charter, milestones with computed day offsets, and tasks with subtasks.
+ * @description "Use template": a three-step flow (details, dates and team, review) that creates a project
+ * with the template's milestones and tasks, showing exactly what will be created before it is.
  */
 
-import React, { useState, useEffect } from 'react';
-import {
-  X,
-  FolderKanban,
-  Calendar,
-  User,
-  Building2,
-  Users,
-  Briefcase,
-  Flag,
-  Sparkles,
-  CheckCircle2,
-  Loader2
-} from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import { ArrowLeft, ArrowRight, Check, FolderKanban, Loader2, Lock, Milestone as MilestoneIcon } from 'lucide-react';
+import { toast } from 'sonner';
+import { Dialog, Field, btn, inputCls, textareaCls } from '../../../components/common/kit.jsx';
+import { useSafeMotion } from '../../../lib/motion.js';
+import { cn, extractArray } from '../../../lib/utils.js';
 import { useInstantiateProjectMutation } from '../templatesApi.js';
 import { useGetClientsQuery } from '../projectsApi.js';
 import { useGetDepartmentsQuery } from '../../departments/departmentsApi.js';
 import { useGetTeamsQuery } from '../teamsApi.js';
-import { useGetUsersQuery } from '../../users/usersApi.js';
-import { toast } from 'sonner';
-import { useModalDismiss } from '../../../hooks/useModalDismiss.js';
+import { useGetEmployeesQuery } from '../../employees/employeesApi.js';
+import { TASK_PRIORITY, hrs } from './projectParts.jsx';
+import { addDays, fmtDate, templateFacts, today, useMyDepartment } from './templateParts.jsx';
+
+const STEPS = ['Details', 'Dates and team', 'Review'];
+const personName = (e) => e?.name || [e?.firstName, e?.lastName].filter(Boolean).join(' ') || e?.email || 'Unnamed';
 
 export const InstantiateProjectModal = ({ isOpen, onClose, template }) => {
-  useModalDismiss(isOpen, onClose);
+  const open = isOpen && !!template;
   const [instantiateProject, { isLoading: isSpawning }] = useInstantiateProjectMutation();
+  const myDept = useMyDepartment();
+  const [step, setStep] = useState(0);
+  const [form, setForm] = useState({});
+  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  const departmentId = myDept.locked ? myDept.id : form.departmentId;
 
-  const { data: clientsData } = useGetClientsQuery({}, { skip: !isOpen });
-  const { data: departmentsData } = useGetDepartmentsQuery({}, { skip: !isOpen });
-  const { data: teamsData } = useGetTeamsQuery({}, { skip: !isOpen });
-  const { data: usersData } = useGetUsersQuery({ limit: 100 }, { skip: !isOpen });
+  const { data: clientsRes } = useGetClientsQuery({}, { skip: !open });
+  const { data: departmentsRes } = useGetDepartmentsQuery({ limit: 100 }, { skip: !open || myDept.locked });
+  const { data: teamsRes } = useGetTeamsQuery({ departmentId: departmentId || undefined, status: 'active', limit: 100 }, { skip: !open });
+  const { data: employeesRes } = useGetEmployeesQuery({ departmentId: myDept.locked ? myDept.id || undefined : undefined, status: 'Active', limit: 200 }, { skip: !open || (myDept.locked && !myDept.id) });
 
-  const clients = clientsData?.data || [];
-  const departments = departmentsData?.data || [];
-  const teams = teamsData?.data || [];
-  const users = usersData?.data || [];
-
-  const [name, setName] = useState('');
-  const [code, setCode] = useState('');
-  const [clientId, setClientId] = useState('');
-  const [departmentId, setDepartmentId] = useState('');
-  const [teamId, setTeamId] = useState('');
-  const [managerId, setManagerId] = useState('');
-  const [startDate, setStartDate] = useState(new Date().toISOString().slice(0, 10));
-  const [priority, setPriority] = useState('medium');
-  const [description, setDescription] = useState('');
+  const clients = extractArray(clientsRes);
+  const departments = extractArray(departmentsRes);
+  const teams = extractArray(teamsRes);
+  // Only employees with a user account can manage a project (managerId is a user)
+  const managers = useMemo(() => extractArray(employeesRes).filter((e) => e.userId?._id || e.userId), [employeesRes]);
 
   useEffect(() => {
-    if (template && isOpen) {
-      setName(`Project - ${template.name}`);
-      setCode('');
-      setPriority(template.projectData?.priority || 'medium');
-      setDescription(template.description || '');
-      setStartDate(new Date().toISOString().slice(0, 10));
+    if (!open) return;
+    setStep(0);
+    setForm({
+      name: template.name,
+      code: '',
+      clientId: '',
+      departmentId: '',
+      teamId: '',
+      managerId: '',
+      startDate: today(),
+      priority: template.projectData?.priority || 'medium',
+      description: template.description || ''
+    });
+  }, [open, template]);
 
-      if (clients.length > 0 && !clientId) setClientId(clients[0]._id);
-      if (departments.length > 0 && !departmentId) setDepartmentId(departments[0]._id);
-      if (users.length > 0 && !managerId) setManagerId(users[0]._id);
-    }
-  }, [template, isOpen, clients.length, departments.length, users.length]);
+  const f = templateFacts(template);
+  const end = form.startDate ? addDays(form.startDate, f.days) : null;
+  const client = clients.find((c) => c._id === form.clientId);
+  const dept = myDept.locked ? { name: myDept.name } : departments.find((d) => d._id === form.departmentId);
+  const team = teams.find((t) => t._id === form.teamId);
+  const manager = managers.find((e) => String(e.userId?._id || e.userId) === form.managerId);
 
-  if (!isOpen || !template) return null;
+  const missing = [
+    [!form.name?.trim() || form.name.trim().length < 2, 'Give the project a name (2 characters or more)', 0],
+    [!form.clientId, 'Choose a client', 0],
+    [!form.startDate, 'Pick a start date', 1],
+    [!departmentId, myDept.locked ? 'Your employee profile has no department, so you cannot create projects' : 'Choose a department', 1],
+    [!form.managerId, 'Choose a project manager', 1]
+  ].filter(([bad]) => bad);
+  const blockedHere = missing.find(([, , s]) => s <= step);
 
-  const milestonesCount = template.projectData?.milestones?.length || 0;
-  const tasksCount = template.projectData?.tasks?.length || 0;
-  const durationDays = template.projectData?.defaultDurationDays || 30;
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    if (!name.trim()) {
-      toast.error('Project name is required');
-      return;
-    }
-    if (!clientId) {
-      toast.error('Client is required');
-      return;
-    }
-    if (!departmentId) {
-      toast.error('Department is required');
-      return;
-    }
-    if (!managerId) {
-      toast.error('Project manager is required');
-      return;
-    }
-
+  const next = () => (blockedHere ? toast.error(blockedHere[1]) : setStep((s) => s + 1));
+  const submit = async () => {
+    if (missing.length) return toast.error(missing[0][1]);
     try {
-      const payload = {
-        name: name.trim(),
-        code: code.trim().toUpperCase() || undefined,
-        clientId,
+      await instantiateProject({
+        id: template._id,
+        name: form.name.trim(),
+        code: form.code.trim().toUpperCase() || undefined,
+        clientId: form.clientId,
         departmentId,
-        teamId: teamId || undefined,
-        managerId,
-        startDate,
-        priority,
-        description: description.trim()
-      };
-
-      await instantiateProject({ id: template._id, ...payload }).unwrap();
-      toast.success(`Project instantiated with ${milestonesCount} milestones and ${tasksCount} tasks!`);
+        teamId: form.teamId || undefined,
+        managerId: form.managerId,
+        startDate: form.startDate,
+        priority: form.priority,
+        description: form.description.trim()
+      }).unwrap();
+      toast.success(`Project created with ${f.milestones.length} milestones and ${f.tasks.length} tasks`);
       onClose();
     } catch (err) {
-      toast.error(err?.data?.message || 'Failed to instantiate project');
+      toast.error(err?.data?.message || 'Could not create the project. Try again.');
     }
   };
 
+  const motionProps = useSafeMotion();
+
   return (
-    <div
-      onClick={onClose}
-      className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-200"
+    <Dialog width="max-w-4xl" height="h-[85vh]"
+      open={open}
+      onClose={onClose}
+      busy={isSpawning}
+      title="Use template"
+      subtitle={template && `${template.name} · ${template.code}`}
+      icon={FolderKanban}
+     
+     
+      footer={
+        <>
+          {step > 0 && (
+            <button type="button" className={cn(btn.quiet, 'me-auto')} onClick={() => setStep((s) => s - 1)} disabled={isSpawning}>
+              <ArrowLeft className="h-3.5 w-3.5" /> Back
+            </button>
+          )}
+          <button type="button" className={btn.quiet} onClick={onClose} disabled={isSpawning}>Cancel</button>
+          {step < 2 ? (
+            <button type="button" className={btn.primary} onClick={next}>
+              Next <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          ) : (
+            <button type="button" className={btn.primary} onClick={submit} disabled={isSpawning}>
+              {isSpawning && <Loader2 className="h-3.5 w-3.5 animate-spin" />} Create project
+            </button>
+          )}
+        </>
+      }
     >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="relative w-full max-w-2xl max-h-[90vh] flex flex-col bg-[#0F111A] border border-[#1E2235] rounded-xl shadow-2xl text-slate-100 overflow-hidden"
-      >
-        {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-[#1E2235] bg-[#161926]/50">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-lg bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-              <FolderKanban className="w-5 h-5" />
-            </div>
-            <div>
-              <h2 className="text-base font-semibold text-slate-100">
-                Start Project from Template
-              </h2>
-              <p className="text-xs text-slate-400">
-                Template: <span className="text-emerald-400 font-medium">{template.name}</span> ({template.code})
-              </p>
-            </div>
-          </div>
-          <button
-            onClick={onClose}
-            className="p-1 text-slate-400 transition-colors rounded-lg hover:text-slate-100 hover:bg-[#1E2235]"
-          >
-            <X className="w-5 h-5" />
-          </button>
+      {open && (
+        <div className="space-y-5">
+          <ol className="flex items-center gap-2" aria-label="Steps">
+            {STEPS.map((label, i) => (
+              <li key={label} className="flex flex-1 items-center gap-2" aria-current={i === step ? 'step' : undefined}>
+                <span className={cn('grid h-6 w-6 shrink-0 place-items-center rounded-full text-[11px] font-bold',
+                  i < step ? 'bg-[#00C471] text-white' : i === step ? 'border-2 border-[#00C471] text-emerald-700 dark:text-emerald-300' : 'border border-slate-200 text-slate-400 dark:border-[#1A3125]')}>
+                  {i < step ? <Check className="h-3 w-3" /> : i + 1}
+                </span>
+                <span className={cn('text-xs font-semibold', i === step ? 'text-slate-900 dark:text-white' : 'text-slate-500 dark:text-slate-400')}>{label}</span>
+                {i < STEPS.length - 1 && <span className="h-px flex-1 bg-slate-200 dark:bg-[#1A3125]" />}
+              </li>
+            ))}
+          </ol>
+
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div key={step} initial={motionProps.initial} animate={motionProps.animate} exit={motionProps.exit} transition={motionProps.transition}>
+              {step === 0 && (
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="sm:col-span-2">
+                    <Field label="Project name" htmlFor="ip-name">
+                      <input id="ip-name" className={inputCls} value={form.name || ''} onChange={set('name')} maxLength={150} autoFocus />
+                    </Field>
+                  </div>
+                  <Field label="Project code" htmlFor="ip-code" optional hint="Left blank, one is generated">
+                    <input id="ip-code" className={cn(inputCls, 'font-mono uppercase')} value={form.code || ''} onChange={set('code')} maxLength={30} placeholder="PRJ-0042" />
+                  </Field>
+                  <Field label="Client" htmlFor="ip-client">
+                    <select id="ip-client" className={inputCls} value={form.clientId || ''} onChange={set('clientId')}>
+                      <option value="">Choose a client</option>
+                      {clients.map((c) => <option key={c._id} value={c._id}>{c.companyName || c.name}</option>)}
+                    </select>
+                  </Field>
+                  <Field label="Priority" htmlFor="ip-prio">
+                    <select id="ip-prio" className={inputCls} value={form.priority || 'medium'} onChange={set('priority')}>
+                      {Object.entries(TASK_PRIORITY).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
+                    </select>
+                  </Field>
+                  <div className="sm:col-span-2">
+                    <Field label="Description" htmlFor="ip-desc" optional>
+                      <textarea id="ip-desc" rows={3} className={textareaCls} value={form.description || ''} onChange={set('description')} />
+                    </Field>
+                  </div>
+                </div>
+              )}
+
+              {step === 1 && (
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Field label="Start date" htmlFor="ip-start" hint={end && `Ends ${fmtDate(end)} (${f.days} days, set by the template)`}>
+                    <input id="ip-start" type="date" className={inputCls} value={form.startDate || ''} onChange={set('startDate')} />
+                  </Field>
+                  <Field label="Department" htmlFor="ip-dept" hint={myDept.locked ? 'You can create projects in your own department only' : undefined}>
+                    {myDept.locked ? (
+                      <div id="ip-dept" className={cn(inputCls, 'flex items-center gap-2 bg-slate-50 dark:bg-[#0A110D]')}>
+                        <Lock className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" /> {myDept.name || 'No department on your profile'}
+                      </div>
+                    ) : (
+                      <select id="ip-dept" className={inputCls} value={form.departmentId || ''} onChange={(e) => setForm((s) => ({ ...s, departmentId: e.target.value, teamId: '' }))}>
+                        <option value="">Choose a department</option>
+                        {departments.map((d) => <option key={d._id} value={d._id}>{d.name}</option>)}
+                      </select>
+                    )}
+                  </Field>
+                  <Field label="Team" htmlFor="ip-team" optional hint={departmentId ? 'Teams in this department' : 'Choose a department first'}>
+                    <select id="ip-team" className={inputCls} value={form.teamId || ''} onChange={set('teamId')} disabled={!departmentId}>
+                      <option value="">No team yet</option>
+                      {teams.map((t) => <option key={t._id} value={t._id}>{t.name}{t.code ? ` (${t.code})` : ''}</option>)}
+                    </select>
+                  </Field>
+                  <Field label="Project manager" htmlFor="ip-mgr" hint="People with a user account">
+                    <select id="ip-mgr" className={inputCls} value={form.managerId || ''} onChange={set('managerId')}>
+                      <option value="">Choose a manager</option>
+                      {managers.map((e) => {
+                        const uid = String(e.userId?._id || e.userId);
+                        return <option key={e._id} value={uid}>{personName(e)}{e.employeeCode ? ` (${e.employeeCode})` : ''}</option>;
+                      })}
+                    </select>
+                  </Field>
+                </div>
+              )}
+
+              {step === 2 && (
+                <div className="space-y-4">
+                  <dl className="grid gap-x-6 gap-y-2 rounded-lg border border-slate-200 p-4 text-sm dark:border-[#1A3125] sm:grid-cols-2">
+                    {[
+                      ['Project', `${form.name}${form.code ? ` (${form.code.toUpperCase()})` : ''}`],
+                      ['Client', client?.companyName || client?.name],
+                      ['Department', dept?.name],
+                      ['Team', team?.name || 'None'],
+                      ['Manager', manager ? personName(manager) : '—'],
+                      ['Priority', TASK_PRIORITY[form.priority]?.label],
+                      ['Dates', `${fmtDate(form.startDate)} to ${fmtDate(end)}`],
+                      ['Status', 'Planning']
+                    ].map(([k, v]) => (
+                      <div key={k} className="flex justify-between gap-3">
+                        <dt className="text-slate-500 dark:text-slate-400">{k}</dt>
+                        <dd className="truncate text-right font-medium text-slate-900 dark:text-white">{v || '—'}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                  <div>
+                    <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      This creates {f.milestones.length} milestones and {f.tasks.length} tasks ({hrs(f.hours)} estimated). Everyone is assigned later.
+                    </p>
+                    {f.milestones.length > 0 && (
+                      <ul className="mt-2 divide-y divide-slate-100 rounded-lg border border-slate-200 dark:divide-[#1A3125] dark:border-[#1A3125]">
+                        {[...f.milestones].sort((a, b) => (a.dayOffset || 0) - (b.dayOffset || 0)).map((m) => {
+                          const count = f.tasks.filter((t) => (t.milestoneName || '').toLowerCase().trim() === m.name.toLowerCase().trim()).length;
+                          return (
+                            <li key={m.name} className="flex items-center gap-2 px-3 py-2 text-xs">
+                              <MilestoneIcon className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                              <span className="flex-1 font-medium text-slate-800 dark:text-slate-100">{m.name}</span>
+                              <span className="text-slate-500 dark:text-slate-400">{count} tasks</span>
+                              <span className="tabular-nums text-slate-500 dark:text-slate-400">due {fmtDate(form.startDate && addDays(form.startDate, m.dayOffset || 0))}</span>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </div>
+                </div>
+              )}
+            </motion.div>
+          </AnimatePresence>
         </div>
-
-        {/* Template Quick Stats Banner */}
-        <div className="px-6 py-3 bg-[#090A0F] border-b border-[#1E2235] flex items-center justify-between text-xs text-slate-400">
-          <div className="flex items-center gap-4">
-            <span className="flex items-center gap-1.5 text-slate-300">
-              <Calendar className="w-3.5 h-3.5 text-emerald-400" /> {durationDays} Days Duration
-            </span>
-            <span className="flex items-center gap-1.5 text-slate-300">
-              <Sparkles className="w-3.5 h-3.5 text-emerald-400" /> {milestonesCount} Milestones
-            </span>
-            <span className="flex items-center gap-1.5 text-slate-300">
-              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" /> {tasksCount} Tasks
-            </span>
-          </div>
-          <span className="px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-mono text-[11px]">
-            Auto-Calculated Schedules
-          </span>
-        </div>
-
-        {/* Form */}
-        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-6 space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="md:col-span-2">
-              <label className="block text-xs font-medium text-slate-300 mb-1">
-                Project Name <span className="text-emerald-400">*</span>
-              </label>
-              <input
-                type="text"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                className="w-full px-3 py-2 bg-[#090A0F] border border-[#1E2235] rounded-lg text-sm text-slate-100 focus:outline-none focus:border-emerald-500/50"
-                required
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1">
-                Project Code (Optional, auto-generated if blank)
-              </label>
-              <input
-                type="text"
-                value={code}
-                onChange={(e) => setCode(e.target.value)}
-                placeholder="e.g. PRJ-2026-042"
-                className="w-full px-3 py-2 bg-[#090A0F] border border-[#1E2235] rounded-lg text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-emerald-500/50 font-mono"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1 flex items-center gap-1.5">
-                <Calendar className="w-3.5 h-3.5 text-emerald-400" /> Start Date <span className="text-emerald-400">*</span>
-              </label>
-              <input
-                type="date"
-                value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
-                className="w-full px-3 py-2 bg-[#090A0F] border border-[#1E2235] rounded-lg text-sm text-slate-100 focus:outline-none focus:border-emerald-500/50"
-                required
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1 flex items-center gap-1.5">
-                <Briefcase className="w-3.5 h-3.5 text-emerald-400" /> Client <span className="text-emerald-400">*</span>
-              </label>
-              <select
-                value={clientId}
-                onChange={(e) => setClientId(e.target.value)}
-                className="w-full px-3 py-2 bg-[#090A0F] border border-[#1E2235] rounded-lg text-sm text-slate-100 focus:outline-none focus:border-emerald-500/50"
-                required
-              >
-                <option value="">Select Client...</option>
-                {clients.map((c) => (
-                  <option key={c._id} value={c._id}>
-                    {c.companyName}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1 flex items-center gap-1.5">
-                <Building2 className="w-3.5 h-3.5 text-emerald-400" /> Department <span className="text-emerald-400">*</span>
-              </label>
-              <select
-                value={departmentId}
-                onChange={(e) => setDepartmentId(e.target.value)}
-                className="w-full px-3 py-2 bg-[#090A0F] border border-[#1E2235] rounded-lg text-sm text-slate-100 focus:outline-none focus:border-emerald-500/50"
-                required
-              >
-                <option value="">Select Department...</option>
-                {departments.map((d) => (
-                  <option key={d._id} value={d._id}>
-                    {d.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1 flex items-center gap-1.5">
-                <Users className="w-3.5 h-3.5 text-emerald-400" /> Squad / Team (Optional)
-              </label>
-              <select
-                value={teamId}
-                onChange={(e) => setTeamId(e.target.value)}
-                className="w-full px-3 py-2 bg-[#090A0F] border border-[#1E2235] rounded-lg text-sm text-slate-100 focus:outline-none focus:border-emerald-500/50"
-              >
-                <option value="">None / Assign Later</option>
-                {teams.map((t) => (
-                  <option key={t._id} value={t._id}>
-                    {t.name} ({t.code})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1 flex items-center gap-1.5">
-                <User className="w-3.5 h-3.5 text-emerald-400" /> Project Manager <span className="text-emerald-400">*</span>
-              </label>
-              <select
-                value={managerId}
-                onChange={(e) => setManagerId(e.target.value)}
-                className="w-full px-3 py-2 bg-[#090A0F] border border-[#1E2235] rounded-lg text-sm text-slate-100 focus:outline-none focus:border-emerald-500/50"
-                required
-              >
-                <option value="">Select Manager...</option>
-                {users.map((u) => (
-                  <option key={u._id} value={u._id}>
-                    {u.firstName || u.name} {u.lastName || ''} ({u.email})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1 flex items-center gap-1.5">
-                <Flag className="w-3.5 h-3.5 text-emerald-400" /> Priority
-              </label>
-              <select
-                value={priority}
-                onChange={(e) => setPriority(e.target.value)}
-                className="w-full px-3 py-2 bg-[#090A0F] border border-[#1E2235] rounded-lg text-sm text-slate-100 focus:outline-none focus:border-emerald-500/50"
-              >
-                <option value="low">Low</option>
-                <option value="medium">Medium</option>
-                <option value="high">High</option>
-                <option value="urgent">Urgent</option>
-              </select>
-            </div>
-
-            <div className="md:col-span-2">
-              <label className="block text-xs font-medium text-slate-300 mb-1">Project Description</label>
-              <textarea
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                rows={2}
-                className="w-full px-3 py-2 bg-[#090A0F] border border-[#1E2235] rounded-lg text-sm text-slate-100 focus:outline-none focus:border-emerald-500/50 resize-none"
-              />
-            </div>
-          </div>
-
-          <div className="flex items-center justify-end gap-3 pt-4 border-t border-[#1E2235]">
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={isSpawning}
-              className="px-4 py-2 text-xs font-medium text-slate-400 hover:text-slate-200 transition-colors"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={isSpawning}
-              className="flex items-center gap-2 px-5 py-2 text-xs font-medium text-white bg-emerald-600 hover:bg-emerald-500 rounded-lg transition-all shadow-lg shadow-emerald-950/40 disabled:opacity-50"
-            >
-              {isSpawning && <Loader2 className="w-4 h-4 animate-spin" />}
-              Launch Project
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+      )}
+    </Dialog>
   );
 };
 

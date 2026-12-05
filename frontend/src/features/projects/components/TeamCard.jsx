@@ -17,9 +17,9 @@ import {
   ExternalLink,
   ChevronRight
 } from 'lucide-react';
-import { Can } from '../../../components/common/Can.jsx';
 import { PersonAvatar } from '../../../components/common/Person.jsx';
 import { useNavigate } from 'react-router-dom';
+import { useProjectAccess } from './projectParts.jsx';
 
 const MENU_ITEM =
   'flex w-full items-center gap-2 px-3.5 py-2 text-start text-xs font-medium text-slate-700 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-[#13221B]';
@@ -27,6 +27,7 @@ const MENU_ITEM =
 export const TeamCard = ({ team, onEdit, onManageMembership, onArchive, onRestore }) => {
   const navigate = useNavigate();
   const [showMenu, setShowMenu] = useState(false);
+  const { canManageTeams } = useProjectAccess();
 
   const isArchived = team.status === 'archived';
   const activeMembers = (team.members || []).filter((m) => m.status === 'active');
@@ -40,7 +41,7 @@ export const TeamCard = ({ team, onEdit, onManageMembership, onArchive, onRestor
 
   return (
     <article
-      className={`flex flex-col rounded-2xl border bg-white transition-colors dark:bg-[#111D17] ${
+      className={`flex w-full flex-col rounded-xl border bg-white transition-colors dark:bg-[#111D17] ${
         isArchived
           ? 'border-[#EAECF0] opacity-75 dark:border-[#1A3125]'
           : 'border-[#EAECF0] hover:border-emerald-300 dark:border-[#1A3125] dark:hover:border-emerald-800'
@@ -83,8 +84,7 @@ export const TeamCard = ({ team, onEdit, onManageMembership, onArchive, onRestor
                     <ExternalLink className="h-3.5 w-3.5 text-slate-400" />
                     Team dashboard
                   </button>
-                  <Can I="team.manage" a="Team">
-                    {!isArchived ? (
+                  {canManageTeams && (!isArchived ? (
                       <>
                         <button type="button" onClick={run(onEdit)} className={MENU_ITEM}>
                           <Edit className="h-3.5 w-3.5 text-slate-400" />
@@ -113,8 +113,7 @@ export const TeamCard = ({ team, onEdit, onManageMembership, onArchive, onRestor
                         <RotateCcw className="h-3.5 w-3.5" />
                         Restore team
                       </button>
-                    )}
-                  </Can>
+                    ))}
                 </div>
               </>
             )}
@@ -198,7 +197,8 @@ export const TeamCard = ({ team, onEdit, onManageMembership, onArchive, onRestor
           </span>
           <span className="flex items-baseline gap-1">
             <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">{projects}</span>
-            <span>{projects === 1 ? 'project' : 'projects'}</span>
+            <span>active {projects === 1 ? 'project' : 'projects'}</span>
+            {team.assignedProjectsCount > projects && <span className="text-slate-400">of {team.assignedProjectsCount}</span>}
           </span>
         </p>
         <button

@@ -20,15 +20,21 @@ import {
   Plus,
   ChevronDown,
   ChevronUp,
-  User,
   ListChecks,
   CheckSquare
 } from 'lucide-react';
 import { useDeleteMilestoneMutation, useUpdateMilestoneMutation } from '../milestonesApi.js';
 import { PersonAvatar } from '../../../components/common/Person.jsx';
-import { StatusBadge } from '../../../components/common/StatusBadge.jsx';
-import { Can } from '../../../components/common/Can.jsx';
+import { useProjectAccess, Chip, TONE_CLS } from './projectParts.jsx';
 import { toast } from 'sonner';
+
+/** Milestone statuses; missed is set by the hourly job once the due date passes unachieved */
+export const MILESTONE_STATUS = {
+  pending: { label: 'Pending', tone: 'slate' },
+  in_progress: { label: 'In progress', tone: 'blue' },
+  achieved: { label: 'Achieved', tone: 'emerald' },
+  missed: { label: 'Missed', tone: 'rose' }
+};
 
 const formatDate = (d) => {
   if (!d) return '—';
@@ -58,6 +64,7 @@ export const MilestoneList = ({
   const [deleteMilestone] = useDeleteMilestoneMutation();
   const [updateMilestone] = useUpdateMilestoneMutation();
   const [expandedDeliverables, setExpandedDeliverables] = useState({});
+  const { canManageProjects } = useProjectAccess();
 
   const toggleDeliverables = (mid) => {
     setExpandedDeliverables((prev) => ({ ...prev, [mid]: !prev[mid] }));
@@ -88,8 +95,8 @@ export const MilestoneList = ({
         id: milestone._id,
         deliverables: updatedDeliverables
       }).unwrap();
-    } catch {
-      toast.error('Failed to update deliverable');
+    } catch (err) {
+      toast.error(err?.data?.message || 'Could not update the deliverable. Try again.');
     }
   };
 
@@ -99,9 +106,9 @@ export const MilestoneList = ({
         id: milestone._id,
         status: newStatus
       }).unwrap();
-      toast.success(`Milestone status updated to ${newStatus}`);
-    } catch {
-      toast.error('Failed to update status');
+      toast.success(`Milestone marked ${(MILESTONE_STATUS[newStatus]?.label || newStatus).toLowerCase()}`);
+    } catch (err) {
+      toast.error(err?.data?.message || 'Could not change the status. Try again.');
     }
   };
 
@@ -113,16 +120,14 @@ export const MilestoneList = ({
         <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-sm mx-auto">
           Establish critical delivery milestones and target checkpoints to track progress across project deliverables.
         </p>
-        {onCreateMilestone && (
-          <Can I="project.manage">
-            <button
-              onClick={onCreateMilestone}
-              className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-xl bg-[#00C471] text-white hover:bg-[#049856] shadow-sm transition"
-            >
-              <Plus className="h-4 w-4" />
-              Create First Milestone
-            </button>
-          </Can>
+        {onCreateMilestone && canManageProjects && (
+          <button
+            onClick={onCreateMilestone}
+            className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-xl bg-[#00C471] text-white hover:bg-[#049856] shadow-sm transition"
+          >
+            <Plus className="h-4 w-4" />
+            Add the first milestone
+          </button>
         )}
       </div>
     );
@@ -130,7 +135,7 @@ export const MilestoneList = ({
 
   return (
     <div className="relative pl-6 space-y-6 before:absolute before:left-2.5 before:top-3 before:bottom-3 before:w-0.5 before:bg-slate-200 dark:before:bg-[#1A3125]">
-      {milestones.map((m, idx) => {
+      {milestones.map((m) => {
         const isAchieved = m.status === 'achieved';
         const isMissed = m.status === 'missed';
         const isInProgress = m.status === 'in_progress';
@@ -138,6 +143,8 @@ export const MilestoneList = ({
         const completedDeliverables = deliverablesList.filter((d) => d.isCompleted).length;
         const isExpanded = Boolean(expandedDeliverables[m._id]);
         const taskStats = m.taskStats || { total: 0, completed: 0 };
+        // Past due but the hourly job has not flagged it missed yet
+        const lateUnflagged = !isAchieved && !isMissed && m.dueDate && new Date(m.dueDate) < new Date();
 
         return (
           <div key={m._id} className="relative group">
@@ -155,7 +162,13 @@ export const MilestoneList = ({
             />
 
             {/* Milestone Card */}
-            <div className="p-4 rounded-2xl border border-[#EAECF0] dark:border-[#1A3125] bg-white dark:bg-[#111D17] shadow-sm hover:border-emerald-300 dark:hover:border-emerald-800/80 transition-all space-y-3">
+            <div className={`p-4 rounded-2xl border bg-white dark:bg-[#111D17] shadow-sm space-y-3 ${isMissed ? 'border-rose-300 dark:border-rose-900/70' : 'border-[#EAECF0] dark:border-[#1A3125]'}`}>
+              {(isMissed || lateUnflagged) && (
+                <div className={`flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium ${isMissed ? TONE_CLS.rose : TONE_CLS.amber}`} role="status">
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                  {isMissed ? `Missed: was due ${formatDate(m.dueDate)} and not achieved.` : `Past due since ${formatDate(m.dueDate)}. Mark it achieved or move the due date.`}
+                </div>
+              )}
               {/* Header row */}
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                 <div className="space-y-1 min-w-0">
@@ -176,19 +189,22 @@ export const MilestoneList = ({
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0 self-start sm:self-center">
-                  <select
-                    value={m.status}
-                    onChange={(e) => handleStatusChange(m, e.target.value)}
-                    aria-label={`Status for ${m.name}`}
-                    className="text-xs font-semibold px-2.5 py-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-200"
-                  >
-                    <option value="pending">Pending</option>
-                    <option value="in_progress">In Progress</option>
-                    <option value="achieved">Achieved</option>
-                    <option value="missed">Missed</option>
-                  </select>
+                  {canManageProjects ? (
+                    <select
+                      value={m.status}
+                      onChange={(e) => handleStatusChange(m, e.target.value)}
+                      aria-label={`Status for ${m.name}`}
+                      className="text-xs font-semibold px-2.5 py-1 rounded-xl border border-slate-200 dark:border-[#1A3125] bg-slate-50 dark:bg-[#0A110D] text-slate-700 dark:text-slate-200"
+                    >
+                      {Object.entries(MILESTONE_STATUS).map(([v, meta]) => (
+                        <option key={v} value={v}>{meta.label}</option>
+                      ))}
+                    </select>
+                  ) : (
+                    <Chip meta={MILESTONE_STATUS[m.status]} />
+                  )}
 
-                  <Can I="project.manage">
+                  {canManageProjects && (<>
                     <button
                       onClick={() => onEditMilestone(m)}
                       title="Edit Milestone"
@@ -203,7 +219,7 @@ export const MilestoneList = ({
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>
-                  </Can>
+                  </>)}
                 </div>
               </div>
 
@@ -287,6 +303,7 @@ export const MilestoneList = ({
                         <input
                           type="checkbox"
                           checked={deliv.isCompleted}
+                          disabled={!canManageProjects}
                           onChange={() => handleToggleDeliverable(m, dIdx)}
                           className="rounded text-[#00C471] focus:ring-emerald-500 w-3.5 h-3.5"
                         />

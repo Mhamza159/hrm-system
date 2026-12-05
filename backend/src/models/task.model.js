@@ -156,7 +156,17 @@ const taskSchema = new mongoose.Schema(
       nextRunDate: {
         type: Date,
         default: null
+      },
+      // Set while the task's project is archived or deleted; generation resumes on restore
+      paused: {
+        type: Boolean,
+        default: false
       }
+    },
+    // The due date the 24-hour reminder was last sent for; a new due date re-arms it
+    deadlineAlertedFor: {
+      type: Date,
+      default: null
     },
     assigneeIds: {
       type: [

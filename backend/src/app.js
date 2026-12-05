@@ -133,6 +133,9 @@ app.use(cookieParser());
 // Static file serving for uploads (logos, documents)
 // Expense receipts are private: served only through GET /api/v1/expenses/:id/receipt
 app.use('/uploads/expenses', (req, res) => res.status(404).end());
+// CVs and project files are private too: GET /recruitment/candidates/:id/cv and GET /attachments/:id/file
+app.use('/uploads/resumes', (req, res) => res.status(404).end());
+app.use('/uploads/attachments', (req, res) => res.status(404).end());
 app.use('/uploads', express.static(path.resolve(process.cwd(), 'uploads')));
 
 // 6. Health Check Liveness Probe (M0 Row 0.13)

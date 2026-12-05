@@ -23,6 +23,18 @@ import { User } from '../../models/user.model.js';
 import { Employee } from '../../models/employee.model.js';
 import { Milestone } from '../../models/milestone.model.js';
 import { recordAuditLog } from '../../services/audit.service.js';
+import { isUserSuperAdmin } from '../../utils/hrApprovalGuard.js';
+
+// Spreadsheet values are matched literally, never as patterns
+const escapeRegex = (str = '') => String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const exact = (v) => new RegExp('^' + escapeRegex(String(v).trim()) + '$', 'i');
+
+/** Department of a department-scoped importer (null = company-wide grant) */
+const importerDepartment = async (user, scope) => {
+  if (!scope || scope === 'all' || isUserSuperAdmin(user)) return null;
+  const me = await Employee.findOne({ userId: user._id, isDeleted: false }).select('departmentId').lean();
+  return me?.departmentId ? String(me.departmentId) : 'none';
+};
 
 /**
  * Parses raw buffer into an array of row objects using ExcelJS.
@@ -224,8 +236,9 @@ export const generateTaskImportTemplate = async (format = 'xlsx') => {
 /**
  * Executes multi-row validated Project bulk import.
  */
-export const importProjects = async ({ buffer, mimetype, user, ipAddress, userAgent }) => {
+export const importProjects = async ({ buffer, mimetype, user, scope = 'all', ipAddress, userAgent }) => {
   const rows = await parseBufferToRows(buffer, mimetype);
+  const ownDept = await importerDepartment(user, scope);
   const errors = [];
   const validProjects = [];
   const processedCodes = new Set();
@@ -276,7 +289,7 @@ export const importProjects = async ({ buffer, mimetype, user, ipAddress, userAg
     processedCodes.add(normalizedCode);
 
     const existingProject = await Project.findOne({
-      code: new RegExp(`^${normalizedCode}$`, 'i'),
+      code: exact(normalizedCode),
       isDeleted: false
     }).lean();
 
@@ -292,8 +305,8 @@ export const importProjects = async ({ buffer, mimetype, user, ipAddress, userAg
     // 3. Foreign Key: Department
     const department = await Department.findOne({
       $or: [
-        { code: new RegExp(`^${deptCode.trim()}$`, 'i') },
-        { name: new RegExp(`^${deptCode.trim()}$`, 'i') }
+        { code: exact(deptCode) },
+        { name: exact(deptCode) }
       ],
       isDeleted: false
     }).lean();
@@ -306,12 +319,16 @@ export const importProjects = async ({ buffer, mimetype, user, ipAddress, userAg
       });
       continue;
     }
+    if (ownDept && String(department._id) !== ownDept) {
+      errors.push({ row: rowNum, field: 'departmentCode', message: 'You can only import projects into your own department' });
+      continue;
+    }
 
     // 4. Foreign Key: Client
     const client = await Client.findOne({
       $or: [
-        { email: new RegExp(`^${clientEmail.trim()}$`, 'i') },
-        { companyName: new RegExp(`^${clientEmail.trim()}$`, 'i') }
+        { email: exact(clientEmail) },
+        { companyName: exact(clientEmail) }
       ],
       isDeleted: false
     }).lean();
@@ -329,7 +346,7 @@ export const importProjects = async ({ buffer, mimetype, user, ipAddress, userAg
     let managerId = user._id;
     if (managerEmail) {
       const managerUser = await User.findOne({
-        email: new RegExp(`^${managerEmail.trim()}$`, 'i'),
+        email: exact(managerEmail),
         isActive: true
       }).lean();
       if (managerUser) {
@@ -383,8 +400,9 @@ export const importProjects = async ({ buffer, mimetype, user, ipAddress, userAg
 /**
  * Executes multi-row validated Task bulk import.
  */
-export const importTasks = async ({ buffer, mimetype, user, ipAddress, userAgent }) => {
+export const importTasks = async ({ buffer, mimetype, user, scope = 'all', ipAddress, userAgent }) => {
   const rows = await parseBufferToRows(buffer, mimetype);
+  const ownDept = await importerDepartment(user, scope);
   const errors = [];
   const validTasks = [];
   const processedCodes = new Set();
@@ -427,7 +445,7 @@ export const importTasks = async ({ buffer, mimetype, user, ipAddress, userAgent
     processedCodes.add(normalizedTaskCode);
 
     const existingTask = await Task.findOne({
-      taskCode: new RegExp(`^${normalizedTaskCode}$`, 'i'),
+      taskCode: exact(normalizedTaskCode),
       isDeleted: false
     }).lean();
 
@@ -442,7 +460,7 @@ export const importTasks = async ({ buffer, mimetype, user, ipAddress, userAgent
 
     // Resolve Project
     const project = await Project.findOne({
-      code: new RegExp(`^${projectCode.trim()}$`, 'i'),
+      code: exact(projectCode),
       isDeleted: false
     }).lean();
 
@@ -454,12 +472,20 @@ export const importTasks = async ({ buffer, mimetype, user, ipAddress, userAgent
       });
       continue;
     }
+    if (ownDept && String(project.departmentId) !== ownDept) {
+      errors.push({ row: rowNum, field: 'projectCode', message: 'You can only import tasks into projects of your own department' });
+      continue;
+    }
+    if (['completed', 'archived', 'cancelled'].includes(project.status)) {
+      errors.push({ row: rowNum, field: 'projectCode', message: `Project '${projectCode}' is ${project.status}, so no tasks can be added` });
+      continue;
+    }
 
     // Resolve Milestone if given
     let milestoneId = null;
     if (milestoneCode) {
       const milestone = await Milestone.findOne({
-        code: new RegExp(`^${milestoneCode.trim()}$`, 'i'),
+        code: exact(milestoneCode),
         projectId: project._id,
         isDeleted: false
       }).lean();
@@ -479,10 +505,11 @@ export const importTasks = async ({ buffer, mimetype, user, ipAddress, userAgent
       if (emailList.length > 0) {
         const employees = await Employee.find({
           $or: [
-            { email: { $in: emailList.map((e) => new RegExp(`^${e}$`, 'i')) } },
-            { employeeCode: { $in: emailList.map((e) => new RegExp(`^${e}$`, 'i')) } }
+            { email: { $in: emailList.map(exact) } },
+            { employeeCode: { $in: emailList.map(exact) } }
           ],
-          isDeleted: false
+          isDeleted: false,
+          status: { $nin: ['Resigned', 'Terminated', 'Suspended'] }
         })
           .select('_id')
           .lean();
@@ -511,6 +538,11 @@ export const importTasks = async ({ buffer, mimetype, user, ipAddress, userAgent
   if (validTasks.length > 0) {
     const inserted = await Task.create(validTasks);
     createdCount = inserted.length;
+    // New open tasks change their projects' progress
+    const { recalculateProjectProgress } = await import('./project.service.js');
+    for (const pid of new Set(validTasks.map((t) => String(t.projectId)))) {
+      await recalculateProjectProgress(pid).catch(() => {});
+    }
 
     await recordAuditLog({
       action: 'BULK_IMPORT_TASKS',

@@ -156,6 +156,13 @@ export const uploadNewVersion = async ({ id, file, notes, user, ipAddress, userA
   if (!attachment) {
     throw new ApiError(404, 'Attachment not found or has been deleted');
   }
+  // Replacing a file is for whoever uploaded it, or a manager of that record
+  if (attachment.uploadedBy.toString() !== user._id.toString()) {
+    const { canManageEntity } = await import('./entityAccess.js');
+    if (!(await canManageEntity(attachment.entityType, attachment.entityId, user))) {
+      throw new ApiError(403, 'Only the person who uploaded this file, or a manager of this record, can upload a new version');
+    }
+  }
 
   // 1. Archive current version details into history
   attachment.versionHistory.push({
@@ -268,19 +275,11 @@ export const deleteAttachment = async ({ id, user, ipAddress, userAgent }) => {
   // Authorization check:
   // User must be the original uploader OR Super Admin OR possess manage permissions
   const isUploader = attachment.uploadedBy.toString() === user._id.toString();
-  const isSuperAdmin = (user.roles || []).some(
-    (r) => r === 'Super Admin' || r?.name === 'Super Admin'
-  );
+  // Someone else's file: only a manager of that very record (inside their scope) may remove it
+  const { canManageEntity } = await import('./entityAccess.js');
+  const hasManagePerm = !isUploader && (await canManageEntity(attachment.entityType, attachment.entityId, user));
 
-  const hasManagePerm = (user.roles || []).some((r) =>
-    Array.isArray(r?.permissions) &&
-    r.permissions.some(
-      (p) =>
-        ['attachment.manage', 'project.manage', 'team.manage', 'manage'].includes(p.action)
-    )
-  );
-
-  if (!isUploader && !isSuperAdmin && !hasManagePerm) {
+  if (!isUploader && !hasManagePerm) {
     throw new ApiError(403, 'You are not authorized to delete this attachment (only uploader or managers allowed)');
   }
 

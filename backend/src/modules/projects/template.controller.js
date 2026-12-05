@@ -32,6 +32,7 @@ export const getTemplatesHandler = async (req, res, next) => {
   try {
     const templates = await templateService.getTemplates({
       query: req.query,
+      scope: req.permissionScope || 'all',
       user: req.user
     });
     return res.status(200).json({
@@ -106,6 +107,7 @@ export const instantiateProjectHandler = async (req, res, next) => {
     const result = await templateService.instantiateProjectFromTemplate({
       templateId: req.params.id,
       projectInput: req.body,
+      scope: req.permissionScope || 'all',
       user: req.user,
       ipAddress: req.ip,
       userAgent: req.headers['user-agent']
@@ -126,6 +128,7 @@ export const instantiateTaskHandler = async (req, res, next) => {
     const task = await templateService.instantiateTaskFromTemplate({
       templateId: req.params.id,
       taskInput: req.body,
+      scope: req.permissionScope || 'all',
       user: req.user,
       ipAddress: req.ip,
       userAgent: req.headers['user-agent']

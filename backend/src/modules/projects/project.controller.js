@@ -126,7 +126,7 @@ export const getProjects = asyncHandler(async (req, res) => {
 });
 
 export const getProjectById = asyncHandler(async (req, res) => {
-  const project = await projectService.getProjectById(req.params.id);
+  const project = await projectService.getProjectById(req.params.id, { user: req.user, scope: req.permissionScope || 'all' });
 
   res.status(200).json({
     success: true,
@@ -158,6 +158,7 @@ export const deleteProject = asyncHandler(async (req, res) => {
   const result = await projectService.deleteProject({
     id: req.params.id,
     user: req.user,
+    scope: req.permissionScope || 'all',
     ipAddress: req.ip,
     userAgent: req.get('user-agent')
   });
@@ -174,6 +175,7 @@ export const assignProjectTeam = asyncHandler(async (req, res) => {
     projectId: req.params.id,
     teamId: req.body.teamId,
     reason: req.body.reason,
+    scope: req.permissionScope || 'all',
     user: req.user,
     ipAddress: req.ip,
     userAgent: req.get('user-agent')
@@ -191,6 +193,7 @@ export const archiveProject = asyncHandler(async (req, res) => {
   const result = await projectService.archiveProject({
     id: req.params.id,
     reason: req.body?.reason,
+    scope: req.permissionScope || 'all',
     user: req.user,
     ipAddress: req.ip,
     userAgent: req.get('user-agent')
@@ -207,6 +210,7 @@ export const restoreProject = asyncHandler(async (req, res) => {
   const result = await projectService.restoreProject({
     id: req.params.id,
     reason: req.body?.reason,
+    scope: req.permissionScope || 'all',
     user: req.user,
     ipAddress: req.ip,
     userAgent: req.get('user-agent')
@@ -220,6 +224,7 @@ export const restoreProject = asyncHandler(async (req, res) => {
 });
 
 export const recalculateProjectProgress = asyncHandler(async (req, res) => {
+  await projectService.assertProjectInScope(req.params.id, req.user, req.permissionScope || 'all');
   const result = await projectService.recalculateProjectProgress(req.params.id);
 
   res.status(200).json({
@@ -239,6 +244,7 @@ export const assignProjectMembers = asyncHandler(async (req, res) => {
     projectId: req.params.id,
     members: req.body.members,
     user: req.user,
+    scope: req.permissionScope || 'all',
     ipAddress: req.ip,
     userAgent: req.get('user-agent')
   });
@@ -377,6 +383,22 @@ export const getPendingTimesheets = asyncHandler(async (req, res) => {
   });
 });
 
+export const getDecidedTimesheets = asyncHandler(async (req, res) => {
+  const result = await projectService.getDecidedTimesheets({
+    query: req.query,
+    user: req.user,
+    scope: req.permissionScope || 'team'
+  });
+
+  res.status(200).json({
+    success: true,
+    statusCode: 200,
+    data: result.data,
+    meta: result.meta,
+    message: 'Decided timesheets retrieved successfully.'
+  });
+});
+
 export const decideTimesheet = asyncHandler(async (req, res) => {
   const timesheet = await projectService.decideTimesheet({
     id: req.params.id,
@@ -440,7 +462,8 @@ export const getUtilizationReport = asyncHandler(async (req, res) => {
 
 export const getProjectProfitabilityReport = asyncHandler(async (req, res) => {
   const report = await projectService.getProjectProfitabilityReport({
-    user: req.user
+    user: req.user,
+    query: req.query
   });
 
   res.status(200).json({
@@ -467,6 +490,20 @@ export const getMissingTimesheets = asyncHandler(async (req, res) => {
     statusCode: 200,
     data: report,
     message: 'Missing timesheets compliance report retrieved successfully.'
+  });
+});
+
+export const getComplianceTrend = asyncHandler(async (req, res) => {
+  const report = await projectService.getComplianceTrend({
+    weeks: req.query.weeks,
+    departmentId: req.query.departmentId
+  });
+
+  res.status(200).json({
+    success: true,
+    statusCode: 200,
+    data: report,
+    message: 'Timesheet compliance trend retrieved successfully.'
   });
 });
 

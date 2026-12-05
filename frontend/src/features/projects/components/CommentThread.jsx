@@ -1,6 +1,7 @@
 /**
  * @file CommentThread.jsx
- * @description Master Discussion & Real-Time Threading Container for Projects, Tasks, and Squads.
+ * @description Discussion thread for a project, task or team: post, reply, react, edit and delete,
+ * each shown only to people the backend would allow.
  */
 
 import React from 'react';
@@ -9,92 +10,61 @@ import { toast } from 'sonner';
 import { useGetCommentsQuery, useCreateCommentMutation } from '../commentsApi.js';
 import CommentInput from './CommentInput.jsx';
 import CommentItem from './CommentItem.jsx';
-import { useAuth } from '../../../hooks/useAuth.js';
+import { useProjectAccess } from './projectParts.jsx';
+import { StaggerList, StaggerItem } from '../../../components/common/kit.jsx';
 
-export default function CommentThread({
-  entityType = 'Task',
-  entityId,
-  title = 'Discussions & Activity'
-}) {
-  const { user, isSuperAdmin } = useAuth();
-
-  const { data, isLoading } = useGetCommentsQuery(
-    { entityType, entityId },
-    { skip: !entityId }
-  );
-
+export default function CommentThread({ entityType = 'Task', entityId, title = 'Comments' }) {
+  const { canComment } = useProjectAccess();
+  const { data, isLoading } = useGetCommentsQuery({ entityType, entityId }, { skip: !entityId });
   const [createComment, { isLoading: isPosting }] = useCreateCommentMutation();
-
   const comments = data?.data || [];
 
-  const handlePostRootComment = async (text) => {
+  const handlePost = async (text) => {
     try {
-      await createComment({
-        entityType,
-        entityId,
-        content: text
-      }).unwrap();
-      toast.success('Comment posted');
+      await createComment({ entityType, entityId, content: text }).unwrap();
+      return true;
     } catch (err) {
-      toast.error(err?.data?.message || err?.message || 'Failed to post comment');
+      toast.error(err?.data?.message || 'Could not post your comment. Try again.');
+      return false;
     }
   };
 
   return (
     <div className="space-y-4">
-      {/* Thread Header */}
-      <div className="flex items-center justify-between pb-1">
-        <div className="flex items-center space-x-2">
-          <div className="p-1.5 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
-            <MessageSquare className="w-4 h-4" />
-          </div>
-          <div>
-            <h4 className="text-xs font-semibold text-slate-900 dark:text-emerald-100 uppercase tracking-wider">
-              {title}
-            </h4>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              {comments.length} comment{comments.length !== 1 ? 's' : ''} on this {entityType}
-            </p>
-          </div>
+      <div className="flex items-center gap-2">
+        <span className="grid h-8 w-8 place-items-center rounded-lg bg-emerald-50 text-emerald-700 dark:bg-[#00C471]/15 dark:text-emerald-300">
+          <MessageSquare className="h-4 w-4" />
+        </span>
+        <div>
+          <h4 className="text-sm font-semibold text-slate-900 dark:text-white">{title}</h4>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {comments.length} comment{comments.length !== 1 ? 's' : ''}
+          </p>
         </div>
       </div>
 
-      {/* Root Comment Authoring Input */}
-      <CommentInput
-        onSubmit={handlePostRootComment}
-        isLoading={isPosting}
-        placeholder={`Write a comment or discuss with the team... Use @ to mention teammates`}
-        buttonLabel="Post Comment"
-      />
+      {canComment && <CommentInput onSubmit={handlePost} isLoading={isPosting} placeholder="Write a comment… (Ctrl+Enter to post)" buttonLabel="Post comment" />}
 
-      {/* Comments List */}
-      <div className="space-y-3 pt-2">
-        {isLoading ? (
-          <div className="p-8 text-center text-xs text-slate-400 flex items-center justify-center space-x-2">
-            <Loader2 className="w-4 h-4 animate-spin text-emerald-500" />
-            <span>Loading discussion...</span>
-          </div>
-        ) : comments.length === 0 ? (
-          <div className="p-8 text-center rounded-xl border border-dashed border-slate-200 dark:border-[#1E382B] space-y-2">
-            <MessageSquare className="w-8 h-8 mx-auto text-slate-300 dark:text-slate-600" />
-            <p className="text-xs font-medium text-slate-700 dark:text-slate-300">
-              No discussions yet
-            </p>
-            <p className="text-[11px] text-slate-400 dark:text-slate-500 max-w-xs mx-auto">
-              Start the conversation, clarify requirements, or mention teammates.
-            </p>
-          </div>
-        ) : (
-          comments.map((comment) => (
-            <CommentItem
-              key={comment._id}
-              comment={comment}
-              currentUserId={user?._id}
-              isSuperAdmin={isSuperAdmin}
-            />
-          ))
-        )}
-      </div>
+      {isLoading ? (
+        <div className="flex items-center justify-center gap-2 p-8 text-xs text-slate-400">
+          <Loader2 className="h-4 w-4 animate-spin text-emerald-500" />
+          Loading comments…
+        </div>
+      ) : comments.length === 0 ? (
+        <div className="space-y-1 rounded-xl border border-dashed border-slate-200 p-8 text-center dark:border-[#1A3125]">
+          <MessageSquare className="mx-auto h-7 w-7 text-slate-300 dark:text-slate-600" />
+          <p className="text-xs font-medium text-slate-700 dark:text-slate-300">No comments yet</p>
+          <p className="mx-auto max-w-xs text-xs text-slate-400">{canComment ? 'Ask a question or share an update to start the conversation.' : 'Comments from the team will appear here.'}</p>
+        </div>
+      ) : (
+        <StaggerList className="space-y-3">
+          {comments.map((comment) => (
+            <StaggerItem key={comment._id}>
+              <CommentItem comment={comment} entityType={entityType} />
+            </StaggerItem>
+          ))}
+        </StaggerList>
+      )}
     </div>
   );
 }

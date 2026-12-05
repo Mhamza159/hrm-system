@@ -79,6 +79,16 @@ const timesheetSchema = new mongoose.Schema(
       type: Date,
       default: null
     },
+    // Who decided the entry and when, kept on reject too (approvedBy/approvedAt clear on reject)
+    decidedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null
+    },
+    decidedAt: {
+      type: Date,
+      default: null
+    },
     rejectionReason: {
       type: String,
       trim: true,
@@ -95,10 +105,12 @@ const timesheetSchema = new mongoose.Schema(
   }
 );
 
-// Compound unique index per employee + project + calendar day
+// One live entry per employee, project, task and day. Deleted rows are outside the key, so a
+// day can be logged, deleted and logged again any number of times; two tasks on one project
+// and day are two entries instead of one overwriting the other.
 timesheetSchema.index(
-  { employeeId: 1, projectId: 1, date: 1, isDeleted: 1 },
-  { unique: true }
+  { employeeId: 1, projectId: 1, taskId: 1, date: 1 },
+  { unique: true, partialFilterExpression: { isDeleted: false }, name: 'one_live_entry_per_task_day' }
 );
 
 timesheetSchema.index({ employeeId: 1, date: 1, isDeleted: 1 });
@@ -106,4 +118,11 @@ timesheetSchema.index({ projectId: 1, date: 1, isDeleted: 1 });
 timesheetSchema.index({ weekStartDate: 1, status: 1, isDeleted: 1 });
 
 export const Timesheet = mongoose.model('Timesheet', timesheetSchema);
+
+// Databases created before the change still carry the old per-project key, which would block a
+// second task on the same day. Dropped once the connection is up; absent index is fine.
+const dropLegacyKey = () =>
+  Timesheet.collection.dropIndex('employeeId_1_projectId_1_date_1_isDeleted_1').catch(() => {});
+if (mongoose.connection.readyState === 1) dropLegacyKey();
+else mongoose.connection.on('open', dropLegacyKey);
 

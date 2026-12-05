@@ -89,6 +89,15 @@ attachmentRouter.get(
 );
 
 // 4. Get attachment details by ID
+// The file itself, for people who can see its record (files are not served publicly)
+attachmentRouter.get(
+  '/:id/file',
+  authenticate,
+  checkPermission(['project.view', 'task.view', 'team.view']),
+  validate(paramIdSchema),
+  attachmentController.downloadAttachmentFile
+);
+
 attachmentRouter.get(
   '/:id',
   authenticate,

@@ -78,7 +78,7 @@ export const teamsApi = baseApi.injectEndpoints({
       invalidatesTags: [
         { type: 'Team', id: 'LIST' },
         { type: 'Team', id: 'MY_TEAMS' },
-        { type: 'Project', id: 'LIST' }
+        { type: 'Projects', id: 'LIST' }
       ]
     }),
 

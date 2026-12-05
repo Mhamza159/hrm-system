@@ -31,6 +31,8 @@ import {
   decideTimesheetSchema,
   batchDecideTimesheetSchema,
   remindMissingSchema,
+  decidedTimesheetsQuerySchema,
+  complianceTrendQuerySchema,
   paramIdSchema
 } from './project.validation.js';
 
@@ -89,6 +91,7 @@ projectRouter.get(
 // Global unified cross-entity search
 projectRouter.get(
   '/search/global',
+  checkPermission(['project.view', 'task.view', 'team.view']),
   validate(globalSearchSchema),
   globalSearchController.handleGlobalSearch
 );
@@ -232,6 +235,20 @@ timesheetRouter.get(
   '/pending',
   checkPermission('timesheet.approve'),
   projectController.getPendingTimesheets
+);
+
+timesheetRouter.get(
+  '/decided',
+  checkPermission('timesheet.approve'),
+  validate(decidedTimesheetsQuerySchema),
+  projectController.getDecidedTimesheets
+);
+
+timesheetRouter.get(
+  '/compliance-trend',
+  checkPermission('timesheet.compliance'),
+  validate(complianceTrendQuerySchema),
+  projectController.getComplianceTrend
 );
 
 timesheetRouter.patch(

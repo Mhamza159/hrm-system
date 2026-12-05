@@ -185,7 +185,9 @@ export const updateTimesheetSchema = z.object({
   body: z.object({
     hours: z.number().min(0.25).max(24.0).optional(),
     taskDescription: z.string().trim().min(3).max(1000).optional(),
-    isBillable: z.boolean().optional()
+    isBillable: z.boolean().optional(),
+    taskId: objectIdSchema.optional(),
+    date: z.string().refine((val) => !isNaN(Date.parse(val)), { message: 'Invalid calendar date format' }).optional()
   })
 });
 
@@ -234,6 +236,27 @@ export const batchDecideTimesheetSchema = z.object({
 // =========================================================================
 // ROW 22.7: COMPLIANCE REMINDER SCHEMA
 // =========================================================================
+
+const dateQuery = z.string().refine((val) => !isNaN(Date.parse(val)), { message: 'Invalid date' });
+
+export const decidedTimesheetsQuerySchema = z.object({
+  query: z.object({
+    status: z.enum(['approved', 'rejected', 'all']).optional(),
+    employeeId: objectIdSchema.optional(),
+    departmentId: objectIdSchema.optional(),
+    from: dateQuery.optional(),
+    to: dateQuery.optional(),
+    page: z.coerce.number().int().min(1).optional(),
+    limit: z.coerce.number().int().min(1).max(200).optional()
+  }).passthrough()
+});
+
+export const complianceTrendQuerySchema = z.object({
+  query: z.object({
+    weeks: z.coerce.number().int().min(1).max(26).optional(),
+    departmentId: objectIdSchema.optional()
+  }).passthrough()
+});
 
 export const remindMissingSchema = z.object({
   body: z.object({

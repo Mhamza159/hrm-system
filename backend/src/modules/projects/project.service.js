@@ -22,6 +22,8 @@ import { Department } from '../../models/department.model.js';
 import { Team } from '../../models/team.model.js';
 import { User } from '../../models/user.model.js';
 import { SalaryStructure } from '../../models/salaryStructure.model.js';
+import { Holiday } from '../../models/holiday.model.js';
+import { Leave } from '../../models/leave.model.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { recordAuditLog } from '../../services/audit.service.js';
 import { notify } from '../../services/notify.service.js';
@@ -67,6 +69,15 @@ export const getIsoWeekString = (inputDate) => {
   }
   const weekNumber = 1 + Math.ceil((firstThursday - target) / 604800000);
   return `${new Date(firstThursday).getUTCFullYear()}-W${String(weekNumber).padStart(2, '0')}`;
+};
+
+/**
+ * True when a work date (stored as UTC midnight of the calendar day) is after today in the
+ * company time zone (Asia/Karachi, as the attendance module and the jobs use).
+ */
+export const isFutureWorkDate = (date) => {
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Karachi' }).format(new Date()); // YYYY-MM-DD
+  return new Date(date).toISOString().slice(0, 10) > today;
 };
 
 /**
@@ -150,6 +161,7 @@ export const getClientById = async (id) => {
 };
 
 export const updateClient = async ({ id, updateData, user, ipAddress, userAgent }) => {
+  updateData = pickFields(updateData, CLIENT_FIELDS);
   const client = await Client.findOne({ _id: id, isDeleted: false });
   if (!client) {
     throw new ApiError(404, 'Client not found');
@@ -158,7 +170,7 @@ export const updateClient = async ({ id, updateData, user, ipAddress, userAgent 
   if (updateData.companyName && updateData.companyName !== client.companyName) {
     const duplicate = await Client.findOne({
       _id: { $ne: id },
-      companyName: new RegExp(`^${updateData.companyName.trim()}$`, 'i'),
+      companyName: new RegExp(`^${escapeRegex(updateData.companyName.trim())}$`, 'i'),
       isDeleted: false
     });
     if (duplicate) {
@@ -209,6 +221,80 @@ export const deleteClient = async ({ id, user, ipAddress, userAgent }) => {
   return { message: 'Client deleted successfully' };
 };
 
+const escapeRegex = (str = '') => String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// =========================================================================
+// SCOPE AND FIELD GUARDS (shared by every project write and read by id)
+// =========================================================================
+
+// Fields a project form may set; status history, members, progress for auto projects,
+// deletion and audit fields are changed only by their own actions
+const PROJECT_FIELDS = ['name', 'code', 'description', 'clientId', 'departmentId', 'teamId', 'managerId', 'priority',
+  'progress', 'progressMode', 'billingType', 'currency', 'hourlyBillingRatePaisa', 'budgetPaisa', 'status', 'startDate', 'endDate'];
+const CLIENT_FIELDS = ['name', 'companyName', 'email', 'phone', 'address', 'currency'];
+export const pickFields = (data = {}, allowed) =>
+  Object.fromEntries(Object.entries(data || {}).filter(([k, v]) => allowed.includes(k) && v !== undefined));
+
+export const actorEmployeeOf = (user) =>
+  Employee.findOne({ userId: user?._id, isDeleted: false }).select('_id departmentId').lean();
+
+/**
+ * Query conditions for the projects a viewer may see: everything, their department, or the
+ * ones they manage, are a member of, or belong to through an active team.
+ */
+export const projectScopeFilter = async (user, scope = 'all') => {
+  if (scope === 'all') return {};
+  const me = await actorEmployeeOf(user);
+  if (scope === 'department') {
+    return me?.departmentId ? { departmentId: me.departmentId } : { _id: { $in: [] } };
+  }
+  const or = [{ managerId: user._id }];
+  if (me) {
+    or.push({ 'members.employeeId': me._id });
+    const teams = await Team.find({
+      status: 'active',
+      isDeleted: false,
+      $or: [{ leaderId: me._id }, { members: { $elemMatch: { employeeId: me._id, status: 'active' } } }]
+    }).select('_id').lean();
+    if (teams.length) or.push({ teamId: { $in: teams.map((t) => t._id) } });
+  }
+  return { $or: or };
+};
+
+/** 403 unless the project is inside the viewer's scope */
+export const assertProjectInScope = async (projectOrId, user, scope = 'all') => {
+  if (scope === 'all' || !scope) return;
+  const id = projectOrId?._id || projectOrId;
+  const ok = await Project.exists({ _id: id, isDeleted: false, ...(await projectScopeFilter(user, scope)) });
+  if (!ok) {
+    throw new ApiError(403, scope === 'department'
+      ? 'You can only act on projects within your own department'
+      : 'You can only act on projects you manage or work on');
+  }
+};
+
+/** Budget and billing rates are management information, not for project members */
+export const hideProjectFinancials = (project) => {
+  if (!project) return project;
+  const p = { ...project };
+  delete p.budgetPaisa;
+  delete p.hourlyBillingRatePaisa;
+  if (Array.isArray(p.members)) p.members = p.members.map(({ customHourlyRatePaisa, ...m }) => m);
+  return p;
+};
+
+/** User accounts often carry no name (it lives on the Employee), so fill the manager's name from there */
+export const withManagerNames = async (projects) => {
+  const list = (Array.isArray(projects) ? projects : [projects]).filter(Boolean);
+  const missing = list.map((p) => p.managerId).filter((m) => m && typeof m === 'object' && m._id && !m.name);
+  if (missing.length) {
+    const emps = await Employee.find({ userId: { $in: missing.map((m) => m._id) }, isDeleted: false }).select('name userId').lean();
+    const byUser = new Map(emps.map((e) => [String(e.userId), e.name]));
+    for (const m of missing) m.name = byUser.get(String(m._id)) || m.email || '';
+  }
+  return projects;
+};
+
 // =========================================================================
 // ROW 22.1: PROJECT SERVICES
 // =========================================================================
@@ -237,7 +323,8 @@ export const generateProjectCode = async () => {
   return `${prefix}${String(seq).padStart(3, '0')}`;
 };
 
-export const createProject = async ({ projectData, user, scope = 'all', ipAddress, userAgent }) => {
+export const createProject = async ({ projectData: rawProjectData, user, scope = 'all', ipAddress, userAgent }) => {
+  const projectData = { ...pickFields(rawProjectData, PROJECT_FIELDS), members: rawProjectData?.members };
   let projectCode = projectData.code ? projectData.code.trim().toUpperCase() : '';
   if (!projectCode) {
     projectCode = await generateProjectCode();
@@ -365,16 +452,19 @@ export const createProject = async ({ projectData, user, scope = 'all', ipAddres
     broadcastCacheInvalidation({ entity: 'Team' });
   }
 
-  return await Project.findById(project._id)
+  return withManagerNames(await Project.findById(project._id)
     .populate('clientId', 'name companyName currency')
     .populate('departmentId', 'name')
     .populate({
       path: 'teamId',
       select: 'name code leaderId members',
-      populate: { path: 'leaderId', select: 'name employeeCode email' }
+      populate: [
+        { path: 'leaderId', select: 'name employeeCode email' },
+        { path: 'members.employeeId', select: 'name employeeCode email' }
+      ]
     })
     .populate('managerId', 'name email')
-    .lean();
+    .lean());
 };
 
 export const getProjects = async ({ query = {}, user, scope = 'all' }) => {
@@ -397,47 +487,18 @@ export const getProjects = async ({ query = {}, user, scope = 'all' }) => {
   } = query;
   const filter = { isDeleted: false };
 
-  // RBAC scope enforcement
-  if (scope === 'own' || scope === 'team') {
-    const employee = await Employee.findOne({ userId: user._id, isDeleted: false }).select('_id');
-    const empId = employee?._id;
-    let teamIds = [];
-    if (empId) {
-      const userTeams = await Team.find({
-        $or: [{ leaderId: empId }, { 'members.employeeId': empId }],
-        isDeleted: false
-      }).select('_id').lean();
-      teamIds = userTeams.map((t) => t._id);
-    }
+  // Scope first; every filter below can only narrow it (in $and), never replace it
+  const scopeFilter = await projectScopeFilter(user, scope);
+  filter.$and = Object.keys(scopeFilter).length ? [scopeFilter] : [];
+  const oid = (v) => typeof v === 'string' && mongoose.Types.ObjectId.isValid(v);
 
-    const orConditions = [{ managerId: user._id }];
-    if (empId) {
-      orConditions.push({ 'members.employeeId': empId });
-    }
-    if (teamIds.length > 0) {
-      orConditions.push({ teamId: { $in: teamIds } });
-    }
-    filter.$or = orConditions;
-  } else if (scope === 'department') {
-    const employee = await Employee.findOne({ userId: user._id, isDeleted: false }).select('departmentId');
-    if (employee?.departmentId) {
-      filter.departmentId = employee.departmentId;
-    }
-  }
-
-  if (status) {
+  if (typeof status === 'string' && status) {
     filter.status = status;
   }
-  if (departmentId) {
-    filter.departmentId = departmentId;
-  }
-  if (clientId) {
-    filter.clientId = clientId;
-  }
-  if (teamId) {
-    filter.teamId = teamId;
-  }
-  if (priority) {
+  if (oid(departmentId)) filter.$and.push({ departmentId });
+  if (oid(clientId)) filter.$and.push({ clientId });
+  if (oid(teamId)) filter.$and.push({ teamId });
+  if (typeof priority === 'string' && priority) {
     filter.priority = priority;
   }
   if (overdue === true || overdue === 'true') {
@@ -463,16 +524,17 @@ export const getProjects = async ({ query = {}, user, scope = 'all' }) => {
     filter.progress.$lte = Number(progressMax);
   }
 
-  if (search) {
-    filter.$and = filter.$and || [];
+  if (typeof search === 'string' && search.trim()) {
+    const safe = escapeRegex(search.trim());
     filter.$and.push({
       $or: [
-        { name: { $regex: search, $options: 'i' } },
-        { code: { $regex: search, $options: 'i' } },
-        { description: { $regex: search, $options: 'i' } }
+        { name: { $regex: safe, $options: 'i' } },
+        { code: { $regex: safe, $options: 'i' } },
+        { description: { $regex: safe, $options: 'i' } }
       ]
     });
   }
+  if (!filter.$and.length) delete filter.$and;
 
   const parsedLimit = Math.min(100, Math.max(1, parseInt(limit, 10)));
   const parsedPage = Math.max(1, parseInt(page, 10));
@@ -484,7 +546,10 @@ export const getProjects = async ({ query = {}, user, scope = 'all' }) => {
       .populate({
         path: 'teamId',
         select: 'name code leaderId members',
-        populate: { path: 'leaderId', select: 'name employeeCode email' }
+        populate: [
+        { path: 'leaderId', select: 'name employeeCode email' },
+        { path: 'members.employeeId', select: 'name employeeCode email' }
+      ]
       })
       .populate('managerId', 'name email')
       .populate('members.employeeId', 'name employeeCode email designationId')
@@ -494,9 +559,11 @@ export const getProjects = async ({ query = {}, user, scope = 'all' }) => {
       .lean(),
     Project.countDocuments(filter)
   ]);
+  await withManagerNames(data);
 
   return {
-    data,
+    // Members see the project, not its budget and rates
+    data: canSeeFinancials(scope, user) ? data : data.map(hideProjectFinancials),
     meta: {
       total,
       page: parsedPage,
@@ -506,14 +573,21 @@ export const getProjects = async ({ query = {}, user, scope = 'all' }) => {
   };
 };
 
-export const getProjectById = async (id) => {
+/** Budget and rates go to project managers: a company-wide or department grant, or the Super Admin */
+const canSeeFinancials = (scope, user) => scope === 'all' || scope === 'department' || isUserSuperAdmin(user);
+
+export const getProjectById = async (id, { user, scope = 'all' } = {}) => {
+  if (user) await assertProjectInScope(id, user, scope);
   const project = await Project.findOne({ _id: id, isDeleted: false })
     .populate('clientId', 'name companyName currency')
     .populate('departmentId', 'name')
     .populate({
       path: 'teamId',
       select: 'name code leaderId members',
-      populate: { path: 'leaderId', select: 'name employeeCode email' }
+      populate: [
+        { path: 'leaderId', select: 'name employeeCode email' },
+        { path: 'members.employeeId', select: 'name employeeCode email' }
+      ]
     })
     .populate('managerId', 'name email')
     .populate({
@@ -538,10 +612,12 @@ export const getProjectById = async (id) => {
   if (!project) {
     throw new ApiError(404, 'Project not found');
   }
-  return project;
+  await withManagerNames(project);
+  return user && !canSeeFinancials(scope, user) ? hideProjectFinancials(project) : project;
 };
 
-export const updateProject = async ({ id, updateData, user, scope = 'all', ipAddress, userAgent }) => {
+export const updateProject = async ({ id, updateData: rawUpdate, user, scope = 'all', ipAddress, userAgent }) => {
+  const updateData = pickFields(rawUpdate, PROJECT_FIELDS);
   const project = await Project.findOne({ _id: id, isDeleted: false });
   if (!project) {
     throw new ApiError(404, 'Project not found');
@@ -555,6 +631,17 @@ export const updateProject = async ({ id, updateData, user, scope = 'all', ipAdd
     if (updateData.departmentId && String(updateData.departmentId) !== String(actorEmp.departmentId)) {
       throw new ApiError(403, 'Cannot move a project to another department');
     }
+    if (updateData.teamId) {
+      const team = await Team.findOne({ _id: updateData.teamId, isDeleted: false }).select('departmentId').lean();
+      if (!team) throw new ApiError(404, 'Selected squad/team does not exist or has been deleted');
+      if (String(team.departmentId) !== String(actorEmp.departmentId)) throw new ApiError(403, 'Cannot assign a team from another department');
+    }
+  } else if (scope === 'own' || scope === 'team') {
+    throw new ApiError(403, 'You do not have permission to edit projects');
+  }
+  if (updateData.teamId && scope !== 'department') {
+    const team = await Team.exists({ _id: updateData.teamId, isDeleted: false });
+    if (!team) throw new ApiError(404, 'Selected squad/team does not exist or has been deleted');
   }
 
   if (updateData.code && updateData.code.toUpperCase() !== project.code) {
@@ -611,11 +698,16 @@ export const updateProject = async ({ id, updateData, user, scope = 'all', ipAdd
     });
   }
 
+  const progressChanged = updateData.progressMode !== undefined && updateData.progressMode !== project.progressMode;
   Object.assign(project, updateData);
   if (updateData.code) {
     project.code = updateData.code.toUpperCase();
   }
+  // Completion date follows the status
+  if (updateData.status === 'completed' && !project.actualEndDate) project.actualEndDate = new Date();
+  if (updateData.status && updateData.status !== 'completed') project.actualEndDate = null;
   await project.save();
+  if (progressChanged && project.progressMode === 'auto') await recalculateProjectProgress(project._id);
 
   await recordAuditLog({
     actorId: user._id,
@@ -632,22 +724,26 @@ export const updateProject = async ({ id, updateData, user, scope = 'all', ipAdd
     broadcastCacheInvalidation({ entity: 'Team' });
   }
 
-  return await Project.findById(project._id)
+  return withManagerNames(await Project.findById(project._id)
     .populate('clientId', 'name companyName currency')
     .populate('departmentId', 'name')
     .populate({
       path: 'teamId',
       select: 'name code leaderId members',
-      populate: { path: 'leaderId', select: 'name employeeCode email' }
+      populate: [
+        { path: 'leaderId', select: 'name employeeCode email' },
+        { path: 'members.employeeId', select: 'name employeeCode email' }
+      ]
     })
     .populate('managerId', 'name email')
     .populate('members.employeeId', 'name employeeCode email')
-    .lean();
+    .lean());
 };
 
-export const assignProjectTeam = async ({ projectId, teamId, reason, user, ipAddress, userAgent }) => {
+export const assignProjectTeam = async ({ projectId, teamId, reason, user, scope = 'all', ipAddress, userAgent }) => {
   const project = await Project.findOne({ _id: projectId, isDeleted: false });
   if (!project) throw new ApiError(404, 'Project not found');
+  await assertProjectInScope(project, user, scope);
 
   const previousTeamId = project.teamId;
   let team = null;
@@ -655,6 +751,9 @@ export const assignProjectTeam = async ({ projectId, teamId, reason, user, ipAdd
   if (teamId) {
     team = await Team.findOne({ _id: teamId, isDeleted: false }).populate('leaderId', 'name email userId');
     if (!team) throw new ApiError(404, 'Selected team does not exist or has been deleted');
+    if (scope === 'department' && String(team.departmentId) !== String(project.departmentId)) {
+      throw new ApiError(403, 'Cannot assign a team from another department');
+    }
   }
 
   if (String(previousTeamId || '') === String(teamId || '')) {
@@ -703,25 +802,31 @@ export const assignProjectTeam = async ({ projectId, teamId, reason, user, ipAdd
   broadcastCacheInvalidation({ entity: 'Project' });
   broadcastCacheInvalidation({ entity: 'Team' });
 
-  return await Project.findById(project._id)
+  return withManagerNames(await Project.findById(project._id)
     .populate('clientId', 'name companyName currency')
     .populate('departmentId', 'name')
     .populate({
       path: 'teamId',
       select: 'name code leaderId members',
-      populate: { path: 'leaderId', select: 'name employeeCode email' }
+      populate: [
+        { path: 'leaderId', select: 'name employeeCode email' },
+        { path: 'members.employeeId', select: 'name employeeCode email' }
+      ]
     })
     .populate('managerId', 'name email')
     .populate('members.employeeId', 'name employeeCode email')
-    .lean();
+    .lean());
 };
 
-export const archiveProject = async ({ id, reason, user, ipAddress, userAgent }) => {
+export const archiveProject = async ({ id, reason, user, scope = 'all', ipAddress, userAgent }) => {
   const project = await Project.findOne({ _id: id, isDeleted: false });
   if (!project) throw new ApiError(404, 'Project not found');
+  await assertProjectInScope(project, user, scope);
 
+  project.statusBeforeArchive = project.status === 'archived' ? project.statusBeforeArchive : project.status;
   project.status = 'archived';
   await project.save();
+  await closeProjectLooseEnds(project._id);
 
   await recordAuditLog({
     actorId: user._id,
@@ -737,12 +842,17 @@ export const archiveProject = async ({ id, reason, user, ipAddress, userAgent })
   return { message: `Project "${project.name}" archived successfully` };
 };
 
-export const restoreProject = async ({ id, reason, user, ipAddress, userAgent }) => {
+export const restoreProject = async ({ id, reason, user, scope = 'all', ipAddress, userAgent }) => {
   const project = await Project.findOne({ _id: id, isDeleted: false });
   if (!project) throw new ApiError(404, 'Project not found');
+  await assertProjectInScope(project, user, scope);
+  if (project.status !== 'archived') throw new ApiError(400, 'Only an archived project can be restored');
 
-  project.status = 'active';
+  // Back to where it was before archiving (older archives come back as active)
+  project.status = project.statusBeforeArchive && project.statusBeforeArchive !== 'archived' ? project.statusBeforeArchive : 'active';
+  project.statusBeforeArchive = null;
   await project.save();
+  await RecurringTaskToggle(project._id, true);
 
   await recordAuditLog({
     actorId: user._id,
@@ -762,13 +872,16 @@ export const recalculateProjectProgress = async (projectId) => {
   const targetProjectId = projectId?._id || projectId;
   const project = await Project.findOne({ _id: targetProjectId, isDeleted: false });
   if (!project) throw new ApiError(404, 'Project not found');
+  // A manually tracked project keeps the figure its manager set
+  if (project.progressMode === 'manual') return { progress: project.progress, manual: true };
 
   let totalTasks = 0;
   let completedTasks = 0;
 
   if (Project.db.models.Task) {
+    // Cancelled work is out of scope, so it neither counts as done nor holds progress back
     [totalTasks, completedTasks] = await Promise.all([
-      Project.db.models.Task.countDocuments({ projectId: targetProjectId, isDeleted: false }),
+      Project.db.models.Task.countDocuments({ projectId: targetProjectId, isDeleted: false, status: { $ne: 'cancelled' } }),
       Project.db.models.Task.countDocuments({ projectId: targetProjectId, isDeleted: false, status: 'completed' })
     ]);
   }
@@ -782,14 +895,21 @@ export const recalculateProjectProgress = async (projectId) => {
   return { progress: calculatedProgress, totalTasks, completedTasks };
 };
 
-export const deleteProject = async ({ id, user, ipAddress, userAgent }) => {
+export const deleteProject = async ({ id, user, scope = 'all', ipAddress, userAgent }) => {
   const project = await Project.findOne({ _id: id, isDeleted: false });
   if (!project) {
     throw new ApiError(404, 'Project not found');
   }
+  await assertProjectInScope(project, user, scope);
+  // Approved time is payroll and billing history: such a project is archived, not deleted
+  const approvedTime = await Timesheet.exists({ projectId: project._id, status: 'approved', isDeleted: false });
+  if (approvedTime) {
+    throw new ApiError(400, 'This project has approved time logged against it. Archive it instead of deleting it.');
+  }
 
   project.isDeleted = true;
   await project.save();
+  await closeProjectLooseEnds(project._id, { deleted: true });
 
   await recordAuditLog({
     actorId: user._id,
@@ -809,21 +929,26 @@ export const deleteProject = async ({ id, user, ipAddress, userAgent }) => {
 // ROW 22.2: PROJECT MEMBERS ASSIGNMENT SERVICES
 // =========================================================================
 
-export const assignProjectMembers = async ({ projectId, members, user, ipAddress, userAgent }) => {
+export const assignProjectMembers = async ({ projectId, members, user, scope = 'all', ipAddress, userAgent }) => {
   const project = await Project.findOne({ _id: projectId, isDeleted: false });
   if (!project) {
     throw new ApiError(404, 'Project not found');
   }
+  await assertProjectInScope(project, user, scope);
 
-  // Verify all employee IDs exist
-  const employeeIds = members.map((m) => m.employeeId);
-  const existingCount = await Employee.countDocuments({
+  // Verify all employee IDs exist and still work here
+  const employeeIds = [...new Set(members.map((m) => String(m.employeeId)))];
+  const found = await Employee.find({
     _id: { $in: employeeIds },
-    isDeleted: false
-  });
+    isDeleted: false,
+    status: { $nin: ['Resigned', 'Terminated', 'Suspended'] }
+  }).select('_id departmentId').lean();
 
-  if (existingCount !== employeeIds.length) {
-    throw new ApiError(400, 'One or more assigned employees do not exist or have been archived');
+  if (found.length !== employeeIds.length) {
+    throw new ApiError(400, 'One or more assigned employees do not exist or no longer work here');
+  }
+  if (scope === 'department' && found.some((e) => String(e.departmentId) !== String(project.departmentId))) {
+    throw new ApiError(403, 'Cannot assign employees from another department');
   }
 
   // De-duplicate assigned members
@@ -856,9 +981,34 @@ export const assignProjectMembers = async ({ projectId, members, user, ipAddress
     userAgent
   });
 
-  return await Project.findById(project._id)
-    .populate('members.employeeId', 'name employeeId email designationId')
-    .lean();
+  return withManagerNames(await Project.findById(project._id)
+    .populate('members.employeeId', 'name employeeCode email designationId')
+    .lean());
+};
+
+/**
+ * What archiving or deleting a project switches off: its recurring task templates stop, its
+ * unsent time (draft, rejected) is voided, and submitted time is sent back so the approval
+ * queue does not keep an entry nobody can act on.
+ */
+export const closeProjectLooseEnds = async (projectId, { deleted = false } = {}) => {
+  await RecurringTaskToggle(projectId, false);
+  await Timesheet.updateMany(
+    { projectId, isDeleted: false, status: { $in: ['draft', 'rejected'] } },
+    { $set: { isDeleted: true } }
+  );
+  await Timesheet.updateMany(
+    { projectId, isDeleted: false, status: 'submitted' },
+    { $set: { status: 'rejected', rejectionReason: deleted ? 'The project was deleted' : 'The project was archived' } }
+  );
+};
+
+/** Pauses or resumes a project's recurring task templates (they live on Task documents) */
+const RecurringTaskToggle = async (projectId, active) => {
+  await Task.updateMany(
+    { projectId, isRecurring: true, isDeleted: false },
+    { $set: { 'recurrence.paused': !active } }
+  ).catch(() => {});
 };
 
 // =========================================================================
@@ -868,11 +1018,9 @@ export const assignProjectMembers = async ({ projectId, members, user, ipAddress
 export const logTimeEntry = async ({ employeeId, projectId, taskId = null, date, hours, taskDescription, isBillable = true, user, ipAddress, userAgent }) => {
   const targetDate = normalizeToUtcMidnight(date);
 
-  // Guard: Cannot log time more than 7 days in the future
-  const now = new Date();
-  const maxFutureDate = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 7, 23, 59, 59, 999));
-  if (targetDate > maxFutureDate) {
-    throw new ApiError(400, 'Cannot log timesheets for dates more than 7 days in the future');
+  // A timesheet records work already done: today or earlier only
+  if (isFutureWorkDate(targetDate)) {
+    throw new ApiError(400, 'You can only log time for today or earlier days');
   }
 
   // 1. Verify project exists and is active
@@ -883,6 +1031,8 @@ export const logTimeEntry = async ({ employeeId, projectId, taskId = null, date,
   if (project.status === 'completed' || project.status === 'archived') {
     throw new ApiError(400, `Cannot log time to a ${project.status} project`);
   }
+  // Nobody pays for a non-billable project, so its hours are never billable utilization
+  if (project.billingType === 'non_billable') isBillable = false;
   if (taskId) {
     const linkedTask = await Task.findOne({ _id: taskId, projectId, isDeleted: false }).select('_id').lean();
     if (!linkedTask) {
@@ -891,15 +1041,17 @@ export const logTimeEntry = async ({ employeeId, projectId, taskId = null, date,
   }
 
   // 2. Invariant Check: Member Roster Isolation (Row 22.2)
-  const isSuperAdmin = user?.roles?.includes('Super Admin');
-  let isMember = project.members.some((m) => m.employeeId.toString() === employeeId.toString());
+  const isSuperAdmin = isUserSuperAdmin(user);
+  let isMember = project.members.some((m) => m.employeeId?.toString() === employeeId.toString());
 
   if (!isMember && project.teamId) {
+    // Someone removed from the team (member status inactive) no longer logs time through it
     const isTeamMember = await Team.exists({
       _id: project.teamId,
+      status: 'active',
       $or: [
         { leaderId: employeeId },
-        { 'members.employeeId': employeeId }
+        { members: { $elemMatch: { employeeId, status: 'active' } } }
       ],
       isDeleted: false
     });
@@ -927,9 +1079,11 @@ export const logTimeEntry = async ({ employeeId, projectId, taskId = null, date,
     isDeleted: false
   }).lean();
 
-  // Exclude current project's existing entry if updating
+  // Every other entry that day counts, except the one this call replaces (same project and task)
+  const sameSlot = (entry) =>
+    entry.projectId.toString() === projectId.toString() && String(entry.taskId || '') === String(taskId || '');
   const otherProjectsHours = existingEntriesForDay
-    .filter((entry) => entry.projectId.toString() !== projectId.toString())
+    .filter((entry) => !sameSlot(entry))
     .reduce((sum, entry) => sum + entry.hours, 0);
 
   const totalCalculatedHours = otherProjectsHours + hours;
@@ -944,10 +1098,11 @@ export const logTimeEntry = async ({ employeeId, projectId, taskId = null, date,
   const weekNumber = getIsoWeekString(targetDate);
   const weekStartDate = getMondayOfWeek(targetDate);
 
-  // 5. Upsert timesheet entry for (employeeId, projectId, targetDate)
+  // 5. Upsert the entry for (employee, project, task, day): a different task is its own entry
   let timesheet = await Timesheet.findOne({
     employeeId,
     projectId,
+    taskId: taskId || null,
     date: targetDate,
     isDeleted: false
   });
@@ -955,6 +1110,9 @@ export const logTimeEntry = async ({ employeeId, projectId, taskId = null, date,
   if (timesheet) {
     if (timesheet.status === 'approved') {
       throw new ApiError(400, 'Approved timesheets are locked and cannot be modified');
+    }
+    if (timesheet.status === 'submitted') {
+      throw new ApiError(400, 'This entry is waiting for approval. Ask your manager to reject it if it needs a change.');
     }
     timesheet.hours = hours;
     timesheet.taskId = taskId;
@@ -1002,7 +1160,7 @@ export const getMyWeeklyTimesheets = async ({ employeeId, weekStartDate }) => {
     isDeleted: false
   })
     .populate('projectId', 'name code billingType')
-    .populate('taskId', 'title code status')
+    .populate('taskId', 'title taskCode status')
     .sort({ date: 1 })
     .lean();
 
@@ -1025,15 +1183,54 @@ export const updateTimesheet = async ({ id, updateData, user, ipAddress, userAge
   }
 
   // Invariant Check 2: Ownership validation (Anti-IDOR)
-  const isSuperAdmin = user?.roles?.includes('Super Admin') || user?.isSuperAdmin;
+  const isSuperAdmin = isUserSuperAdmin(user) || user?.isSuperAdmin;
   const actorEmployee = await Employee.findOne({ userId: user._id, isDeleted: false }).select('_id').lean();
   const isOwner = actorEmployee && timesheet.employeeId.toString() === actorEmployee._id.toString();
   if (!isOwner && !isSuperAdmin) {
     throw new ApiError(403, 'You are not authorized to modify another employee\'s timesheet entry');
   }
 
+  // A submitted entry is with the approver: the hours they see must not change under them
+  if (timesheet.status === 'submitted') {
+    throw new ApiError(400, 'This entry is waiting for approval. Ask your manager to reject it if it needs a change.');
+  }
+
+  // Only these fields are the owner's to change; status, approver, employee and project are not
+  updateData = Object.fromEntries(
+    Object.entries(updateData || {}).filter(([k, v]) => ['hours', 'taskDescription', 'isBillable', 'date', 'taskId'].includes(k) && v !== undefined)
+  );
+  if (updateData.isBillable) {
+    const entryProject = await Project.findById(timesheet.projectId).select('billingType').lean();
+    if (entryProject?.billingType === 'non_billable') updateData.isBillable = false;
+  }
+  if (updateData.taskId) {
+    if (!mongoose.Types.ObjectId.isValid(String(updateData.taskId))) throw new ApiError(400, 'Selected task is not valid');
+    const linkedTask = await Task.exists({ _id: updateData.taskId, projectId: timesheet.projectId, isDeleted: false });
+    if (!linkedTask) throw new ApiError(400, 'Selected task does not belong to this entry\'s project');
+  }
+  if (updateData.date && Number.isNaN(new Date(updateData.date).getTime())) {
+    throw new ApiError(400, 'Invalid calendar date format');
+  }
+
   // Invariant Check 3: Daily 24h cap on target date (handles date shift or hours update)
   const targetDate = updateData.date ? normalizeToUtcMidnight(updateData.date) : timesheet.date;
+  if (updateData.date && isFutureWorkDate(targetDate)) {
+    throw new ApiError(400, 'You can only log time for today or earlier days');
+  }
+
+  // One live entry per task and day: moving onto a slot that is already taken would collide
+  const targetTaskId = updateData.taskId !== undefined ? updateData.taskId || null : timesheet.taskId;
+  const slotTaken = await Timesheet.exists({
+    _id: { $ne: timesheet._id },
+    employeeId: timesheet.employeeId,
+    projectId: timesheet.projectId,
+    taskId: targetTaskId,
+    date: targetDate,
+    isDeleted: false
+  });
+  if (slotTaken) {
+    throw new ApiError(409, 'You already have an entry for this task on that day. Edit that entry instead.');
+  }
   const targetHours = updateData.hours !== undefined ? updateData.hours : timesheet.hours;
   const dateChanged = updateData.date && normalizeToUtcMidnight(updateData.date).getTime() !== timesheet.date.getTime();
   const hoursChanged = updateData.hours !== undefined && updateData.hours !== timesheet.hours;
@@ -1077,7 +1274,7 @@ export const updateTimesheet = async ({ id, updateData, user, ipAddress, userAge
     userAgent
   });
 
-  return await Timesheet.findById(timesheet._id).populate('projectId', 'name code billingType').lean();
+  return await Timesheet.findById(timesheet._id).populate('projectId', 'name code billingType').populate('taskId', 'title taskCode status').lean();
 };
 
 export const deleteTimesheet = async ({ id, user, ipAddress, userAgent }) => {
@@ -1090,9 +1287,12 @@ export const deleteTimesheet = async ({ id, user, ipAddress, userAgent }) => {
   if (timesheet.status === 'approved') {
     throw new ApiError(400, 'Approved timesheets are locked and cannot be deleted');
   }
+  if (timesheet.status === 'submitted') {
+    throw new ApiError(400, 'This entry is waiting for approval. Ask your manager to reject it before removing it.');
+  }
 
   // Invariant Check 2: Ownership validation (Anti-IDOR)
-  const isSuperAdmin = user?.roles?.includes('Super Admin') || user?.isSuperAdmin;
+  const isSuperAdmin = isUserSuperAdmin(user) || user?.isSuperAdmin;
   const actorEmployee = await Employee.findOne({ userId: user._id, isDeleted: false }).select('_id').lean();
   const isOwner = actorEmployee && timesheet.employeeId.toString() === actorEmployee._id.toString();
   if (!isOwner && !isSuperAdmin) {
@@ -1101,6 +1301,7 @@ export const deleteTimesheet = async ({ id, user, ipAddress, userAgent }) => {
 
   timesheet.isDeleted = true;
   await timesheet.save();
+  if (timesheet.taskId) await rollupTaskActualHours(timesheet.taskId);
 
   await recordAuditLog({
     actorId: user._id,
@@ -1132,6 +1333,10 @@ export const submitWeekTimesheets = async ({ employeeId, weekStartDate, user, ip
 
   if (draftEntries.length === 0) {
     throw new ApiError(400, 'No draft timesheet entries found for this calendar week to submit');
+  }
+  const futureDays = [...new Set(draftEntries.filter((e) => isFutureWorkDate(e.date)).map((e) => e.date.toISOString().slice(0, 10)))];
+  if (futureDays.length) {
+    throw new ApiError(400, `Remove or move the entries dated after today (${futureDays.join(', ')}) before submitting this week`);
   }
 
   const submittedAt = new Date();
@@ -1175,41 +1380,64 @@ export const submitWeekTimesheets = async ({ employeeId, weekStartDate, user, ip
   };
 };
 
-export const getPendingTimesheets = async ({ query = {}, user, scope = 'team' }) => {
-  const { page = 1, limit = 20, departmentId, employeeId } = query;
-  const filter = { status: 'submitted', isDeleted: false };
-
-  if (scope === 'team') {
-    // Subordinates reporting directly to user
-    const actorEmployee = await Employee.findOne({ userId: user._id, isDeleted: false }).select('_id');
-    if (actorEmployee) {
-      const subordinates = await Employee.find({ managerId: actorEmployee._id, isDeleted: false }).select('_id');
-      filter.employeeId = { $in: subordinates.map((s) => s._id) };
+/**
+ * Employee ids whose entries the approver may decide (null = everyone), narrowed by optional
+ * departmentId/employeeId filters that never widen it. Shared by the pending and decided lists.
+ */
+const approverEmployeeIds = async ({ departmentId, employeeId }, user, scope) => {
+  // Whose entries the approver may decide: the same people decideTimesheet accepts
+  let allowed = null; // null = everyone (company-wide grant)
+  if (scope !== 'all') {
+    const actorEmployee = await Employee.findOne({ userId: user._id, isDeleted: false }).select('_id departmentId').lean();
+    if (!actorEmployee) {
+      allowed = [];
+    } else if (scope === 'department') {
+      allowed = actorEmployee.departmentId
+        ? (await Employee.find({ departmentId: actorEmployee.departmentId, isDeleted: false }).select('_id').lean()).map((e) => String(e._id))
+        : [];
     } else {
-      filter.employeeId = { $in: [] };
+      // team: direct reports plus active members of active teams they lead
+      const reports = await Employee.find({ managerId: actorEmployee._id, isDeleted: false }).select('_id').lean();
+      const led = await Team.find({ leaderId: actorEmployee._id, status: 'active', isDeleted: false }).select('members').lean();
+      allowed = [
+        ...reports.map((r) => String(r._id)),
+        ...led.flatMap((t) => (t.members || []).filter((m) => m.status !== 'inactive').map((m) => String(m.employeeId)))
+      ];
     }
-  } else if (scope === 'department') {
-    const actorEmployee = await Employee.findOne({ userId: user._id, isDeleted: false }).select('departmentId');
-    if (actorEmployee?.departmentId) {
-      const deptEmployees = await Employee.find({ departmentId: actorEmployee.departmentId, isDeleted: false }).select('_id');
-      filter.employeeId = { $in: deptEmployees.map((e) => e._id) };
-    }
+    // Never their own entries: they cannot decide them anyway
+    allowed = allowed.filter((id) => id !== String(actorEmployee?._id));
   }
 
-  if (departmentId) {
-    const deptEmployees = await Employee.find({ departmentId, isDeleted: false }).select('_id');
-    filter.employeeId = { $in: deptEmployees.map((e) => e._id) };
+  // Filters narrow the allowed set; they never widen it
+  let wanted = null;
+  if (typeof departmentId === 'string' && mongoose.Types.ObjectId.isValid(departmentId)) {
+    wanted = (await Employee.find({ departmentId, isDeleted: false }).select('_id').lean()).map((e) => String(e._id));
   }
-  if (employeeId) {
-    filter.employeeId = employeeId;
+  if (typeof employeeId === 'string' && mongoose.Types.ObjectId.isValid(employeeId)) {
+    wanted = wanted ? wanted.filter((id) => id === employeeId) : [employeeId];
   }
+  const ids = allowed && wanted ? wanted.filter((id) => allowed.includes(id)) : allowed || wanted;
+  return ids ? [...new Set(ids)].map((id) => new mongoose.Types.ObjectId(id)) : null;
+};
+
+const EMPLOYEE_CARD_POPULATE = {
+  path: 'employeeId',
+  select: 'name employeeCode email designationId departmentId',
+  populate: [{ path: 'designationId', select: 'title' }, { path: 'departmentId', select: 'name' }]
+};
+
+export const getPendingTimesheets = async ({ query = {}, user, scope = 'team' }) => {
+  const { page = 1, limit = 20 } = query;
+  const filter = { status: 'submitted', isDeleted: false };
+  const ids = await approverEmployeeIds(query, user, scope);
+  if (ids) filter.employeeId = { $in: ids };
 
   const skip = (Math.max(1, parseInt(page, 10)) - 1) * parseInt(limit, 10);
   const [data, total] = await Promise.all([
     Timesheet.find(filter)
-      .populate('employeeId', 'name employeeId email designationId departmentId')
+      .populate(EMPLOYEE_CARD_POPULATE)
       .populate('projectId', 'name code billingType')
-      .populate('taskId', 'title code status')
+      .populate('taskId', 'title taskCode status')
       .sort({ date: -1 })
       .skip(skip)
       .limit(parseInt(limit, 10))
@@ -1226,6 +1454,41 @@ export const getPendingTimesheets = async ({ query = {}, user, scope = 'team' })
       pages: Math.ceil(total / parseInt(limit, 10)) || 1
     }
   };
+};
+
+/**
+ * Entries already approved or rejected, for the same people the approver's pending queue shows.
+ * Rows decided before decidedBy existed fall back to approvedAt/updatedAt in the sort.
+ */
+export const getDecidedTimesheets = async ({ query = {}, user, scope = 'team' }) => {
+  const page = Math.max(1, parseInt(query.page, 10) || 1);
+  const limit = Math.min(200, Math.max(1, parseInt(query.limit, 10) || 20));
+  const status = ['approved', 'rejected'].includes(query.status) ? query.status : 'all';
+  const filter = { status: status === 'all' ? { $in: ['approved', 'rejected'] } : status, isDeleted: false };
+  const ids = await approverEmployeeIds(query, user, scope);
+  if (ids) filter.employeeId = { $in: ids };
+  const validDay = (v) => (typeof v === 'string' && !Number.isNaN(new Date(v).getTime()) ? v : null);
+  if (validDay(query.from) || validDay(query.to)) {
+    filter.date = {};
+    if (validDay(query.from)) filter.date.$gte = normalizeToUtcMidnight(query.from);
+    if (validDay(query.to)) filter.date.$lte = new Date(normalizeToUtcMidnight(query.to).getTime() + 86400000 - 1);
+  }
+
+  const [data, total] = await Promise.all([
+    Timesheet.find(filter)
+      .populate(EMPLOYEE_CARD_POPULATE)
+      .populate('projectId', 'name code billingType currency')
+      .populate('taskId', 'title taskCode')
+      .populate('decidedBy', 'name email')
+      .populate('approvedBy', 'name email')
+      .sort({ decidedAt: -1, approvedAt: -1, updatedAt: -1 })
+      .skip((page - 1) * limit)
+      .limit(limit)
+      .lean(),
+    Timesheet.countDocuments(filter)
+  ]);
+
+  return { data, meta: { total, page, limit, pages: Math.ceil(total / limit) || 1 } };
 };
 
 /**
@@ -1278,9 +1541,11 @@ export const decideTimesheet = async ({ id, decision, rejectionReason, user, sco
 
     let isTeamMember = false;
     if (actorEmployee) {
+      // Only a live team, with the person still an active member, gives its leader approval rights
       isTeamMember = await Team.exists({
         leaderId: actorEmployee._id,
-        'members.employeeId': targetEmployee._id,
+        status: 'active',
+        members: { $elemMatch: { employeeId: targetEmployee._id, status: 'active' } },
         isDeleted: false
       });
     }
@@ -1296,6 +1561,11 @@ export const decideTimesheet = async ({ id, decision, rejectionReason, user, sco
     }
   }
 
+  // Only an entry the employee has sent in can be decided: a draft is still theirs to change
+  if (timesheet.status !== 'submitted') {
+    throw new ApiError(400, `Only submitted entries can be decided; this one is ${timesheet.status}.`);
+  }
+
   if (decision === 'approved') {
     timesheet.status = 'approved';
     timesheet.approvedBy = user._id;
@@ -1309,6 +1579,8 @@ export const decideTimesheet = async ({ id, decision, rejectionReason, user, sco
   } else {
     throw new ApiError(400, 'Invalid decision. Must be "approved" or "rejected"');
   }
+  timesheet.decidedBy = user._id;
+  timesheet.decidedAt = new Date();
 
   await timesheet.save();
 
@@ -1339,9 +1611,9 @@ export const decideTimesheet = async ({ id, decision, rejectionReason, user, sco
   });
 
   return await Timesheet.findById(timesheet._id)
-    .populate('employeeId', 'name employeeId email')
+    .populate('employeeId', 'name employeeCode email')
     .populate('projectId', 'name code')
-    .populate('taskId', 'title code status')
+    .populate('taskId', 'title taskCode status')
     .populate('approvedBy', 'name email')
     .lean();
 };
@@ -1381,11 +1653,9 @@ export const batchDecideTimesheets = async ({ ids = [], decision, rejectionReaso
   if (!hasElevatedAccess) {
     let teamMemberEmpIds = new Set();
     if (actorEmployee) {
-      const ledTeams = await Team.find({ leaderId: actorEmployee._id, isDeleted: false }).select('members.employeeId').lean();
+      const ledTeams = await Team.find({ leaderId: actorEmployee._id, status: 'active', isDeleted: false }).select('members').lean();
       for (const t of ledTeams) {
-        if (t.members) {
-          t.members.forEach((m) => teamMemberEmpIds.add(m.employeeId.toString()));
-        }
+        (t.members || []).filter((m) => m.status !== 'inactive').forEach((m) => teamMemberEmpIds.add(m.employeeId.toString()));
       }
     }
 
@@ -1409,6 +1679,11 @@ export const batchDecideTimesheets = async ({ ids = [], decision, rejectionReaso
     }
   }
 
+  const notSubmitted = timesheets.filter((t) => t.status !== 'submitted');
+  if (notSubmitted.length > 0) {
+    throw new ApiError(400, `${notSubmitted.length} selected entr${notSubmitted.length === 1 ? 'y has' : 'ies have'} not been submitted, so cannot be decided.`);
+  }
+
   const timesheetIds = timesheets.map((t) => t._id);
   const now = new Date();
 
@@ -1420,6 +1695,8 @@ export const batchDecideTimesheets = async ({ ids = [], decision, rejectionReaso
           status: 'approved',
           approvedBy: user._id,
           approvedAt: now,
+          decidedBy: user._id,
+          decidedAt: now,
           rejectionReason: ''
         }
       }
@@ -1432,7 +1709,9 @@ export const batchDecideTimesheets = async ({ ids = [], decision, rejectionReaso
           status: 'rejected',
           rejectionReason: rejectionReason || 'Rejected by manager',
           approvedBy: null,
-          approvedAt: null
+          approvedAt: null,
+          decidedBy: user._id,
+          decidedAt: now
         }
       }
     );
@@ -1497,30 +1776,44 @@ export const getUtilizationReport = async ({ query = {}, user, scope = 'all' }) 
     }
   }
 
-  if (scope === 'own') {
-    const employee = await Employee.findOne({ userId: user._id, isDeleted: false }).select('_id');
-    filter.employeeId = employee?._id;
-  } else if (scope === 'department') {
-    const employee = await Employee.findOne({ userId: user._id, isDeleted: false }).select('departmentId');
-    if (employee?.departmentId) {
-      const deptEmployees = await Employee.find({ departmentId: employee.departmentId, isDeleted: false }).select('_id');
-      filter.employeeId = { $in: deptEmployees.map((e) => e._id) };
+  // Whose hours the viewer may see; a missing employee record sees nothing (fails closed)
+  let allowed = null;
+  if (scope !== 'all') {
+    const me = await Employee.findOne({ userId: user._id, isDeleted: false }).select('_id departmentId').lean();
+    if (!me) allowed = [];
+    else if (scope === 'own') allowed = [String(me._id)];
+    else if (scope === 'department') {
+      allowed = me.departmentId
+        ? (await Employee.find({ departmentId: me.departmentId, isDeleted: false }).select('_id').lean()).map((e) => String(e._id))
+        : [String(me._id)];
+    } else {
+      const reports = await Employee.find({ managerId: me._id, isDeleted: false }).select('_id').lean();
+      const led = await Team.find({ leaderId: me._id, status: 'active', isDeleted: false }).select('members').lean();
+      allowed = [String(me._id), ...reports.map((r) => String(r._id)),
+        ...led.flatMap((t) => (t.members || []).filter((m) => m.status !== 'inactive').map((m) => String(m.employeeId)))];
     }
   }
-
-  if (departmentId) {
-    const deptEmployees = await Employee.find({ departmentId, isDeleted: false }).select('_id');
-    filter.employeeId = { $in: deptEmployees.map((e) => e._id) };
+  // A department filter narrows the view; it never widens it
+  let ids = allowed;
+  if (typeof departmentId === 'string' && mongoose.Types.ObjectId.isValid(departmentId)) {
+    const inDept = (await Employee.find({ departmentId, isDeleted: false }).select('_id').lean()).map((e) => String(e._id));
+    ids = allowed ? inDept.filter((id) => allowed.includes(id)) : inDept;
   }
+  if (ids) filter.employeeId = { $in: [...new Set(ids)].map((id) => new mongoose.Types.ObjectId(id)) };
 
   const timesheets = await Timesheet.find(filter)
-    .populate('employeeId', 'name employeeId departmentId')
+    .populate('employeeId', 'name employeeCode departmentId')
     .populate('projectId', 'name code billingType')
     .lean();
+
+  // Capacity for the period: weekdays minus gazetted holidays, minus approved leave, at 8 hours a day
+  const capacityFor = await buildCapacityCalculator(startDate, endDate);
 
   let totalBillableHours = 0;
   let totalNonBillableHours = 0;
   const employeeMap = new Map();
+  const projectMap = new Map();
+  const weekMap = new Map();
 
   for (const t of timesheets) {
     const empKey = t.employeeId?._id?.toString() || 'unknown';
@@ -1528,40 +1821,118 @@ export const getUtilizationReport = async ({ query = {}, user, scope = 'all' }) 
       employeeMap.set(empKey, {
         employeeId: t.employeeId?._id,
         name: t.employeeId?.name || 'Unknown',
-        empCode: t.employeeId?.employeeId || '-',
+        empCode: t.employeeId?.employeeCode || '-',
+        billableHours: 0,
+        nonBillableHours: 0,
+        totalHours: 0,
+        projectHours: new Map()
+      });
+    }
+
+    const projKey = t.projectId?._id?.toString() || 'unknown';
+    if (!projectMap.has(projKey)) {
+      projectMap.set(projKey, {
+        projectId: t.projectId?._id || null,
+        name: t.projectId?.name || 'Unknown',
+        code: t.projectId?.code || '-',
+        billingType: t.projectId?.billingType || null,
         billableHours: 0,
         nonBillableHours: 0,
         totalHours: 0
       });
     }
+    const weekKey = getMondayOfWeek(t.date).toISOString();
+    if (!weekMap.has(weekKey)) weekMap.set(weekKey, { weekStartDate: new Date(weekKey), billableHours: 0, nonBillableHours: 0 });
 
     const empStats = employeeMap.get(empKey);
-    if (t.isBillable) {
-      totalBillableHours += t.hours;
-      empStats.billableHours += t.hours;
-    } else {
-      totalNonBillableHours += t.hours;
-      empStats.nonBillableHours += t.hours;
-    }
+    const projStats = projectMap.get(projKey);
+    const weekStats = weekMap.get(weekKey);
+    const side = t.isBillable ? 'billableHours' : 'nonBillableHours';
+    if (t.isBillable) totalBillableHours += t.hours;
+    else totalNonBillableHours += t.hours;
+    empStats[side] += t.hours;
+    projStats[side] += t.hours;
+    weekStats[side] += t.hours;
     empStats.totalHours += t.hours;
+    projStats.totalHours += t.hours;
+    const ph = empStats.projectHours.get(projKey) || { projectId: projStats.projectId, name: projStats.name, hours: 0 };
+    ph.hours += t.hours;
+    empStats.projectHours.set(projKey, ph);
   }
+  const r2 = (n) => Math.round(n * 100) / 100;
 
   const totalLoggedHours = totalBillableHours + totalNonBillableHours;
   const overallUtilizationRate = totalLoggedHours > 0 ? Math.round((totalBillableHours / totalLoggedHours) * 10000) / 100 : 0;
 
-  const breakdown = Array.from(employeeMap.values()).map((emp) => ({
-    ...emp,
-    utilizationRate: emp.totalHours > 0 ? Math.round((emp.billableHours / emp.totalHours) * 10000) / 100 : 0
-  }));
+  const rows = Array.from(employeeMap.values());
+  const capacities = capacityFor ? await capacityFor(rows.map((r) => r.employeeId).filter(Boolean)) : null;
+  const breakdown = rows.map(({ projectHours, ...emp }) => {
+    const capacityHours = capacities ? capacities.get(String(emp.employeeId)) ?? null : null;
+    return {
+      ...emp,
+      projects: [...projectHours.values()].map((p) => ({ ...p, hours: r2(p.hours) })).sort((a, b) => b.hours - a.hours),
+      // Share of logged time that is billable
+      utilizationRate: emp.totalHours > 0 ? Math.round((emp.billableHours / emp.totalHours) * 10000) / 100 : 0,
+      // Logged time against the hours they were available (null without a date range)
+      capacityHours,
+      capacityRate: capacityHours ? Math.round((emp.totalHours / capacityHours) * 10000) / 100 : null
+    };
+  });
+  const totalCapacity = capacities ? breakdown.reduce((a, r) => a + (r.capacityHours || 0), 0) : null;
 
   return {
     summary: {
       totalBillableHours: Math.round(totalBillableHours * 100) / 100,
       totalNonBillableHours: Math.round(totalNonBillableHours * 100) / 100,
       totalLoggedHours: Math.round(totalLoggedHours * 100) / 100,
-      overallUtilizationRate
+      overallUtilizationRate,
+      totalCapacityHours: totalCapacity,
+      overallCapacityRate: totalCapacity ? Math.round((totalLoggedHours / totalCapacity) * 10000) / 100 : null
     },
-    breakdown
+    breakdown,
+    byProject: [...projectMap.values()]
+      .map((p) => ({ ...p, billableHours: r2(p.billableHours), nonBillableHours: r2(p.nonBillableHours), totalHours: r2(p.totalHours) }))
+      .sort((a, b) => b.totalHours - a.totalHours),
+    trend: [...weekMap.values()]
+      .map((w) => ({ ...w, billableHours: r2(w.billableHours), nonBillableHours: r2(w.nonBillableHours) }))
+      .sort((a, b) => a.weekStartDate - b.weekStartDate)
+  };
+};
+
+/**
+ * Returns a function mapping employee ids to their available hours in [start, end]:
+ * weekdays minus active gazetted holidays, minus approved leave (half days count half), at 8h.
+ * Null when the period is not given or longer than a year.
+ */
+export const buildCapacityCalculator = async (startDate, endDate) => {
+  if (!startDate || !endDate) return null;
+  const start = normalizeToUtcMidnight(startDate);
+  const end = normalizeToUtcMidnight(endDate);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end < start || end - start > 370 * 86400000) return null;
+  const holidays = await Holiday.find({ date: { $gte: start, $lte: end }, isActive: true, type: 'gazetted' }).select('date').lean();
+  const holidaySet = new Set(holidays.map((h) => normalizeToUtcMidnight(h.date).getTime()));
+  const workdays = [];
+  for (let d = new Date(start); d <= end; d = new Date(d.getTime() + 86400000)) {
+    const dow = d.getUTCDay();
+    if (dow !== 0 && dow !== 6 && !holidaySet.has(d.getTime())) workdays.push(d.getTime());
+  }
+  return async (employeeIds) => {
+    const leaves = await Leave.find({
+      employeeId: { $in: employeeIds },
+      status: 'approved',
+      startDate: { $lte: end },
+      endDate: { $gte: start }
+    }).select('employeeId startDate endDate halfDay').lean();
+    const out = new Map(employeeIds.map((id) => [String(id), workdays.length * 8]));
+    for (const l of leaves) {
+      const ls = normalizeToUtcMidnight(l.startDate).getTime();
+      const le = normalizeToUtcMidnight(l.endDate).getTime();
+      const days = workdays.filter((t) => t >= ls && t <= le).length;
+      const off = l.halfDay && l.halfDay !== 'none' ? Math.min(days, 1) * 4 : days * 8;
+      const key = String(l.employeeId);
+      if (out.has(key)) out.set(key, Math.max(0, out.get(key) - off));
+    }
+    return out;
   };
 };
 
@@ -1569,10 +1940,9 @@ export const getUtilizationReport = async ({ query = {}, user, scope = 'all' }) 
 // ROW 22.6: PROJECT PROFITABILITY & HOURLY COST SERVICES (Super Admin Only)
 // =========================================================================
 
-export const getProjectProfitabilityReport = async ({ user }) => {
-  // Hard Invariant: Super Admin Access Guard
-  const isSuperAdmin = user?.roles?.some((r) => r === 'Super Admin' || r?.name === 'Super Admin');
-  if (!isSuperAdmin) {
+export const getProjectProfitabilityReport = async ({ user, query = {} }) => {
+  // Hard invariant: profitability (salary-based costs) is for the Super Admin only
+  if (!isUserSuperAdmin(user)) {
     throw new ApiError(403, 'Project profitability analytics are strictly restricted to Super Admin');
   }
 
@@ -1586,92 +1956,139 @@ export const getProjectProfitabilityReport = async ({ user }) => {
     return [];
   }
 
-  // Batch fetch all approved timesheets for all projects (eliminates N+1 queries)
-  const projectIds = projects.map((p) => p._id);
-  const allApprovedTimesheets = await Timesheet.find({
-    projectId: { $in: projectIds },
-    status: 'approved',
-    isDeleted: false
-  }).lean();
+  // Optional period: only approved time logged inside it
+  const tsFilter = { projectId: { $in: projects.map((p) => p._id) }, status: 'approved', isDeleted: false };
+  // `from`/`to` (what the page sends) or the older `startDate`/`endDate`; unparseable dates are ignored
+  const validDay = (v) => (typeof v === 'string' && !Number.isNaN(new Date(v).getTime()) ? v : null);
+  const periodFrom = validDay(query.from) || validDay(query.startDate);
+  const periodTo = validDay(query.to) || validDay(query.endDate);
+  if (periodFrom || periodTo) {
+    tsFilter.date = {};
+    if (periodFrom) tsFilter.date.$gte = normalizeToUtcMidnight(periodFrom);
+    if (periodTo) tsFilter.date.$lte = new Date(normalizeToUtcMidnight(periodTo).getTime() + 86400000 - 1);
+  }
+  const allApprovedTimesheets = await Timesheet.find(tsFilter).lean();
 
-  // Batch fetch active salary structures for all distinct employees
   const uniqueEmployeeIds = [...new Set(allApprovedTimesheets.map((t) => t.employeeId.toString()))];
   const activeSalaries = await SalaryStructure.find({
     employeeId: { $in: uniqueEmployeeIds },
     status: 'active',
     isDeleted: false
   }).lean();
-
-  const salaryMap = new Map();
-  for (const s of activeSalaries) {
-    salaryMap.set(s.employeeId.toString(), s);
-  }
+  const salaryMap = new Map(activeSalaries.map((s) => [s.employeeId.toString(), s]));
+  const memberNames = new Map((await Employee.find({ _id: { $in: uniqueEmployeeIds } }).select('name').lean()).map((e) => [String(e._id), e.name]));
 
   const timesheetsByProject = new Map();
   for (const t of allApprovedTimesheets) {
     const pId = t.projectId.toString();
-    if (!timesheetsByProject.has(pId)) {
-      timesheetsByProject.set(pId, []);
-    }
+    if (!timesheetsByProject.has(pId)) timesheetsByProject.set(pId, []);
     timesheetsByProject.get(pId).push(t);
   }
 
+  const round2 = (n) => Math.round(n * 100) / 100;
   const report = [];
 
   for (const project of projects) {
     const timesheets = timesheetsByProject.get(project._id.toString()) || [];
+    const currency = project.currency || 'PKR';
 
     let totalLoggedHours = 0;
     let totalBillableHours = 0;
     let totalLaborCostPaisa = 0;
-    let totalRevenuePaisa = 0;
+    let hourlyRevenuePaisa = 0;
+    const memberMap = new Map();
+    const monthMap = new Map();
 
     for (const entry of timesheets) {
       totalLoggedHours += entry.hours;
-      if (entry.isBillable) {
-        totalBillableHours += entry.hours;
-      }
+      if (entry.isBillable) totalBillableHours += entry.hours;
 
-      // Check if project has a member custom rate or use project billing rate
-      const memberConfig = project.members.find(
-        (m) => m.employeeId.toString() === entry.employeeId.toString()
-      );
-
-      // Revenue Calculation
-      if (entry.isBillable) {
+      // A member's own rate overrides the project rate when it is set
+      let entryRevenuePaisa = 0;
+      if (entry.isBillable && project.billingType === 'hourly') {
+        const memberConfig = project.members.find((m) => m.employeeId?.toString() === entry.employeeId.toString());
         const billingRatePaisa = memberConfig?.customHourlyRatePaisa || project.hourlyBillingRatePaisa || 0;
-        totalRevenuePaisa += Math.round(entry.hours * billingRatePaisa);
+        entryRevenuePaisa = Math.round(entry.hours * billingRatePaisa);
+        hourlyRevenuePaisa += entryRevenuePaisa;
       }
 
-      // Cost Calculation: Read from memory-mapped SalaryStructure
-      // Standard Formula: basicSalary ÷ (22 workdays × 8 hours)
+      // Cost (spec formula): basic salary over 22 working days of 8 hours
+      let entryCostPaisa = 0;
       const salary = salaryMap.get(entry.employeeId.toString());
-
-      if (salary && salary.basicSalary) {
+      if (salary?.basicSalary) {
         const hourlyCostPaisa = Math.round(salary.basicSalary / (22 * 8));
-        totalLaborCostPaisa += Math.round(entry.hours * hourlyCostPaisa);
+        entryCostPaisa = Math.round(entry.hours * hourlyCostPaisa);
+        totalLaborCostPaisa += entryCostPaisa;
       }
+
+      // Same per-entry figures feed the member and month splits, so they sum to the totals exactly
+      const empKey = entry.employeeId.toString();
+      const m = memberMap.get(empKey) || { employeeId: entry.employeeId, name: memberNames.get(empKey) || 'Unknown', hours: 0, billableHours: 0, costPaisa: 0, revenuePaisa: 0 };
+      m.hours += entry.hours;
+      if (entry.isBillable) m.billableHours += entry.hours;
+      m.costPaisa += entryCostPaisa;
+      m.revenuePaisa += entryRevenuePaisa;
+      memberMap.set(empKey, m);
+
+      const month = new Date(entry.date).toISOString().slice(0, 7);
+      const mo = monthMap.get(month) || { month, hours: 0, costPaisa: 0, revenuePaisa: 0 };
+      mo.hours += entry.hours;
+      mo.costPaisa += entryCostPaisa;
+      mo.revenuePaisa += entryRevenuePaisa;
+      monthMap.set(month, mo);
     }
 
-    const grossProfitPaisa = totalRevenuePaisa - totalLaborCostPaisa;
-    const profitMarginPercentage = totalRevenuePaisa > 0
-      ? Math.round((grossProfitPaisa / totalRevenuePaisa) * 10000) / 100
-      : 0;
+    // Revenue by contract type: hourly bills time, fixed earns its contract as work completes, non-billable earns nothing
+    let totalRevenuePaisa = 0;
+    let revenueBasis = 'non_billable';
+    if (project.billingType === 'hourly') {
+      totalRevenuePaisa = hourlyRevenuePaisa;
+      revenueBasis = 'hourly';
+    } else if (project.billingType === 'fixed') {
+      totalRevenuePaisa = Math.round((project.budgetPaisa || 0) * Math.min(Math.max(project.progress || 0, 0), 100) / 100);
+      revenueBasis = 'contract_progress';
+    }
+
+    const monthly = [...monthMap.values()].sort((a, b) => a.month.localeCompare(b.month));
+    if (project.billingType === 'fixed' && totalLoggedHours > 0) {
+      // Earned contract revenue spread by each month's share of hours; the last month takes the rounding remainder
+      let given = 0;
+      monthly.forEach((mo, i) => {
+        mo.revenuePaisa = i === monthly.length - 1 ? totalRevenuePaisa - given : Math.round(totalRevenuePaisa * mo.hours / totalLoggedHours);
+        given += mo.revenuePaisa;
+      });
+    }
+
+    // Costs are in PKR; a margin is only meaningful when revenue is in PKR too
+    const comparable = currency === 'PKR';
+    const grossProfitPaisa = comparable ? totalRevenuePaisa - totalLaborCostPaisa : null;
+    const profitMarginPercentage = comparable && totalRevenuePaisa > 0 ? round2((grossProfitPaisa / totalRevenuePaisa) * 100) : comparable ? 0 : null;
+    const budgetBurnPercentage = comparable && project.budgetPaisa > 0 ? round2((totalLaborCostPaisa / project.budgetPaisa) * 100) : null;
 
     report.push({
       projectId: project._id,
       projectName: project.name,
       projectCode: project.code,
       client: project.clientId?.companyName || 'N/A',
+      department: project.departmentId?.name || '',
       billingType: project.billingType,
+      currency,
+      revenueBasis,
+      progress: project.progress || 0,
       budgetPaisa: project.budgetPaisa || 0,
-      totalLoggedHours: Math.round(totalLoggedHours * 100) / 100,
-      totalBillableHours: Math.round(totalBillableHours * 100) / 100,
+      totalLoggedHours: round2(totalLoggedHours),
+      totalBillableHours: round2(totalBillableHours),
       totalRevenuePaisa,
       totalLaborCostPaisa,
       grossProfitPaisa,
       profitMarginPercentage,
-      status: project.status
+      budgetBurnPercentage,
+      marginComparable: comparable,
+      status: project.status,
+      members: [...memberMap.values()]
+        .map((m) => ({ ...m, hours: round2(m.hours), billableHours: round2(m.billableHours) }))
+        .sort((a, b) => b.hours - a.hours),
+      monthly: monthly.map((mo) => ({ ...mo, hours: round2(mo.hours) }))
     });
   }
 
@@ -1682,55 +2099,152 @@ export const getProjectProfitabilityReport = async ({ user }) => {
 // ROW 22.7: HR TIMESHEET COMPLIANCE SERVICES
 // =========================================================================
 
+// Everyone still working, including people serving notice
+const complianceEmployeeFilter = (departmentId) => {
+  const empFilter = { isDeleted: false, status: { $in: ['Active', 'active', 'Probation', 'Notice'] } };
+  if (typeof departmentId === 'string' && mongoose.Types.ObjectId.isValid(departmentId)) {
+    empFilter.departmentId = departmentId;
+  }
+  return empFilter;
+};
+
+/**
+ * One person's week against the compliance rule. `t` is { hours, sent, unsent } for the week.
+ * Compliant = everything logged is sent (submitted/approved) and hours reach what they were available for.
+ * status: on_leave (owed nothing, logged nothing) | nothing_logged (0 h) | draft_only (some entries
+ * still draft/rejected) | under_hours (all sent, short of expected) | submitted (compliant).
+ */
+const weekCompliance = (t, expectedHours) => {
+  const hasSubmitted = t.sent > 0 && t.unsent === 0;
+  const deficitHours = Math.max(0, Math.round((expectedHours - t.hours) * 100) / 100);
+  let status = 'submitted';
+  if (expectedHours === 0 && t.hours === 0) status = 'on_leave';
+  else if (t.hours === 0) status = 'nothing_logged';
+  else if (!hasSubmitted) status = 'draft_only';
+  else if (t.hours < expectedHours) status = 'under_hours';
+  return { hasSubmitted, deficitHours, status, flagged: status !== 'submitted' && status !== 'on_leave' };
+};
+
 export const getMissingTimesheets = async ({ weekStartDate, departmentId }) => {
   const monday = getMondayOfWeek(weekStartDate);
   const sunday = new Date(monday.getTime() + 6 * 24 * 60 * 60 * 1000 + (23 * 60 + 59) * 60 * 1000 + 999);
 
-  const empFilter = { isDeleted: false, status: { $in: ['Active', 'active', 'Probation'] } };
-  if (departmentId) {
-    empFilter.departmentId = departmentId;
-  }
-
-  const activeEmployees = await Employee.find(empFilter)
+  const activeEmployees = await Employee.find(complianceEmployeeFilter(departmentId))
     .populate('departmentId', 'name')
     .populate('designationId', 'title')
     .populate('managerId', 'name email')
     .lean();
 
-  const missingList = [];
-
-  for (const emp of activeEmployees) {
-    const timesheets = await Timesheet.find({
-      employeeId: emp._id,
-      date: { $gte: monday, $lte: sunday },
-      isDeleted: false
-    }).lean();
-
-    const totalHours = timesheets.reduce((acc, t) => acc + t.hours, 0);
-    const hasSubmitted = timesheets.some((t) => t.status === 'submitted' || t.status === 'approved');
-
-    // Missing if 0 hours or not submitted or total hours < 40
-    if (totalHours === 0 || !hasSubmitted || totalHours < 40) {
-      missingList.push({
-        employeeId: emp._id,
-        name: emp.name,
-        empCode: emp.employeeCode || emp.employeeId || '-',
-        department: emp.departmentId?.name || 'Unassigned',
-        designation: emp.designationId?.title || 'Staff',
-        manager: emp.managerId?.name || 'N/A',
-        totalHoursLogged: Math.round(totalHours * 100) / 100,
-        hasSubmitted,
-        deficitHours: Math.max(0, 40 - totalHours)
-      });
+  // One aggregate for the whole week instead of one query per person
+  const totals = await Timesheet.aggregate([
+    { $match: { employeeId: { $in: activeEmployees.map((e) => e._id) }, date: { $gte: monday, $lte: sunday }, isDeleted: false } },
+    {
+      $group: {
+        _id: '$employeeId',
+        hours: { $sum: '$hours' },
+        sent: { $sum: { $cond: [{ $in: ['$status', ['submitted', 'approved']] }, 1, 0] } },
+        unsent: { $sum: { $cond: [{ $in: ['$status', ['draft', 'rejected']] }, 1, 0] } }
+      }
     }
+  ]);
+  const byEmployee = new Map(totals.map((t) => [String(t._id), t]));
+
+  // Expected hours this week: weekdays minus gazetted holidays and approved leave, at 8h a day
+  const capacityFor = await buildCapacityCalculator(monday, new Date(monday.getTime() + 4 * 86400000));
+  const expected = capacityFor ? await capacityFor(activeEmployees.map((e) => e._id)) : new Map();
+
+  const missingList = [];
+  const roster = [];
+  for (const emp of activeEmployees) {
+    const t = byEmployee.get(String(emp._id)) || { hours: 0, sent: 0, unsent: 0 };
+    const expectedHours = expected.get(String(emp._id)) ?? 40;
+    const { hasSubmitted, deficitHours, status, flagged } = weekCompliance(t, expectedHours);
+    const row = {
+      employeeId: emp._id,
+      name: emp.name,
+      empCode: emp.employeeCode || '-',
+      department: emp.departmentId?.name || 'Unassigned',
+      designation: emp.designationId?.title || 'Staff',
+      manager: emp.managerId?.name || 'N/A',
+      totalHoursLogged: Math.round(t.hours * 100) / 100,
+      expectedHours,
+      hasSubmitted,
+      unsentEntries: t.unsent,
+      deficitHours
+    };
+    roster.push({ ...row, status });
+    // Missing if anything is unsent, or the week is short of the hours they were available
+    if (flagged) missingList.push(row);
   }
 
   return {
     weekStartDate: monday,
     weekNumber: getIsoWeekString(monday),
+    totalEmployees: activeEmployees.length,
     totalMissingCount: missingList.length,
-    missingList
+    missingList,
+    roster
   };
+};
+
+/**
+ * Compliance rate for the last `weeks` weeks (current week included), using the same rule as
+ * getMissingTimesheets, plus each person's latest submission ever.
+ */
+export const getComplianceTrend = async ({ weeks = 8, departmentId } = {}) => {
+  const n = Math.min(26, Math.max(1, parseInt(weeks, 10) || 8));
+  const DAY = 86400000;
+  const thisMonday = getMondayOfWeek(new Date());
+  const firstMonday = new Date(thisMonday.getTime() - (n - 1) * 7 * DAY);
+  const lastSunday = new Date(thisMonday.getTime() + 7 * DAY - 1);
+
+  const employees = await Employee.find(complianceEmployeeFilter(departmentId)).select('_id joiningDate').lean();
+  const empIds = employees.map((e) => e._id);
+
+  const [weekly, last] = await Promise.all([
+    Timesheet.aggregate([
+      { $match: { employeeId: { $in: empIds }, date: { $gte: firstMonday, $lte: lastSunday }, isDeleted: false } },
+      {
+        $group: {
+          // Monday of the entry's week (dates are stored at UTC midnight)
+          _id: { emp: '$employeeId', week: { $subtract: ['$date', { $multiply: [{ $subtract: [{ $isoDayOfWeek: '$date' }, 1] }, DAY] }] } },
+          hours: { $sum: '$hours' },
+          sent: { $sum: { $cond: [{ $in: ['$status', ['submitted', 'approved']] }, 1, 0] } },
+          unsent: { $sum: { $cond: [{ $in: ['$status', ['draft', 'rejected']] }, 1, 0] } }
+        }
+      }
+    ]),
+    Timesheet.aggregate([
+      { $match: { employeeId: { $in: empIds }, submittedAt: { $ne: null }, isDeleted: false } },
+      { $group: { _id: '$employeeId', at: { $max: '$submittedAt' } } }
+    ])
+  ]);
+  const byKey = new Map(weekly.map((w) => [`${w._id.emp}|${normalizeToUtcMidnight(w._id.week).getTime()}`, w]));
+
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const monday = new Date(firstMonday.getTime() + i * 7 * DAY);
+    const sunday = new Date(monday.getTime() + 7 * DAY - 1);
+    // Nobody owes a week before they joined
+    const staff = employees.filter((e) => !e.joiningDate || new Date(e.joiningDate) <= sunday);
+    const capacityFor = await buildCapacityCalculator(monday, new Date(monday.getTime() + 4 * DAY));
+    const expected = capacityFor ? await capacityFor(staff.map((e) => e._id)) : new Map();
+    let missing = 0;
+    for (const e of staff) {
+      const t = byKey.get(`${e._id}|${monday.getTime()}`) || { hours: 0, sent: 0, unsent: 0 };
+      if (weekCompliance(t, expected.get(String(e._id)) ?? 40).flagged) missing++;
+    }
+    out.push({
+      weekStartDate: monday,
+      weekNumber: getIsoWeekString(monday),
+      totalEmployees: staff.length,
+      compliant: staff.length - missing,
+      missing,
+      rate: staff.length ? Math.round(((staff.length - missing) / staff.length) * 10000) / 100 : 0
+    });
+  }
+
+  return { weeks: out, lastSubmitted: Object.fromEntries(last.map((l) => [String(l._id), l.at])) };
 };
 
 export const remindMissingTimesheets = async ({ weekStartDate, employeeIds, user, ipAddress, userAgent }) => {

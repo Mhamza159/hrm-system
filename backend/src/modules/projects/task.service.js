@@ -20,6 +20,7 @@ import { Team } from '../../models/team.model.js';
 import { Timesheet } from '../../models/timesheet.model.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { isUserSuperAdmin } from '../../utils/hrApprovalGuard.js';
+import { buildAbilityForUser } from '../../middlewares/checkPermission.js';
 import { recordAuditLog } from '../../services/audit.service.js';
 import { broadcastCacheInvalidation } from '../../services/socket.service.js';
 import { recalculateProjectProgress } from './project.service.js';
@@ -77,12 +78,95 @@ const resolveEmployeeId = async (user) => {
 };
 
 // =========================================================================
+// GUARDS
+// =========================================================================
+
+// Fields a task form may set. Approval, completion, reporter, review history, actual hours
+// (rolled up from approved timesheets) and deletion change only through their own actions.
+const TASK_FIELDS = ['title', 'taskCode', 'description', 'projectId', 'assigneeIds', 'priority', 'status', 'startDate',
+  'dueDate', 'estimatedHours', 'requiresApproval', 'milestoneId', 'dependencies', 'isRecurring', 'recurrence', 'subtasks', 'reviewerId'];
+const pickTaskFields = (data = {}) =>
+  Object.fromEntries(Object.entries(data || {}).filter(([k, v]) => TASK_FIELDS.includes(k) && v !== undefined));
+const CLOSED_PROJECT = ['completed', 'archived', 'cancelled'];
+const escapeRegex = (str = '') => String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** Active teams the employee leads or belongs to (removed members excluded) */
+const activeTeamIdsOf = async (empId) => {
+  if (!empId) return [];
+  const teams = await Team.find({
+    status: 'active',
+    isDeleted: false,
+    $or: [{ leaderId: empId }, { members: { $elemMatch: { employeeId: empId, status: 'active' } } }]
+  }).select('_id').lean();
+  return teams.map((t) => t._id.toString());
+};
+
+/**
+ * 403 unless the user may act on this task under their scope.
+ * own: assignee, reporter or subtask assignee; team: that, or the project's team is theirs;
+ * department: the project is in their department (fails closed without a department).
+ */
+export const assertTaskInScope = async (task, user, scope = 'all', { projectId, view = false } = {}) => {
+  if (!user || scope === 'all' || !scope || isUserSuperAdmin(user)) return;
+  const empId = await resolveEmployeeId(user);
+  const pid = projectId || task.projectId?._id || task.projectId;
+  const isAssignee = task.assigneeIds?.some((a) => (a._id || a).toString() === empId?.toString());
+  const isReporter = (task.reporterId?._id || task.reporterId)?.toString() === user._id?.toString();
+  const isSubtaskAssignee = task.subtasks?.some((s) => (s.assigneeId?._id || s.assigneeId)?.toString() === empId?.toString());
+  const msg = {
+    own: view ? 'You do not have permission to view this task' : 'You can only act on tasks assigned to you',
+    department: view ? 'You do not have permission to view tasks outside your department' : 'You can only act on tasks within your department',
+    team: view ? 'You do not have permission to view tasks outside your team' : 'You can only act on tasks within your team'
+  };
+
+  if (scope === 'own') {
+    if (!isAssignee && !isReporter && !isSubtaskAssignee) throw new ApiError(403, msg.own);
+    return;
+  }
+  if (scope === 'department') {
+    const [project, me] = await Promise.all([
+      Project.findById(pid).select('departmentId').lean(),
+      Employee.findOne({ userId: user._id, isDeleted: false }).select('departmentId').lean()
+    ]);
+    if (!me?.departmentId || String(project?.departmentId) !== String(me.departmentId)) {
+      throw new ApiError(403, msg.department);
+    }
+    return;
+  }
+  // team
+  if (isAssignee || isReporter || isSubtaskAssignee) return;
+  const project = await Project.findById(pid).select('teamId').lean();
+  const teams = await activeTeamIdsOf(empId);
+  if (!project?.teamId || !teams.includes(project.teamId.toString())) {
+    throw new ApiError(403, msg.team);
+  }
+};
+
+const holdsTaskManage = (user) => {
+  try {
+    return buildAbilityForUser(user).can('task.manage', 'all');
+  } catch {
+    return false;
+  }
+};
+
+// =========================================================================
 // 1. CREATE TASK
 // =========================================================================
-export const createTask = async ({ taskData, user, scope = 'all', ipAddress, userAgent }) => {
+export const createTask = async ({ taskData: rawTaskData, user, scope = 'all', ipAddress, userAgent }) => {
+  const taskData = pickTaskFields(rawTaskData);
+  // A task starts open; it is completed through the workflow, not created completed
+  if (['completed', 'in_review'].includes(taskData.status)) taskData.status = 'todo';
   const project = await Project.findOne({ _id: taskData.projectId, isDeleted: false });
   if (!project) {
     throw new ApiError(404, 'Selected project does not exist or has been archived');
+  }
+  if (CLOSED_PROJECT.includes(project.status)) {
+    throw new ApiError(400, `This project is ${project.status}, so no new tasks can be added to it`);
+  }
+  if (taskData.milestoneId) {
+    const milestoneOk = await mongoose.model('Milestone').exists({ _id: taskData.milestoneId, projectId: project._id, isDeleted: { $ne: true } }).catch(() => true);
+    if (!milestoneOk) throw new ApiError(400, 'The milestone belongs to a different project');
   }
 
   // PBAC Scope Check
@@ -98,11 +182,13 @@ export const createTask = async ({ taskData, user, scope = 'all', ipAddress, use
     throw new ApiError(400, 'Due date cannot be earlier than start date');
   }
 
-  // Validate assignees
+  // Validate assignees: real people who still work here
   if (taskData.assigneeIds && taskData.assigneeIds.length > 0) {
+    taskData.assigneeIds = [...new Set(taskData.assigneeIds.map(String))];
     const existingEmployeesCount = await Employee.countDocuments({
       _id: { $in: taskData.assigneeIds },
-      isDeleted: false
+      isDeleted: false,
+      status: { $nin: ['Resigned', 'Terminated', 'Suspended'] }
     });
     if (existingEmployeesCount !== taskData.assigneeIds.length) {
       throw new ApiError(400, 'One or more assigned employees do not exist or are inactive');
@@ -201,7 +287,10 @@ export const getTasks = async ({ query = {}, user, scope = 'all' }) => {
     reporterId
   } = query;
   const filter = { isDeleted: false };
-  if (milestoneId) filter.milestoneId = milestoneId;
+  const oid = (v) => typeof v === 'string' && mongoose.Types.ObjectId.isValid(v);
+  // Every query filter goes here, so it can only narrow the scope conditions set below
+  const narrow = [];
+  if (oid(milestoneId)) narrow.push({ milestoneId });
 
   // CASL Scoping
   if (scope === 'own') {
@@ -214,14 +303,7 @@ export const getTasks = async ({ query = {}, user, scope = 'all' }) => {
     filter.$or = orConditions;
   } else if (scope === 'team') {
     const empId = await resolveEmployeeId(user);
-    let teamIds = [];
-    if (empId) {
-      const userTeams = await Team.find({
-        $or: [{ leaderId: empId }, { 'members.employeeId': empId }],
-        isDeleted: false
-      }).select('_id').lean();
-      teamIds = userTeams.map((t) => t._id);
-    }
+    const teamIds = await activeTeamIdsOf(empId);
     const teamProjects = await Project.find({ teamId: { $in: teamIds }, isDeleted: false }).select('_id').lean();
     const projectIds = teamProjects.map((p) => p._id);
 
@@ -235,18 +317,19 @@ export const getTasks = async ({ query = {}, user, scope = 'all' }) => {
     filter.$or = orConditions;
   } else if (scope === 'department') {
     const emp = await Employee.findOne({ userId: user._id, isDeleted: false }).select('departmentId');
-    if (emp?.departmentId) {
-      const deptProjects = await Project.find({ departmentId: emp.departmentId, isDeleted: false }).select('_id').lean();
-      filter.projectId = { $in: deptProjects.map((p) => p._id) };
-    }
+    // No department: nothing to see (fails closed)
+    const deptProjects = emp?.departmentId
+      ? await Project.find({ departmentId: emp.departmentId, isDeleted: false }).select('_id').lean()
+      : [];
+    filter.projectId = { $in: deptProjects.map((p) => p._id) };
   }
 
-  // Query filters
-  if (projectId) filter.projectId = projectId;
-  if (assigneeId) filter.assigneeIds = assigneeId;
-  if (reporterId) filter.reporterId = reporterId;
-  if (status) filter.status = status;
-  if (priority) filter.priority = priority;
+  // Query filters narrow the scope; a projectId outside it returns nothing
+  if (oid(projectId)) narrow.push({ projectId });
+  if (oid(assigneeId)) narrow.push({ assigneeIds: assigneeId });
+  if (oid(reporterId)) narrow.push({ reporterId });
+  if (typeof status === 'string' && status) filter.status = status;
+  if (typeof priority === 'string' && priority) filter.priority = priority;
 
   if (overdue === true || overdue === 'true') {
     filter.dueDate = { $lt: new Date() };
@@ -263,16 +346,17 @@ export const getTasks = async ({ query = {}, user, scope = 'all' }) => {
     if (startDateTo) filter.startDate.$lte = new Date(startDateTo);
   }
 
-  if (search) {
-    filter.$and = filter.$and || [];
-    filter.$and.push({
+  if (typeof search === 'string' && search.trim()) {
+    const safe = escapeRegex(search.trim());
+    narrow.push({
       $or: [
-        { title: { $regex: search, $options: 'i' } },
-        { taskCode: { $regex: search, $options: 'i' } },
-        { description: { $regex: search, $options: 'i' } }
+        { title: { $regex: safe, $options: 'i' } },
+        { taskCode: { $regex: safe, $options: 'i' } },
+        { description: { $regex: safe, $options: 'i' } }
       ]
     });
   }
+  if (narrow.length) filter.$and = [...(filter.$and || []), ...narrow];
 
   const parsedLimit = Math.min(100, Math.max(1, parseInt(limit, 10)));
   const parsedPage = Math.max(1, parseInt(page, 10));
@@ -341,39 +425,8 @@ export const getTaskById = async (id, { user, scope = 'all' } = {}) => {
     throw new ApiError(404, 'Task not found or has been deleted');
   }
 
-  // CASL / PBAC Record-Level Authorization
-  if (user && scope !== 'all' && !user.roles?.includes('Super Admin')) {
-    if (scope === 'own') {
-      const empId = await resolveEmployeeId(user);
-      const isAssignee = task.assigneeIds?.some((a) => (a._id || a).toString() === empId?.toString());
-      const isReporter = (task.reporterId?._id || task.reporterId)?.toString() === user._id?.toString();
-      const isSubtaskAssignee = task.subtasks?.some((s) => (s.assigneeId?._id || s.assigneeId)?.toString() === empId?.toString());
-      if (!isAssignee && !isReporter && !isSubtaskAssignee) {
-        throw new ApiError(403, 'You do not have permission to view this task');
-      }
-    } else if (scope === 'department') {
-      const emp = await Employee.findOne({ userId: user._id, isDeleted: false }).select('departmentId').lean();
-      const taskDeptId = task.projectId?.departmentId?._id || task.projectId?.departmentId;
-      if (emp?.departmentId && taskDeptId && emp.departmentId.toString() !== taskDeptId.toString()) {
-        throw new ApiError(403, 'You do not have permission to view tasks outside your department');
-      }
-    } else if (scope === 'team') {
-      const empId = await resolveEmployeeId(user);
-      let userTeamIds = [];
-      if (empId) {
-        const teams = await Team.find({
-          $or: [{ leaderId: empId }, { 'members.employeeId': empId }],
-          isDeleted: false
-        }).select('_id').lean();
-        userTeamIds = teams.map((t) => t._id.toString());
-      }
-      const taskTeamId = task.projectId?.teamId?.toString();
-      const isAssignee = task.assigneeIds?.some((a) => (a._id || a).toString() === empId?.toString());
-      if (!isAssignee && (!taskTeamId || !userTeamIds.includes(taskTeamId))) {
-        throw new ApiError(403, 'You do not have permission to view tasks outside your team');
-      }
-    }
-  }
+  // Record-level authorization (fails closed: a department grant without a department sees nothing)
+  await assertTaskInScope(task, user, scope, { view: true });
 
   // Populate Timesheet logs summary logged against this task
   const timesheetEntries = await Timesheet.find({ taskId: task._id, isDeleted: { $ne: true } })
@@ -395,51 +448,37 @@ export const getTaskById = async (id, { user, scope = 'all' } = {}) => {
 // =========================================================================
 // 4. UPDATE TASK
 // =========================================================================
-export const updateTask = async ({ id, updateData, user, scope = 'all', ipAddress, userAgent }) => {
+export const updateTask = async ({ id, updateData: rawUpdate, user, scope = 'all', ipAddress, userAgent }) => {
+  const updateData = pickTaskFields(rawUpdate);
   const task = await Task.findOne({ _id: id, isDeleted: false });
   if (!task) throw new ApiError(404, 'Task not found');
 
   const previousStatus = task.status;
+  const previousProjectId = String(task.projectId);
+  const previousMilestoneId = task.milestoneId ? String(task.milestoneId) : null;
 
-  // CASL / PBAC Record-Level Authorization
-  if (user && scope !== 'all' && !user.roles?.includes('Super Admin')) {
-    if (scope === 'own') {
-      const empId = await resolveEmployeeId(user);
-      const isAssignee = task.assigneeIds?.some((a) => (a._id || a).toString() === empId?.toString());
-      const isReporter = (task.reporterId?._id || task.reporterId)?.toString() === user._id?.toString();
-      if (!isAssignee && !isReporter) {
-        throw new ApiError(403, 'You do not have permission to modify this task');
-      }
-
-      // If actor is an assignee but not reporter, only permit status updates
-      const allowedKeys = ['status'];
-      const attemptedKeys = Object.keys(updateData);
-      const unauthorizedKeys = attemptedKeys.filter((k) => !allowedKeys.includes(k));
-      if (unauthorizedKeys.length > 0 && !isReporter) {
-        throw new ApiError(403, `Assignees can only update task status, not [${unauthorizedKeys.join(', ')}]`);
-      }
-    } else if (scope === 'department') {
-      const project = await Project.findById(task.projectId).select('departmentId').lean();
-      const actorEmp = await Employee.findOne({ userId: user._id, isDeleted: false }).select('departmentId').lean();
-      if (!actorEmp?.departmentId || String(project?.departmentId) !== String(actorEmp.departmentId)) {
-        throw new ApiError(403, 'You can only modify tasks within your department');
-      }
-    } else if (scope === 'team') {
-      const empId = await resolveEmployeeId(user);
-      let userTeamIds = [];
-      if (empId) {
-        const teams = await Team.find({
-          $or: [{ leaderId: empId }, { 'members.employeeId': empId }],
-          isDeleted: false
-        }).select('_id').lean();
-        userTeamIds = teams.map((t) => t._id.toString());
-      }
-      const project = await Project.findById(task.projectId).select('teamId').lean();
-      const isAssignee = task.assigneeIds?.some((a) => (a._id || a).toString() === empId?.toString());
-      if (!isAssignee && (!project?.teamId || !userTeamIds.includes(project.teamId.toString()))) {
-        throw new ApiError(403, 'You can only modify tasks within your team');
-      }
+  await assertTaskInScope(task, user, scope);
+  if (user && scope === 'own' && !isUserSuperAdmin(user)) {
+    // An assignee who did not create the task may only move its status
+    const isReporter = (task.reporterId?._id || task.reporterId)?.toString() === user._id?.toString();
+    const unauthorizedKeys = Object.keys(updateData).filter((k) => k !== 'status');
+    if (unauthorizedKeys.length > 0 && !isReporter) {
+      throw new ApiError(403, `Assignees can only update task status, not [${unauthorizedKeys.join(', ')}]`);
     }
+  }
+
+  // Moving to another project: the new one must be open and inside the same scope
+  if (updateData.projectId && String(updateData.projectId) !== previousProjectId) {
+    const target = await Project.findOne({ _id: updateData.projectId, isDeleted: false }).select('status').lean();
+    if (!target) throw new ApiError(404, 'Selected project does not exist');
+    if (CLOSED_PROJECT.includes(target.status)) throw new ApiError(400, `Tasks cannot be moved into a ${target.status} project`);
+    await assertTaskInScope(task, user, scope, { projectId: updateData.projectId });
+    if (updateData.milestoneId === undefined && task.milestoneId) updateData.milestoneId = null; // old milestone stays behind
+  }
+  if (updateData.milestoneId) {
+    const pid = updateData.projectId || previousProjectId;
+    const milestoneOk = await mongoose.model('Milestone').exists({ _id: updateData.milestoneId, projectId: pid, isDeleted: { $ne: true } }).catch(() => true);
+    if (!milestoneOk) throw new ApiError(400, 'The milestone belongs to a different project');
   }
 
   const finalStartDate = updateData.startDate ? new Date(updateData.startDate) : task.startDate;
@@ -474,8 +513,8 @@ export const updateTask = async ({ id, updateData, user, scope = 'all', ipAddres
     await validateNoCircularDependency({ taskId: id, dependencyTaskIds: depIds });
   }
 
-  // Predecessor completion guard on status completion
-  if (updateData.status === 'completed' && previousStatus !== 'completed') {
+  // Predecessor guard: work cannot be called done, or sent for review, while it is blocked
+  if (['completed', 'in_review'].includes(updateData.status) && updateData.status !== previousStatus) {
     await validatePredecessorsCompleted(task);
   }
 
@@ -491,11 +530,20 @@ export const updateTask = async ({ id, updateData, user, scope = 'all', ipAddres
   Object.assign(task, updateData);
   if (updateData.taskCode) task.taskCode = updateData.taskCode.toUpperCase();
   task.progress = computeTaskProgress(task);
+  // Completion date follows the status, so cycle time and on-time figures are real
+  if (task.status === 'completed' && previousStatus !== 'completed') task.completedAt = new Date();
+  if (task.status !== 'completed') task.completedAt = null;
 
   await task.save();
 
   if (task.milestoneId) {
     await recalculateMilestoneProgress(task.milestoneId);
+  }
+  if (previousMilestoneId && previousMilestoneId !== String(task.milestoneId || '')) {
+    await recalculateMilestoneProgress(previousMilestoneId);
+  }
+  if (previousProjectId !== String(task.projectId)) {
+    await recalculateProjectProgress(previousProjectId).catch(() => {});
   }
 
   const statusChanged = updateData.status && updateData.status !== previousStatus;
@@ -539,9 +587,10 @@ export const updateTask = async ({ id, updateData, user, scope = 'all', ipAddres
 // =========================================================================
 // 5. TOGGLE SUBTASK COMPLETION
 // =========================================================================
-export const toggleSubtask = async ({ id, subtaskId, isCompleted, user, ipAddress, userAgent }) => {
+export const toggleSubtask = async ({ id, subtaskId, isCompleted, user, scope = 'all', ipAddress, userAgent }) => {
   const task = await Task.findOne({ _id: id, isDeleted: false });
   if (!task) throw new ApiError(404, 'Task not found');
+  await assertTaskInScope(task, user, scope);
 
   const subtask = task.subtasks.id(subtaskId);
   if (!subtask) throw new ApiError(404, 'Subtask not found in checklist');
@@ -563,15 +612,18 @@ export const toggleSubtask = async ({ id, subtaskId, isCompleted, user, ipAddres
 
   task.progress = computeTaskProgress(task);
 
-  // Auto-transition task if all subtasks complete
-  if (allSubtasksDone && task.subtasks.length > 0 && task.status !== 'completed') {
+  // Auto-transition task if all subtasks complete, unless an unfinished predecessor still blocks it
+  const unblocked = await validatePredecessorsCompleted(task).then(() => true, () => false);
+  if (allSubtasksDone && task.subtasks.length > 0 && task.status !== 'completed' && unblocked) {
     if (task.requiresApproval) {
       task.status = 'in_review';
     } else {
       task.status = 'completed';
+      task.completedAt = new Date();
     }
     task.progress = 100;
   }
+  if (task.status !== 'completed') task.completedAt = null;
 
   await task.save();
 
@@ -601,9 +653,10 @@ export const toggleSubtask = async ({ id, subtaskId, isCompleted, user, ipAddres
 // =========================================================================
 // 6. MANAGE SUBTASKS (REPLACE / BULK UPDATE)
 // =========================================================================
-export const manageSubtasks = async ({ id, subtasks, user, ipAddress, userAgent }) => {
+export const manageSubtasks = async ({ id, subtasks, user, scope = 'all', ipAddress, userAgent }) => {
   const task = await Task.findOne({ _id: id, isDeleted: false });
   if (!task) throw new ApiError(404, 'Task not found');
+  await assertTaskInScope(task, user, scope);
 
   if (task.dueDate) {
     const parentDue = new Date(task.dueDate);
@@ -648,10 +701,15 @@ export const manageSubtasks = async ({ id, subtasks, user, ipAddress, userAgent 
 // =========================================================================
 // 7. SUBMIT TASK FOR REVIEW
 // =========================================================================
-export const submitTaskForReview = async ({ id, notes, user, ipAddress, userAgent }) => {
+export const submitTaskForReview = async ({ id, notes, user, scope = 'all', ipAddress, userAgent }) => {
   const task = await Task.findOne({ _id: id, isDeleted: false }).populate('projectId');
   if (!task) throw new ApiError(404, 'Task not found');
+  await assertTaskInScope(task, user, scope);
+  if (['completed', 'cancelled', 'in_review'].includes(task.status)) {
+    throw new ApiError(400, `This task is already ${task.status.replace('_', ' ')}`);
+  }
 
+  await validatePredecessorsCompleted(task);
   const previousStatus = task.status;
   task.status = 'in_review';
   task.submittedBy = user._id;
@@ -699,9 +757,16 @@ export const submitTaskForReview = async ({ id, notes, user, ipAddress, userAgen
 // =========================================================================
 // 8. DECIDE TASK REVIEW (APPROVE, REQUEST CHANGES, REJECT)
 // =========================================================================
-export const decideTaskReview = async ({ id, decision, notes, user, ipAddress, userAgent }) => {
+export const decideTaskReview = async ({ id, decision, notes, user, scope = 'all', ipAddress, userAgent }) => {
   const task = await Task.findOne({ _id: id, isDeleted: false }).populate('projectId');
   if (!task) throw new ApiError(404, 'Task not found');
+  // Approve and reject need a submission; asking for changes can also reopen a completed task
+  const decidable = decision === 'changes_requested' ? ['in_review', 'completed'] : ['in_review'];
+  if (!decidable.includes(task.status)) {
+    throw new ApiError(400, decision === 'changes_requested'
+      ? 'Changes can only be requested on a task in review or one that is completed'
+      : 'Only a task waiting for review can be approved or rejected');
+  }
 
   const previousStatus = task.status;
   // roles arrive populated ({ name }) from authenticate, so a plain includes('Super Admin') never matched
@@ -721,15 +786,15 @@ export const decideTaskReview = async ({ id, decision, notes, user, ipAddress, u
     task.reviewerId.toString() === user._id.toString() ||
     (actorEmployee && task.reviewerId.toString() === actorEmployee._id.toString())
   );
-  const hasTaskManage = user?.permissions?.includes('task.manage') || user?.roles?.some((r) =>
-    typeof r === 'string'
-      ? ['Super Admin', 'Admin', 'Project Manager', 'HR Manager'].includes(r)
-      : ['Super Admin', 'Admin', 'Project Manager', 'HR Manager'].includes(r?.name)
-  );
+  // The permission itself, not a role name; and only inside the holder's scope
+  let hasTaskManage = holdsTaskManage(user);
+  if (hasTaskManage && scope && scope !== 'all') {
+    hasTaskManage = await assertTaskInScope(task, user, scope).then(() => true, () => false);
+  }
 
   let isTeamLeader = false;
   if (actorEmployee && task.projectId?.teamId) {
-    isTeamLeader = !!(await Team.exists({ _id: task.projectId.teamId, leaderId: actorEmployee._id, isDeleted: false }));
+    isTeamLeader = !!(await Team.exists({ _id: task.projectId.teamId, leaderId: actorEmployee._id, status: 'active', isDeleted: false }));
   }
 
   const isAuthorizedReviewer = isSuperAdmin || hasTaskManage || isProjectManager || isDesignatedReviewer || isTeamLeader;
@@ -748,7 +813,8 @@ export const decideTaskReview = async ({ id, decision, notes, user, ipAddress, u
         const uncompletedPreds = await Task.find({
           _id: { $in: finishToStartPredIds },
           isDeleted: false,
-          status: { $ne: 'completed' }
+          // A cancelled predecessor will never complete, so it no longer blocks
+          status: { $nin: ['completed', 'cancelled'] }
         }).select('taskCode title status');
 
         if (uncompletedPreds.length > 0) {
@@ -838,12 +904,17 @@ export const approveTask = async ({ id, approved, notes, user, ipAddress, userAg
 // =========================================================================
 // 9. DELETE TASK (SOFT-DELETE)
 // =========================================================================
-export const deleteTask = async ({ id, user, ipAddress, userAgent }) => {
+export const deleteTask = async ({ id, user, scope = 'all', ipAddress, userAgent }) => {
   const task = await Task.findOne({ _id: id, isDeleted: false });
   if (!task) throw new ApiError(404, 'Task not found');
+  await assertTaskInScope(task, user, scope);
 
   task.isDeleted = true;
   await task.save();
+
+  // Successors no longer wait on a task that is gone; its unsent time is voided
+  await Task.updateMany({ 'dependencies.taskId': task._id }, { $pull: { dependencies: { taskId: task._id } } });
+  await Timesheet.updateMany({ taskId: task._id, isDeleted: false, status: { $in: ['draft', 'rejected'] } }, { $set: { isDeleted: true } });
 
   if (task.milestoneId) {
     await recalculateMilestoneProgress(task.milestoneId);

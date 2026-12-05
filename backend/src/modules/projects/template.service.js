@@ -18,8 +18,23 @@ import { Team } from '../../models/team.model.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { recordAuditLog } from '../../services/audit.service.js';
 import { broadcastCacheInvalidation } from '../../services/socket.service.js';
-import { generateProjectCode } from './project.service.js';
+import { Employee } from '../../models/employee.model.js';
+import { generateProjectCode, recalculateProjectProgress, assertProjectInScope } from './project.service.js';
 import { generateTaskCode } from './task.service.js';
+import { isUserSuperAdmin } from '../../utils/hrApprovalGuard.js';
+
+const escapeRegex = (str = '') => String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// Fields a template form may set; its author, usage count and deletion are not among them
+const TEMPLATE_FIELDS = ['name', 'code', 'description', 'type', 'category', 'scope', 'departmentId', 'teamId', 'projectData', 'taskData', 'tags', 'isActive'];
+
+/** The viewer's department and active teams, for template visibility and instantiation */
+const viewerContext = async (user) => {
+  const me = await Employee.findOne({ userId: user?._id, isDeleted: false }).select('_id departmentId').lean();
+  const teams = me
+    ? await Team.find({ status: 'active', isDeleted: false, $or: [{ leaderId: me._id }, { members: { $elemMatch: { employeeId: me._id, status: 'active' } } }] }).select('_id').lean()
+    : [];
+  return { me, departmentId: me?.departmentId || null, teamIds: teams.map((t) => t._id) };
+};
 
 // =========================================================================
 // CODE GENERATOR HELPER
@@ -80,8 +95,21 @@ export const createTemplate = async ({ templateData, user, ipAddress, userAgent 
   return template;
 };
 
-export const getTemplates = async ({ query = {}, user }) => {
+export const getTemplates = async ({ query = {}, user, scope = 'all' }) => {
   const filter = { isDeleted: false };
+  // Department and team templates are for that department or team (and their author)
+  if (scope !== 'all' && !isUserSuperAdmin(user)) {
+    const ctx = await viewerContext(user);
+    filter.$and = [{
+      $or: [
+        { scope: { $in: ['global', null] } },
+        { scope: { $exists: false } },
+        ...(ctx.departmentId ? [{ scope: 'department', departmentId: ctx.departmentId }] : []),
+        ...(ctx.teamIds.length ? [{ scope: 'team', teamId: { $in: ctx.teamIds } }] : []),
+        { createdById: user._id }
+      ]
+    }];
+  }
 
   if (query.type) {
     filter.type = query.type;
@@ -95,8 +123,8 @@ export const getTemplates = async ({ query = {}, user }) => {
   if (query.isActive !== undefined) {
     filter.isActive = query.isActive === 'true' || query.isActive === true;
   }
-  if (query.search) {
-    const searchRegex = new RegExp(query.search.trim(), 'i');
+  if (typeof query.search === 'string' && query.search.trim()) {
+    const searchRegex = new RegExp(escapeRegex(query.search.trim()), 'i');
     filter.$or = [
       { name: searchRegex },
       { code: searchRegex },
@@ -131,7 +159,8 @@ export const getTemplateById = async ({ id, user }) => {
   return template;
 };
 
-export const updateTemplate = async ({ id, updateData, user, ipAddress, userAgent }) => {
+export const updateTemplate = async ({ id, updateData: rawUpdate, user, ipAddress, userAgent }) => {
+  const updateData = Object.fromEntries(Object.entries(rawUpdate || {}).filter(([k, v]) => TEMPLATE_FIELDS.includes(k) && v !== undefined));
   if (!mongoose.isValidObjectId(id)) {
     throw new ApiError(400, 'Invalid template ID format');
   }
@@ -219,9 +248,23 @@ export const instantiateProjectFromTemplate = async ({
   templateId,
   projectInput,
   user,
+  scope = 'all',
   ipAddress,
   userAgent
 }) => {
+  // A department grant creates projects in its own department, with its own teams
+  if (scope === 'department' && !isUserSuperAdmin(user)) {
+    const { departmentId } = await viewerContext(user);
+    if (!departmentId || String(departmentId) !== String(projectInput.departmentId)) {
+      throw new ApiError(403, 'You can only create projects within your own department');
+    }
+    if (projectInput.teamId) {
+      const team = await Team.findOne({ _id: projectInput.teamId, isDeleted: false }).select('departmentId').lean();
+      if (!team || String(team.departmentId) !== String(departmentId)) throw new ApiError(403, 'Cannot assign a team from another department');
+    }
+  } else if (scope === 'own' || scope === 'team') {
+    throw new ApiError(403, 'You do not have permission to create projects');
+  }
   if (!mongoose.isValidObjectId(templateId)) {
     throw new ApiError(400, 'Invalid template ID format');
   }
@@ -277,11 +320,13 @@ export const instantiateProjectFromTemplate = async ({
     members: []
   });
 
-  // 2. Instantiate Milestones
+  // 2-3. Milestones and tasks. A failure part-way removes everything created for this project,
+  // so a half-built project is never left behind.
   const milestoneMap = new Map(); // milestoneName -> createdMilestone
   const templateMilestones = template.projectData?.milestones || [];
   const createdMilestones = [];
-
+  const createdTasks = [];
+  try {
   for (let i = 0; i < templateMilestones.length; i++) {
     const tm = templateMilestones[i];
     const msDueDate = new Date(startDate.getTime() + (tm.dayOffset || 0) * 86400000);
@@ -304,12 +349,11 @@ export const instantiateProjectFromTemplate = async ({
 
   // 3. Instantiate Tasks
   const templateTasks = template.projectData?.tasks || [];
-  const createdTasks = [];
 
   for (const tt of templateTasks) {
     const taskStartDate = new Date(startDate.getTime() + (tt.dayOffset || 0) * 86400000);
     const taskDueDate = new Date(taskStartDate.getTime() + (tt.durationDays || 7) * 86400000);
-    const taskCode = await generateTaskCode(project._id);
+    const taskCode = await generateTaskCode(project);
 
     let milestoneId = null;
     if (tt.milestoneName) {
@@ -318,8 +362,8 @@ export const instantiateProjectFromTemplate = async ({
 
     const subtasks = (tt.subtasks || []).map((st) => ({
       title: st.title,
-      description: st.description || '',
-      completed: false
+      isCompleted: false,
+      dueDate: taskDueDate
     }));
 
     const task = await Task.create({
@@ -327,7 +371,6 @@ export const instantiateProjectFromTemplate = async ({
       taskCode,
       description: tt.description || '',
       projectId: project._id,
-      teamId: project.teamId,
       reporterId: user._id || project.managerId,
       priority: tt.priority || 'medium',
       status: 'todo',
@@ -336,14 +379,24 @@ export const instantiateProjectFromTemplate = async ({
       estimatedHours: tt.estimatedHours || 0,
       milestoneId,
       subtasks,
-      assignees: []
+      assigneeIds: []
     });
 
     createdTasks.push(task);
   }
+  } catch (err) {
+    await Promise.all([
+      Task.deleteMany({ projectId: project._id }),
+      Milestone.deleteMany({ projectId: project._id }),
+      Project.deleteOne({ _id: project._id })
+    ]).catch(() => {});
+    throw err;
+  }
+  await recalculateProjectProgress(project._id).catch(() => {});
 
   // 4. Increment usage counter
   template.usageCount += 1;
+  template.lastUsedAt = new Date();
   await template.save();
 
   await recordAuditLog({
@@ -382,6 +435,7 @@ export const instantiateTaskFromTemplate = async ({
   templateId,
   taskInput,
   user,
+  scope = 'all',
   ipAddress,
   userAgent
 }) => {
@@ -398,23 +452,28 @@ export const instantiateTaskFromTemplate = async ({
   if (!project) {
     throw new ApiError(404, 'Selected project does not exist or has been deleted');
   }
+  await assertProjectInScope(project, user, scope);
+  if (['completed', 'archived', 'cancelled'].includes(project.status)) {
+    throw new ApiError(400, `This project is ${project.status}, so no new tasks can be added to it`);
+  }
+  if (taskInput.milestoneId) {
+    const ok = await Milestone.exists({ _id: taskInput.milestoneId, projectId: project._id, isDeleted: false });
+    if (!ok) throw new ApiError(400, 'The milestone belongs to a different project');
+  }
+  const requestedAssignees = [...new Set((taskInput.assigneeIds || taskInput.assignees || []).map(String))];
+  if (requestedAssignees.length) {
+    const found = await Employee.countDocuments({ _id: { $in: requestedAssignees }, isDeleted: false, status: { $nin: ['Resigned', 'Terminated', 'Suspended'] } });
+    if (found !== requestedAssignees.length) throw new ApiError(400, 'One or more assigned employees do not exist or are inactive');
+  }
 
   const taskTitle = taskInput.title ? taskInput.title.trim() : template.name;
-  const taskCode = await generateTaskCode(project._id);
+  const taskCode = await generateTaskCode(project);
 
   let subtasks = [];
   if (template.taskData?.subtasks && template.taskData.subtasks.length > 0) {
-    subtasks = template.taskData.subtasks.map((st) => ({
-      title: st.title,
-      description: st.description || '',
-      completed: false
-    }));
+    subtasks = template.taskData.subtasks.map((st) => ({ title: st.title, isCompleted: false }));
   } else if (template.taskData?.checklist && template.taskData.checklist.length > 0) {
-    subtasks = template.taskData.checklist.map((item) => ({
-      title: item,
-      description: '',
-      completed: false
-    }));
+    subtasks = template.taskData.checklist.map((item) => ({ title: item, isCompleted: false }));
   }
 
   const startDate = taskInput.startDate ? new Date(taskInput.startDate) : new Date();
@@ -427,7 +486,6 @@ export const instantiateTaskFromTemplate = async ({
     taskCode,
     description: template.description || '',
     projectId: project._id,
-    teamId: taskInput.teamId || project.teamId,
     reporterId: user._id || project.managerId,
     milestoneId: taskInput.milestoneId || null,
     priority: taskInput.priority || template.taskData?.priority || 'medium',
@@ -435,11 +493,13 @@ export const instantiateTaskFromTemplate = async ({
     startDate,
     dueDate,
     estimatedHours: template.taskData?.estimatedHours || 0,
-    assignees: taskInput.assignees || [],
+    assigneeIds: requestedAssignees,
     subtasks
   });
+  await recalculateProjectProgress(project._id).catch(() => {});
 
   template.usageCount += 1;
+  template.lastUsedAt = new Date();
   await template.save();
 
   await recordAuditLog({

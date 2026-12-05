@@ -44,6 +44,7 @@ export const createTaskSchema = z.object({
     estimatedHours: z.number().min(0).optional().default(0),
     requiresApproval: z.boolean().optional().default(false),
     milestoneId: objectIdSchema.nullable().optional(),
+    reviewerId: objectIdSchema.nullable().optional(),
     dependencies: z
       .array(
         z.object({
@@ -89,6 +90,7 @@ export const updateTaskSchema = z.object({
     description: z.string().trim().max(5000).optional(),
     projectId: objectIdSchema.optional(),
     milestoneId: objectIdSchema.nullable().optional(),
+    reviewerId: objectIdSchema.nullable().optional(),
     dependencies: z
       .array(
         z.object({

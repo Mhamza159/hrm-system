@@ -190,5 +190,22 @@ await recruitment.submitReferral(
   { _id: empP.user._id, employeeId: empP.emp._id }
 );
 
+// Projects e2e: Asma leads the Field Squad on a Field Ops project, Adeel works on it; an
+// Engineering project nobody in Field Ops may see
+const { Client } = await import(B('src/models/client.model.js'));
+const { Team } = await import(B('src/models/team.model.js'));
+const { Project } = await import(B('src/models/project.model.js'));
+const { Task } = await import(B('src/models/task.model.js'));
+const acme = await Client.create({ name: 'Kashif', companyName: 'Acme PK', email: 'acme@e2e.test', currency: 'PKR' });
+const squad = await Team.create({ name: 'Field Squad', code: 'FSQ', departmentId: fieldOps._id, leaderId: aMgr.emp._id,
+  members: [{ employeeId: aMgr.emp._id, role: 'Lead' }, { employeeId: aEmp.emp._id }] });
+const routePlanner = await Project.create({ name: 'Route Planner', code: 'PRJ-E2E-1', clientId: acme._id, departmentId: fieldOps._id,
+  teamId: squad._id, managerId: aMgr.user._id, status: 'active', budgetPaisa: 50000000, hourlyBillingRatePaisa: 500000,
+  members: [{ employeeId: aEmp.emp._id }] });
+await Project.create({ name: 'HR Portal', code: 'PRJ-E2E-2', clientId: acme._id, departmentId: engineering._id,
+  managerId: hr.user._id, status: 'active', budgetPaisa: 90000000 });
+await Task.create({ title: 'Map delivery zones', taskCode: 'PRJ-E2E-1-T01', projectId: routePlanner._id, reporterId: aMgr.user._id,
+  status: 'todo', priority: 'high', assigneeIds: [aEmp.emp._id], subtasks: [{ title: 'Collect zone list' }] });
+
 await mongoose.disconnect();
 await import(B('src/server.js'));

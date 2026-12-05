@@ -9,6 +9,9 @@
 
 import { baseApi } from '../../lib/baseApi.js';
 
+const asObjectUrl = async (response) =>
+  response.ok ? URL.createObjectURL(await response.blob()) : response.json().catch(() => ({ message: 'Could not open the file.' }));
+
 export const attachmentsApi = baseApi.injectEndpoints({
   endpoints: (builder) => ({
     getAttachments: builder.query({
@@ -23,6 +26,12 @@ export const attachmentsApi = baseApi.injectEndpoints({
               { type: 'Attachments', id: 'LIST' }
             ]
           : [{ type: 'Attachments', id: 'LIST' }]
+    }),
+
+    // Files are private: fetched with the session and handed out as a short-lived blob URL
+    getAttachmentFileUrl: builder.query({
+      query: (id) => ({ url: `/attachments/${id}/file`, responseHandler: asObjectUrl }),
+      keepUnusedDataFor: 0
     }),
 
     getAttachmentById: builder.query({
@@ -67,6 +76,7 @@ export const attachmentsApi = baseApi.injectEndpoints({
 export const {
   useGetAttachmentsQuery,
   useGetAttachmentByIdQuery,
+  useLazyGetAttachmentFileUrlQuery,
   useUploadAttachmentMutation,
   useUploadNewVersionMutation,
   useDeleteAttachmentMutation

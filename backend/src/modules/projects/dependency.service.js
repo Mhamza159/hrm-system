@@ -91,7 +91,8 @@ export const validatePredecessorsCompleted = async (taskDoc) => {
 
   const incompletePredecessors = await Task.find({
     _id: { $in: predecessorIds },
-    status: { $ne: 'completed' },
+    // A cancelled predecessor will never complete, so it no longer blocks
+    status: { $nin: ['completed', 'cancelled'] },
     isDeleted: false
   }).select('title taskCode status');
 
@@ -101,7 +102,7 @@ export const validatePredecessorsCompleted = async (taskDoc) => {
       .join(', ');
     throw new ApiError(
       400,
-      `Cannot complete task: Required predecessor dependencies have not been completed yet: ${list}.`
+      `Required predecessor dependencies have not been completed yet: ${list}. Complete or cancel them before marking this task done or sending it for review.`
     );
   }
 };

@@ -71,6 +71,8 @@ commentRouter.delete(
 commentRouter.post(
   '/:id/reaction',
   authenticate,
+  // Reacting is a lightweight comment: same permission as writing one
+  checkPermission('comment.create'),
   validate(toggleReactionSchema),
   commentController.toggleReaction
 );

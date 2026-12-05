@@ -89,6 +89,7 @@ export const toggleSubtask = asyncHandler(async (req, res) => {
     subtaskId: req.params.subtaskId,
     isCompleted: req.body?.isCompleted,
     user: req.user,
+    scope: req.permissionScope || 'all',
     ipAddress: req.ip,
     userAgent: req.get('user-agent')
   });
@@ -106,6 +107,7 @@ export const manageSubtasks = asyncHandler(async (req, res) => {
     id: req.params.id,
     subtasks: req.body.subtasks,
     user: req.user,
+    scope: req.permissionScope || 'all',
     ipAddress: req.ip,
     userAgent: req.get('user-agent')
   });
@@ -123,6 +125,7 @@ export const submitTaskForReview = asyncHandler(async (req, res) => {
     id: req.params.id,
     notes: req.body?.notes,
     user: req.user,
+    scope: req.permissionScope || 'all',
     ipAddress: req.ip,
     userAgent: req.get('user-agent')
   });
@@ -159,6 +162,7 @@ export const decideTaskReview = asyncHandler(async (req, res) => {
     decision: req.body.decision,
     notes: req.body.notes,
     user: req.user,
+    scope: req.permissionScope || 'all',
     ipAddress: req.ip,
     userAgent: req.get('user-agent')
   });
@@ -182,6 +186,7 @@ export const deleteTask = asyncHandler(async (req, res) => {
   const result = await taskService.deleteTask({
     id: req.params.id,
     user: req.user,
+    scope: req.permissionScope || 'all',
     ipAddress: req.ip,
     userAgent: req.get('user-agent')
   });

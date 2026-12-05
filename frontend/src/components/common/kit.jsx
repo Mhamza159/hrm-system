@@ -120,7 +120,11 @@ export function Dialog(props) {
   return <AnimatePresence>{props.open && <DialogPanel {...props} />}</AnimatePresence>;
 }
 
-function DialogPanel({ onClose, title, subtitle, icon: Icon, width = 'max-w-lg', footer, children, busy }) {
+/**
+ * `height`: a fixed panel height (e.g. 'h-[85vh]') for tabbed dialogs, so switching tabs never
+ * resizes the panel; the body scrolls instead.
+ */
+function DialogPanel({ onClose, title, subtitle, icon: Icon, width = 'max-w-lg', height, footer, children, busy }) {
   const panel = useRef(null);
   const reduce = useReducedMotion();
   // Latest handlers in a ref: parents pass a new onClose every render, and re-running the effect
@@ -161,7 +165,7 @@ function DialogPanel({ onClose, title, subtitle, icon: Icon, width = 'max-w-lg',
           animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={{ opacity: 0, y: reduce ? 0 : motionTokens.distance.sm, scale: reduce ? 1 : motionTokens.scale.subtle }}
           transition={reduce ? { duration: motionTokens.duration.fast } : springs.snappy}
-          className={cn('flex max-h-[92vh] w-full flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl outline-none dark:border-[#1A3125] dark:bg-[#111D17]', width)}
+          className={cn('flex max-h-[92vh] w-full flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl outline-none dark:border-[#1A3125] dark:bg-[#111D17]', width, height)}
         >
           <header className="flex shrink-0 items-start gap-3 border-b border-slate-100 px-5 py-4 dark:border-[#1A3125]">
             {Icon && (

@@ -1,289 +1,141 @@
 /**
  * @file TaskGanttView.jsx
- * @description Interactive Timeline Gantt Chart View for Tasks and Milestones.
- * 
- * SPECIFICATION:
- * - Module: M22 Project & Team Management (Phase 42 Plan 42-09)
- * - Zero Dependencies: Native CSS Grid / Flexbox calculations (Ponytail ladder)
- * - Features: Horizontal timeline, completion gradient fills, today indicator, hover cards.
+ * @description Month timeline of tasks: one bar per task from start to due date, coloured by
+ * status, with checklist progress inside the bar and a today line. Tasks without dates are
+ * listed under the chart instead of being drawn with guessed dates.
  */
 
 import React, { useState } from 'react';
-import {
-  ChevronLeft,
-  ChevronRight,
-  GanttChart,
-  Calendar,
-  Clock,
-  AlertCircle,
-  Users
-} from 'lucide-react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { btn, cardCls } from '../../../components/common/kit.jsx';
+import { TASK_STATUS } from './projectParts.jsx';
+import { STATUS_DOT, checklist, isOverdue } from './tasksParts.jsx';
 
-export const TaskGanttView = ({
-  tasks = [],
-  onSelectTask
-}) => {
-  const [currentDate, setCurrentDate] = useState(new Date());
+// Task dates are stored as dates: read the calendar day in UTC, place it on a local-midnight grid
+const dayOf = (v) => {
+  const d = new Date(v);
+  return new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+};
 
-  const year = currentDate.getFullYear();
-  const month = currentDate.getMonth();
+export const TaskGanttView = ({ tasks = [], onSelectTask }) => {
+  const [cursor, setCursor] = useState(() => new Date());
+  const year = cursor.getFullYear();
+  const month = cursor.getMonth();
+  const days = new Date(year, month + 1, 0).getDate();
+  const first = new Date(year, month, 1);
+  const last = new Date(year, month, days);
+  const now = new Date();
+  const todayCol = now.getFullYear() === year && now.getMonth() === month ? now.getDate() : null;
 
-  const handlePrevMonth = () => {
-    setCurrentDate(new Date(year, month - 1, 1));
-  };
-
-  const handleNextMonth = () => {
-    setCurrentDate(new Date(year, month + 1, 1));
-  };
-
-  const handleToday = () => {
-    setCurrentDate(new Date());
-  };
-
-  const daysInMonth = new Date(year, month + 1, 0).getDate();
-  const monthStart = new Date(year, month, 1);
-  const monthEnd = new Date(year, month, daysInMonth, 23, 59, 59);
-
-  const daysArray = Array.from({ length: daysInMonth }, (_, i) => i + 1);
-
-  const isCurrentMonthActive =
-    new Date().getMonth() === month && new Date().getFullYear() === year;
-  const todayDayNumber = new Date().getDate();
-
-  const monthLabel = currentDate.toLocaleDateString(undefined, {
-    month: 'long',
-    year: 'numeric'
-  });
-
-  // Calculate task bar positioning within current month
-  const getTaskBarSpan = (task) => {
-    let start = task.startDate ? new Date(task.startDate) : null;
-    let end = task.dueDate ? new Date(task.dueDate) : null;
-
-    if (!start && !end) {
-      start = task.createdAt ? new Date(task.createdAt) : new Date(year, month, 1);
-      end = new Date(start.getTime() + 3 * 86400000);
-    } else if (!start && end) {
-      start = new Date(end.getTime() - 2 * 86400000);
-    } else if (start && !end) {
-      end = new Date(start.getTime() + 2 * 86400000);
+  const dated = [];
+  const undated = [];
+  for (const t of tasks) {
+    if (!t.startDate && !t.dueDate) {
+      undated.push(t);
+      continue;
     }
-
-    // Clamp within current month
-    const effectiveStart = start < monthStart ? 1 : start.getMonth() === month ? start.getDate() : 1;
-    const effectiveEnd = end > monthEnd ? daysInMonth : end.getMonth() === month ? end.getDate() : daysInMonth;
-
-    const isVisibleInMonth =
-      !(end < monthStart || start > monthEnd);
-
-    return {
-      isVisible: isVisibleInMonth,
-      startDay: Math.max(1, Math.min(daysInMonth, effectiveStart)),
-      endDay: Math.max(1, Math.min(daysInMonth, effectiveEnd)),
-      rawStart: start,
-      rawEnd: end
-    };
-  };
-
-  const getStatusColor = (status) => {
-    switch (status) {
-      case 'completed':
-        return 'from-emerald-600 to-teal-500 border-emerald-500/50';
-      case 'in_progress':
-        return 'from-blue-600 to-cyan-500 border-blue-500/50';
-      case 'in_review':
-        return 'from-amber-500 to-emerald-500 border-amber-500/50';
-      case 'blocked':
-        return 'from-rose-600 to-red-500 border-rose-500/50';
-      default:
-        return 'from-slate-600 to-slate-500 border-slate-500/50';
-    }
-  };
+    const start = dayOf(t.startDate || t.dueDate);
+    const end = dayOf(t.dueDate || t.startDate);
+    if (end < first || start > last) continue;
+    const from = start < first ? 1 : start.getDate();
+    const to = end > last ? days : end.getDate();
+    dated.push({ t, from, span: Math.max(1, to - from + 1) });
+  }
+  const cols = `repeat(${days}, minmax(28px, 1fr))`;
 
   return (
-    <div className="space-y-4">
-      {/* Header Controls */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 p-4 rounded-xl border border-border bg-card">
-        <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
-            <GanttChart className="h-5 w-5" />
+    <div className="space-y-3">
+      <div className={`${cardCls} overflow-hidden`}>
+        <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 px-4 py-3 dark:border-[#1A3125]">
+          <h2 className="text-sm font-bold text-slate-900 dark:text-white">{cursor.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</h2>
+          <span className="text-xs text-slate-500 dark:text-slate-400">{dated.length} tasks in this month</span>
+          <span className="flex-1" />
+          <div className="hidden flex-wrap items-center gap-3 text-[11px] text-slate-500 md:flex dark:text-slate-400">
+            {Object.entries(TASK_STATUS).map(([s, m]) => (
+              <span key={s} className="inline-flex items-center gap-1">
+                <span className={`h-2 w-2 rounded-full ${STATUS_DOT[s]}`} aria-hidden="true" />
+                {m.label}
+              </span>
+            ))}
           </div>
-          <div>
-            <h2 className="text-lg font-bold text-foreground">{monthLabel}</h2>
-            <p className="text-xs text-muted-foreground">
-              Horizontal timeline & delivery schedule view
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <button
-            onClick={handleToday}
-            className="px-3 py-1.5 text-xs font-medium rounded-lg border border-border bg-background hover:bg-muted text-foreground transition"
-          >
+          <button type="button" className={btn.quiet + ' h-8'} onClick={() => setCursor(new Date())}>
             Today
           </button>
-          <div className="flex items-center rounded-lg border border-border bg-background p-0.5">
-            <button
-              onClick={handlePrevMonth}
-              title="Previous Month"
-              className="p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition"
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </button>
-            <button
-              onClick={handleNextMonth}
-              title="Next Month"
-              className="p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition"
-            >
-              <ChevronRight className="h-4 w-4" />
-            </button>
-          </div>
+          <button type="button" aria-label="Previous month" className={btn.ghost} onClick={() => setCursor(new Date(year, month - 1, 1))}>
+            <ChevronLeft className="h-4 w-4" />
+          </button>
+          <button type="button" aria-label="Next month" className={btn.ghost} onClick={() => setCursor(new Date(year, month + 1, 1))}>
+            <ChevronRight className="h-4 w-4" />
+          </button>
         </div>
-      </div>
 
-      {/* Gantt Chart Matrix Container */}
-      <div className="rounded-xl border border-border bg-card overflow-hidden shadow-xs">
-        <div className="flex overflow-x-auto min-w-full">
-          {/* Left Fixed Task Info Column */}
-          <div className="w-80 shrink-0 border-r border-border bg-muted/20">
-            <div className="h-11 px-4 border-b border-border flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-muted-foreground bg-muted/40">
-              <span>Task & Assignee</span>
-              <span>Progress</span>
-            </div>
-            <div className="divide-y divide-border/60">
-              {tasks.length === 0 ? (
-                <div className="p-8 text-center text-xs text-muted-foreground">
-                  No tasks to display
+        {dated.length === 0 ? (
+          <p className="px-6 py-14 text-center text-sm text-slate-500 dark:text-slate-400">No dated tasks fall in this month. Try another month or add start and due dates to tasks.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <div className="min-w-[960px]">
+              <div className="flex border-b border-slate-100 bg-slate-50/70 dark:border-[#1A3125] dark:bg-[#0E1A14]">
+                <div className="sticky left-0 z-20 w-64 shrink-0 border-r border-slate-100 bg-slate-50 px-4 py-2 text-[11px] font-semibold text-slate-500 dark:border-[#1A3125] dark:bg-[#0E1A14] dark:text-slate-400">Task</div>
+                <div className="grid flex-1" style={{ gridTemplateColumns: cols }}>
+                  {Array.from({ length: days }, (_, i) => (
+                    <div key={i} className={`py-2 text-center text-[11px] tabular-nums ${todayCol === i + 1 ? 'font-bold text-emerald-700 dark:text-emerald-300' : 'text-slate-400'}`}>
+                      {i + 1}
+                    </div>
+                  ))}
                 </div>
-              ) : (
-                tasks.map((t) => (
-                  <div
-                    key={t._id}
-                    onClick={() => onSelectTask(t._id)}
-                    className="h-14 px-4 flex items-center justify-between gap-2 hover:bg-muted/40 transition-colors cursor-pointer group"
-                  >
-                    <div className="truncate min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <span className="font-mono text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
-                          {t.taskCode}
-                        </span>
-                        <span className="text-xs font-medium text-foreground truncate group-hover:text-emerald-500 transition-colors">
-                          {t.title}
-                        </span>
-                      </div>
-                      <div className="text-[11px] text-muted-foreground truncate">
-                        {t.projectId?.name || 'Unassigned'}
-                      </div>
-                    </div>
-                    <div className="text-right shrink-0">
-                      <span className="text-xs font-semibold font-mono text-foreground">
-                        {t.progress || 0}%
+              </div>
+
+              {dated.map(({ t, from, span }) => {
+                const { done, total } = checklist(t);
+                const late = isOverdue(t);
+                return (
+                  <div key={t._id} className="group flex border-b border-slate-100 last:border-b-0 dark:border-[#1A3125]">
+                    <button
+                      type="button"
+                      onClick={() => onSelectTask(t._id)}
+                      className="sticky left-0 z-10 w-64 shrink-0 border-r border-slate-100 bg-white px-4 py-2 text-left group-hover:bg-slate-50 dark:border-[#1A3125] dark:bg-[#111D17] dark:group-hover:bg-[#13221B] cursor-pointer"
+                    >
+                      <span className="block truncate text-xs font-semibold text-slate-900 dark:text-white">{t.title}</span>
+                      <span className="block truncate text-[11px] text-slate-500 dark:text-slate-400">
+                        {t.taskCode}
+                        {t.projectId?.name ? ` · ${t.projectId.name}` : ''}
                       </span>
+                    </button>
+                    <div className="relative grid flex-1 items-center" style={{ gridTemplateColumns: cols }}>
+                      {todayCol && <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 w-px bg-[#00C471]/60" style={{ left: `${((todayCol - 0.5) / days) * 100}%` }} />}
+                      <button
+                        type="button"
+                        onClick={() => onSelectTask(t._id)}
+                        title={`${t.title} · ${TASK_STATUS[t.status]?.label || t.status}${total ? ` · checklist ${done}/${total}` : ''}`}
+                        style={{ gridColumn: `${from} / span ${span}` }}
+                        className={`relative mx-0.5 h-6 overflow-hidden rounded-md text-left cursor-pointer ${late ? 'ring-2 ring-rose-400 dark:ring-rose-500/70' : ''}`}
+                      >
+                        <span className={`absolute inset-0 opacity-25 ${STATUS_DOT[t.status] || STATUS_DOT.todo}`} aria-hidden="true" />
+                        {total > 0 && <span className={`absolute inset-y-0 left-0 w-full origin-left opacity-80 ${STATUS_DOT[t.status] || STATUS_DOT.todo}`} style={{ transform: `scaleX(${done / total})` }} aria-hidden="true" />}
+                        <span className="relative block truncate px-2 text-[11px] font-semibold leading-6 text-slate-800 dark:text-slate-100">{t.title}</span>
+                      </button>
                     </div>
                   </div>
-                ))
-              )}
+                );
+              })}
             </div>
           </div>
+        )}
+      </div>
 
-          {/* Right Timeline Grid */}
-          <div className="flex-1 min-w-[700px] overflow-x-auto">
-            {/* Timeline Days Header */}
-            <div
-              className="h-11 border-b border-border grid bg-muted/30 text-center"
-              style={{
-                gridTemplateColumns: `repeat(${daysInMonth}, minmax(32px, 1fr))`
-              }}
-            >
-              {daysArray.map((day) => {
-                const isTodayDay = isCurrentMonthActive && day === todayDayNumber;
-                return (
-                  <div
-                    key={day}
-                    className={`border-r border-border/40 flex flex-col items-center justify-center text-[11px] font-mono ${
-                      isTodayDay
-                        ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-bold'
-                        : 'text-muted-foreground'
-                    }`}
-                  >
-                    <span>{day}</span>
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* Task Bar Rows */}
-            <div className="divide-y divide-border/60 relative">
-              {tasks.map((t) => {
-                const { isVisible, startDay, endDay, rawStart, rawEnd } = getTaskBarSpan(t);
-                const colSpan = Math.max(1, endDay - startDay + 1);
-
-                return (
-                  <div
-                    key={t._id}
-                    onClick={() => onSelectTask(t._id)}
-                    className="h-14 grid items-center relative hover:bg-muted/30 transition-colors cursor-pointer group"
-                    style={{
-                      gridTemplateColumns: `repeat(${daysInMonth}, minmax(32px, 1fr))`
-                    }}
-                  >
-                    {/* Vertical background day column dividers */}
-                    {daysArray.map((day) => {
-                      const isTodayCol = isCurrentMonthActive && day === todayDayNumber;
-                      return (
-                        <div
-                          key={day}
-                          className={`h-full border-r border-border/20 ${
-                            isTodayCol ? 'bg-emerald-500/5' : ''
-                          }`}
-                        />
-                      );
-                    })}
-
-                    {/* Horizontal Task Schedule Bar */}
-                    {isVisible && (
-                      <div
-                        className="absolute h-7 rounded-lg shadow-xs px-2 flex items-center justify-between text-white text-[11px] font-medium border overflow-hidden transition-all group-hover:scale-[1.01] group-hover:shadow-md"
-                        style={{
-                          left: `calc(${(startDay - 1) / daysInMonth * 100}% + 2px)`,
-                          width: `calc(${colSpan / daysInMonth * 100}% - 4px)`,
-                          zIndex: 10
-                        }}
-                      >
-                        {/* Background Gradient */}
-                        <div
-                          className={`absolute inset-0 bg-gradient-to-r ${getStatusColor(
-                            t.status
-                          )} opacity-90`}
-                        />
-
-                        {/* Progress Fill Bar */}
-                        <div
-                          className="absolute inset-y-0 left-0 bg-white/20 border-r border-white/40 transition-all"
-                          style={{ width: `${Math.min(100, Math.max(0, t.progress || 0))}%` }}
-                        />
-
-                        {/* Content text inside bar */}
-                        <div className="relative z-10 flex items-center gap-1.5 truncate">
-                          <span className="font-mono text-[10px] font-bold opacity-90">
-                            {t.taskCode}
-                          </span>
-                          <span className="truncate">{t.title}</span>
-                        </div>
-
-                        <span className="relative z-10 text-[10px] font-mono shrink-0 pl-1">
-                          {t.progress || 0}%
-                        </span>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+      {undated.length > 0 && (
+        <div className={`${cardCls} px-4 py-3`}>
+          <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">{undated.length} tasks have no dates and are not on the timeline</p>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {undated.slice(0, 20).map((t) => (
+              <button key={t._id} type="button" onClick={() => onSelectTask(t._id)} className="max-w-[220px] truncate rounded-full bg-slate-100 px-2.5 py-1 text-[11px] text-slate-700 hover:bg-slate-200 dark:bg-[#1A3125] dark:text-slate-200 dark:hover:bg-[#24402F] cursor-pointer">
+                {t.title}
+              </button>
+            ))}
+            {undated.length > 20 && <span className="px-1 py-1 text-[11px] text-slate-400">+{undated.length - 20} more</span>}
           </div>
         </div>
-      </div>
+      )}
     </div>
   );
 };

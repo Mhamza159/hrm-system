@@ -1,127 +1,82 @@
 /**
  * @file TaskDependencySelector.jsx
- * @description Task dependency selector supporting DAG cycle validation and relationship types.
- * 
- * SPECIFICATION:
- * - Module: M22 Project & Team Management (Phase 42 Plan 42-10)
- * - Types: FS (Finish-to-Start), SS (Start-to-Start), FF (Finish-to-Finish), SF (Start-to-Finish).
+ * @description Pick the tasks this one waits on, and how (finish-to-start etc.).
+ * The backend rejects cycles; a cancelled predecessor no longer blocks.
  */
 
 import React from 'react';
-import { Link2, Plus, Trash2, AlertCircle } from 'lucide-react';
+import { Link2, Plus, Trash2 } from 'lucide-react';
+import { btn, inputCls } from '../../../components/common/kit.jsx';
+import { TASK_STATUS } from './projectParts.jsx';
 
-export const TaskDependencySelector = ({
-  dependencies = [],
-  onChange,
-  availableTasks = [],
-  currentTaskId = null
-}) => {
-  // Filter out self
-  const candidateTasks = availableTasks.filter(
-    (t) => String(t._id) !== String(currentTaskId)
-  );
+const TYPES = [
+  { value: 'FS', label: 'Finish to start' },
+  { value: 'SS', label: 'Start to start' },
+  { value: 'FF', label: 'Finish to finish' },
+  { value: 'SF', label: 'Start to finish' }
+];
 
-  const handleAddDependency = () => {
-    // Pick first candidate task not already in dependencies
-    const existingIds = new Set(dependencies.map((d) => String(d.taskId || d)));
-    const nextCandidate = candidateTasks.find((t) => !existingIds.has(String(t._id)));
+export const TaskDependencySelector = ({ dependencies = [], onChange, availableTasks = [], currentTaskId = null }) => {
+  const candidateTasks = availableTasks.filter((t) => String(t._id) !== String(currentTaskId));
+  const idOf = (d) => String(d.taskId?._id || d.taskId || '');
+  const used = new Set(dependencies.map(idOf));
 
-    if (!nextCandidate) return;
-
-    onChange([
-      ...dependencies,
-      { taskId: nextCandidate._id, type: 'FS' }
-    ]);
+  const add = () => {
+    const next = candidateTasks.find((t) => !used.has(String(t._id)));
+    if (next) onChange([...dependencies, { taskId: next._id, type: 'FS' }]);
   };
-
-  const handleRemoveDependency = (idx) => {
-    const updated = dependencies.filter((_, i) => i !== idx);
-    onChange(updated);
-  };
-
-  const handleUpdateTask = (idx, newTaskId) => {
-    const updated = [...dependencies];
-    updated[idx] = { ...updated[idx], taskId: newTaskId };
-    onChange(updated);
-  };
-
-  const handleUpdateType = (idx, newType) => {
-    const updated = [...dependencies];
-    updated[idx] = { ...updated[idx], type: newType };
-    onChange(updated);
-  };
+  const update = (idx, patch) => onChange(dependencies.map((d, i) => (i === idx ? { ...d, ...patch } : d)));
 
   return (
-    <div className="space-y-2.5">
+    <div className="space-y-2">
       <div className="flex items-center justify-between">
-        <label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+        <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
           <Link2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-          <span>Task Dependencies (Prerequisites)</span>
-        </label>
+          Depends on
+        </span>
         {candidateTasks.length > dependencies.length && (
-          <button
-            type="button"
-            onClick={handleAddDependency}
-            className="flex items-center gap-1 text-[11px] font-semibold text-emerald-600 hover:text-emerald-700 transition"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            Add Dependency
+          <button type="button" onClick={add} className={btn.ghost}>
+            <Plus className="h-3.5 w-3.5" /> Add dependency
           </button>
         )}
       </div>
 
       {dependencies.length === 0 ? (
-        <div className="p-3 text-center border border-dashed border-border rounded-lg text-xs text-muted-foreground/80">
-          No predecessor dependencies. Task can start and complete independently.
-        </div>
+        <p className="rounded-lg border border-dashed border-slate-200 p-3 text-center text-xs text-slate-500 dark:border-[#1A3125] dark:text-slate-400">
+          {candidateTasks.length ? 'No dependencies. This task can start and finish on its own.' : 'No other tasks in this project to depend on yet.'}
+        </p>
       ) : (
-        <div className="space-y-2">
+        <ul className="space-y-2">
           {dependencies.map((dep, idx) => {
-            const currentSelectedId = String(dep.taskId?._id || dep.taskId || '');
-
+            const selected = idOf(dep);
             return (
-              <div
-                key={idx}
-                className="flex items-center gap-2 p-2 rounded-lg border border-border bg-muted/20"
-              >
-                {/* Task Selection Dropdown */}
-                <select
-                  value={currentSelectedId}
-                  onChange={(e) => handleUpdateTask(idx, e.target.value)}
-                  className="flex-1 px-2.5 py-1.5 text-xs rounded-md border border-input bg-background focus:outline-none focus:ring-1 focus:ring-emerald-500"
-                >
-                  <option value="">Select prerequisite task...</option>
-                  {candidateTasks.map((t) => (
-                    <option key={t._id} value={t._id}>
-                      {t.taskCode} - {t.title} ({t.status})
-                    </option>
-                  ))}
+              <li key={idx} className="flex flex-col gap-2 rounded-lg border border-slate-200 p-2 sm:flex-row sm:items-center dark:border-[#1A3125]">
+                <select value={selected} onChange={(e) => update(idx, { taskId: e.target.value })} aria-label="Task this one depends on" className={`${inputCls} h-9 flex-1 text-xs`}>
+                  <option value="">Choose a task…</option>
+                  {candidateTasks
+                    .filter((t) => String(t._id) === selected || !used.has(String(t._id)))
+                    .map((t) => (
+                      <option key={t._id} value={t._id}>
+                        {t.taskCode} · {t.title} ({TASK_STATUS[t.status]?.label || t.status})
+                      </option>
+                    ))}
                 </select>
-
-                {/* Relationship Type */}
-                <select
-                  value={dep.type || 'FS'}
-                  onChange={(e) => handleUpdateType(idx, e.target.value)}
-                  className="w-28 px-2 py-1.5 text-xs rounded-md border border-input bg-background focus:outline-none focus:ring-1 focus:ring-emerald-500 font-mono"
-                >
-                  <option value="FS">Finish-to-Start (FS)</option>
-                  <option value="SS">Start-to-Start (SS)</option>
-                  <option value="FF">Finish-to-Finish (FF)</option>
-                  <option value="SF">Start-to-Finish (SF)</option>
-                </select>
-
-                {/* Remove button */}
-                <button
-                  type="button"
-                  onClick={() => handleRemoveDependency(idx)}
-                  className="p-1.5 text-muted-foreground hover:text-rose-600 rounded-md hover:bg-rose-500/10 transition"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
-              </div>
+                <div className="flex items-center gap-2">
+                  <select value={dep.type || 'FS'} onChange={(e) => update(idx, { type: e.target.value })} aria-label="Dependency type" className={`${inputCls} h-9 w-40 text-xs`}>
+                    {TYPES.map((t) => (
+                      <option key={t.value} value={t.value}>
+                        {t.label}
+                      </option>
+                    ))}
+                  </select>
+                  <button type="button" onClick={() => onChange(dependencies.filter((_, i) => i !== idx))} aria-label="Remove dependency" className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/10 cursor-pointer">
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </li>
             );
           })}
-        </div>
+        </ul>
       )}
     </div>
   );

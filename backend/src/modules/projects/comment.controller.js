@@ -6,11 +6,23 @@
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import { ApiResponse } from '../../utils/ApiResponse.js';
 import * as commentService from './comment.service.js';
+import { Comment } from '../../models/comment.model.js';
+import { ApiError } from '../../utils/ApiError.js';
+import { isUserSuperAdmin } from '../../utils/hrApprovalGuard.js';
+import { assertCanSeeEntity } from './entityAccess.js';
+
+/** A comment is visible to whoever can see the record it was written on */
+const assertCanSeeComment = async (id, user) => {
+  const c = await Comment.findOne({ _id: id, isDeleted: false }).select('entityType entityId').lean();
+  if (!c) throw new ApiError(404, 'Comment not found or has been deleted');
+  await assertCanSeeEntity(c.entityType, c.entityId, user);
+};
 
 /**
  * 1. Create a new comment or reply.
  */
 export const createComment = asyncHandler(async (req, res) => {
+  await assertCanSeeEntity(req.body.entityType, req.body.entityId, req.user);
   const result = await commentService.createComment({
     entityType: req.body.entityType,
     entityId: req.body.entityId,
@@ -32,6 +44,11 @@ export const createComment = asyncHandler(async (req, res) => {
  * 2. Get comments for an entity (root or threaded replies).
  */
 export const getComments = asyncHandler(async (req, res) => {
+  if (!req.query.entityType || !req.query.entityId) {
+    if (!isUserSuperAdmin(req.user)) throw new ApiError(400, 'Choose the project, task or team whose comments to list');
+  } else {
+    await assertCanSeeEntity(req.query.entityType, req.query.entityId, req.user);
+  }
   const { comments, meta } = await commentService.getComments({
     entityType: req.query.entityType,
     entityId: req.query.entityId,
@@ -49,6 +66,7 @@ export const getComments = asyncHandler(async (req, res) => {
  * 3. Get single comment by ID.
  */
 export const getCommentById = asyncHandler(async (req, res) => {
+  await assertCanSeeComment(req.params.id, req.user);
   const comment = await commentService.getCommentById(req.params.id);
 
   return res
@@ -94,6 +112,7 @@ export const deleteComment = asyncHandler(async (req, res) => {
  * 6. Toggle emoji reaction.
  */
 export const toggleReaction = asyncHandler(async (req, res) => {
+  await assertCanSeeComment(req.params.id, req.user);
   const result = await commentService.toggleReaction({
     id: req.params.id,
     emoji: req.body.emoji,

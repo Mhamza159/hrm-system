@@ -286,17 +286,11 @@ export const deleteComment = async ({ id, user, ipAddress, userAgent }) => {
   }
 
   const isAuthor = String(comment.authorId) === String(user._id);
-  const isSuperAdmin = (user.roles || []).some(
-    (r) => r === 'Super Admin' || r?.name === 'Super Admin'
-  );
-  const isManager = (user.roles || []).some((r) =>
-    Array.isArray(r?.permissions) &&
-    r.permissions.some((p) =>
-      ['project.manage', 'task.manage', 'team.manage', 'manage'].includes(p.action)
-    )
-  );
+  // Someone else's comment: only a manager of that very record (inside their scope) may remove it
+  const { canManageEntity } = await import('./entityAccess.js');
+  const isManager = !isAuthor && (await canManageEntity(comment.entityType, comment.entityId, user));
 
-  if (!isAuthor && !isSuperAdmin && !isManager) {
+  if (!isAuthor && !isManager) {
     throw new ApiError(403, 'You are not authorized to delete this comment (only the author or managers can delete)');
   }
 

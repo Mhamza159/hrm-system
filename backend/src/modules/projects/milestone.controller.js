@@ -44,7 +44,7 @@ export const getMilestones = asyncHandler(async (req, res) => {
 });
 
 export const getMilestoneById = asyncHandler(async (req, res) => {
-  const milestone = await milestoneService.getMilestoneById(req.params.id);
+  const milestone = await milestoneService.getMilestoneById(req.params.id, { user: req.user, scope: req.permissionScope || 'all' });
 
   res.status(200).json({
     success: true,

@@ -303,7 +303,8 @@ describe('Module M5 — Attendance & Shifts Integration Test Suite', { timeout: 
 
   // 5.8-TEST: WFH Workflow
   it('5.8-TEST: Employee can submit WFH request and Manager can approve it', async () => {
-    const tomorrowStr = new Date(Date.now() + 86400000).toISOString().split('T')[0];
+    // Tomorrow in Pakistan time: between 00:00 and 05:00 PKT the UTC "tomorrow" is still today here
+    const tomorrowStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Karachi' }).format(new Date(Date.now() + 86400000));
 
     const applyRes = await request(app)
       .post('/api/v1/attendance/wfh')

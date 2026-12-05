@@ -74,6 +74,7 @@ export const importProjects = asyncHandler(async (req, res) => {
     buffer: req.file.buffer,
     mimetype: req.file.mimetype,
     user: req.user,
+    scope: req.permissionScope || 'all',
     ipAddress: req.ip,
     userAgent: req.get('user-agent')
   });
@@ -95,6 +96,7 @@ export const importTasks = asyncHandler(async (req, res) => {
     buffer: req.file.buffer,
     mimetype: req.file.mimetype,
     user: req.user,
+    scope: req.permissionScope || 'all',
     ipAddress: req.ip,
     userAgent: req.get('user-agent')
   });

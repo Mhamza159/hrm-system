@@ -1,121 +1,89 @@
 /**
  * @file CommentInput.jsx
- * @description Rich input field for Comments & Threaded Replies with Emoji shortcut and @Mention hints.
+ * @description Comment / reply box with quick emoji and @mention helpers. Ctrl+Enter posts.
+ * The text is cleared only after onSubmit succeeds (onSubmit may return false or throw).
  */
 
 import React, { useState } from 'react';
 import { Send, Smile, AtSign, Loader2 } from 'lucide-react';
+import { btn } from '../../../components/common/kit.jsx';
 
 const COMMON_EMOJIS = ['👍', '❤️', '🎉', '🚀', '👀'];
+const toolBtn = 'grid h-7 w-7 place-items-center rounded-md text-slate-400 transition-colors hover:bg-slate-200/60 hover:text-slate-700 dark:hover:bg-[#1A3125] dark:hover:text-emerald-300 cursor-pointer';
 
-export default function CommentInput({
-  onSubmit,
-  isLoading = false,
-  placeholder = 'Add a comment or @mention a teammate... (Ctrl+Enter to post)',
-  buttonLabel = 'Post Comment',
-  autoFocus = false,
-  onCancel = null
-}) {
+export default function CommentInput({ onSubmit, isLoading = false, placeholder = 'Write a comment… (Ctrl+Enter to post)', buttonLabel = 'Post comment', autoFocus = false, onCancel = null }) {
   const [content, setContent] = useState('');
   const [showEmojis, setShowEmojis] = useState(false);
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e?.preventDefault();
     if (!content.trim() || isLoading) return;
-    onSubmit(content.trim());
-    setContent('');
-    setShowEmojis(false);
-  };
-
-  const handleKeyDown = (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-      e.preventDefault();
-      handleSubmit();
+    try {
+      const ok = await onSubmit(content.trim());
+      if (ok !== false) {
+        setContent('');
+        setShowEmojis(false);
+      }
+    } catch {
+      // the caller already reported the error; keep the text so it isn't lost
     }
   };
 
-  const handleInsertEmoji = (emoji) => {
-    setContent((prev) => `${prev} ${emoji} `);
-    setShowEmojis(false);
-  };
-
   return (
-    <form onSubmit={handleSubmit} className="space-y-2">
-      <div className="relative rounded-xl border border-slate-200 dark:border-[#1E382B] bg-white dark:bg-[#070D0B] focus-within:ring-1 focus-within:ring-emerald-500 focus-within:border-emerald-500 transition-all overflow-hidden">
+    <form onSubmit={handleSubmit}>
+      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white transition-colors focus-within:border-[#00C471] focus-within:ring-2 focus-within:ring-[#00C471]/30 dark:border-[#1A3125] dark:bg-[#0A110D]">
         <textarea
           rows={3}
           value={content}
           onChange={(e) => setContent(e.target.value)}
-          onKeyDown={handleKeyDown}
+          onKeyDown={(e) => {
+            if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+              e.preventDefault();
+              handleSubmit();
+            }
+          }}
           placeholder={placeholder}
+          aria-label={placeholder}
           autoFocus={autoFocus}
           maxLength={4000}
-          className="w-full p-3 text-xs bg-transparent text-slate-900 dark:text-emerald-100 placeholder:text-slate-400 focus:outline-none resize-none"
+          className="w-full resize-none bg-transparent p-3 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none dark:text-slate-100"
         />
-
-        {/* Toolbar & Actions */}
-        <div className="flex items-center justify-between px-3 py-2 bg-slate-50/70 dark:bg-[#0D1512] border-t border-slate-100 dark:border-[#182B22]">
-          <div className="flex items-center space-x-1.5 relative">
-            <button
-              type="button"
-              onClick={() => setShowEmojis(!showEmojis)}
-              className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-emerald-400 rounded-md hover:bg-slate-200/50 dark:hover:bg-[#16271F] transition-colors"
-              title="Insert emoji"
-            >
-              <Smile className="w-3.5 h-3.5" />
+        <div className="flex items-center justify-between border-t border-slate-100 bg-slate-50/70 px-2 py-1.5 dark:border-[#1A3125] dark:bg-[#111D17]">
+          <div className="relative flex items-center gap-1">
+            <button type="button" onClick={() => setShowEmojis((v) => !v)} className={toolBtn} title="Insert emoji" aria-label="Insert emoji" aria-expanded={showEmojis}>
+              <Smile className="h-3.5 w-3.5" />
             </button>
-
             {showEmojis && (
-              <div className="absolute left-0 bottom-8 z-20 flex items-center space-x-1 p-1.5 rounded-lg bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1E382B] shadow-lg animate-in fade-in zoom-in-95">
+              <div className="absolute bottom-8 left-0 z-20 flex gap-1 rounded-lg border border-slate-200 bg-white p-1.5 shadow-lg dark:border-[#1A3125] dark:bg-[#111D17]">
                 {COMMON_EMOJIS.map((emoji) => (
                   <button
                     key={emoji}
                     type="button"
-                    onClick={() => handleInsertEmoji(emoji)}
-                    className="p-1 text-sm hover:scale-125 transition-transform"
+                    onClick={() => {
+                      setContent((prev) => `${prev} ${emoji} `);
+                      setShowEmojis(false);
+                    }}
+                    className="rounded p-1 text-sm hover:bg-slate-100 dark:hover:bg-[#1A3125]"
                   >
                     {emoji}
                   </button>
                 ))}
               </div>
             )}
-
-            <button
-              type="button"
-              onClick={() => setContent((prev) => `${prev} @`)}
-              className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-emerald-400 rounded-md hover:bg-slate-200/50 dark:hover:bg-[#16271F] transition-colors"
-              title="Mention teammate"
-            >
-              <AtSign className="w-3.5 h-3.5" />
+            <button type="button" onClick={() => setContent((prev) => `${prev} @`)} className={toolBtn} title="Mention a teammate" aria-label="Mention a teammate">
+              <AtSign className="h-3.5 w-3.5" />
             </button>
-
-            <span className="text-[10px] text-slate-400 font-mono pl-1">
-              {content.length}/4000
-            </span>
+            <span className="pl-1 font-mono text-[10px] text-slate-400">{content.length}/4000</span>
           </div>
-
-          <div className="flex items-center space-x-2">
+          <div className="flex items-center gap-1.5">
             {onCancel && (
-              <button
-                type="button"
-                onClick={onCancel}
-                className="px-2.5 py-1 text-xs text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"
-              >
+              <button type="button" onClick={onCancel} className={btn.ghost}>
                 Cancel
               </button>
             )}
-
-            <button
-              type="submit"
-              disabled={isLoading || !content.trim()}
-              className="inline-flex items-center space-x-1 px-3 py-1 text-xs font-medium text-white bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg shadow-sm transition-colors"
-            >
-              {isLoading ? (
-                <Loader2 className="w-3 h-3 animate-spin" />
-              ) : (
-                <Send className="w-3 h-3" />
-              )}
-              <span>{buttonLabel}</span>
+            <button type="submit" disabled={isLoading || !content.trim()} className={`${btn.primary} h-8 px-3`}>
+              {isLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Send className="h-3 w-3" />}
+              {buttonLabel}
             </button>
           </div>
         </div>

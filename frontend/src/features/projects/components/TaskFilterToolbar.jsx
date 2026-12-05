@@ -1,160 +1,116 @@
 /**
  * @file TaskFilterToolbar.jsx
- * @description Multi-Criteria Filter & Search Toolbar for Tasks.
- * 
- * SPECIFICATION:
- * - Module: M22 Project & Team Management (Phase 42 Plan 42-08)
- * - Design: ELVARA Emerald / Linear Dark Craft, hairline borders, responsive pills.
+ * @description One-row task filters: search, project, status, priority and quick toggles
+ * (my tasks, needs my review, overdue). Wraps on narrow screens.
  */
 
 import React from 'react';
-import {
-  Search,
-  X,
-  RotateCcw,
-  AlertCircle,
-  Command
-} from 'lucide-react';
+import { AlertCircle, Command, RotateCcw, Search, ShieldCheck, User, X } from 'lucide-react';
+import { TASK_PRIORITY, TASK_STATUS } from './projectParts.jsx';
 
-export const TaskFilterToolbar = ({
-  filters,
-  onChange,
-  onOpenGlobalSearch
-}) => {
-  const {
-    search = '',
-    status = '',
-    priority = '',
-    overdue = false
-  } = filters;
+export const EMPTY_TASK_FILTERS = { search: '', status: '', priority: '', projectId: '', overdue: false, mine: false, review: false };
 
-  const statusOptions = [
-    { id: '', label: 'All Tasks' },
-    { id: 'todo', label: 'To Do' },
-    { id: 'in_progress', label: 'In Progress' },
-    { id: 'in_review', label: 'In Review' },
-    { id: 'completed', label: 'Completed' }
-  ];
+const selectCls =
+  'h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#00C471]/30 focus:border-[#00C471] dark:border-[#1A3125] dark:bg-[#0A110D] dark:text-slate-200 cursor-pointer';
 
-  const priorityOptions = [
-    { id: '', label: 'All Priorities' },
-    { id: 'low', label: 'Low' },
-    { id: 'medium', label: 'Medium' },
-    { id: 'high', label: 'High' },
-    { id: 'urgent', label: 'Urgent' }
-  ];
+function Toggle({ on, onClick, icon: Icon, children, tone = 'emerald' }) {
+  const onCls =
+    tone === 'rose'
+      ? 'border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-300'
+      : 'border-[#00C471] bg-emerald-50 text-emerald-700 dark:bg-[#00C471]/10 dark:text-emerald-300';
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      onClick={onClick}
+      className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors cursor-pointer ${
+        on ? onCls : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-[#1A3125] dark:bg-[#0A110D] dark:text-slate-300 dark:hover:bg-[#13221B]'
+      }`}
+    >
+      <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+      {children}
+    </button>
+  );
+}
 
-  const updateField = (key, value) => {
-    onChange({ ...filters, [key]: value, page: 1 });
-  };
-
-  const clearAllFilters = () => {
-    onChange({ search: '', status: '', priority: '', overdue: false, page: 1 });
-  };
-
-  const hasActiveFilters = Boolean(search || status || priority || overdue);
+export const TaskFilterToolbar = ({ filters, onChange, onOpenGlobalSearch, projects = [], showMine = false, showReview = false }) => {
+  const f = { ...EMPTY_TASK_FILTERS, ...filters };
+  const set = (key, value) => onChange({ ...f, [key]: value });
+  const active = Object.keys(EMPTY_TASK_FILTERS).some((k) => f[k] !== EMPTY_TASK_FILTERS[k]);
 
   return (
-    <div className="space-y-3 bg-card/40 border border-border/80 rounded-2xl p-4 shadow-xs">
-      <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
-        {/* Search Input Bar */}
-        <div className="relative flex-1">
-          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => updateField('search', e.target.value)}
-            placeholder="Search tasks by title, code (PRJ-T01), or description..."
-            className="w-full pl-10 pr-9 py-2 rounded-xl text-xs bg-background border border-input text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:ring-1 focus:ring-emerald-500 transition"
-          />
-          {search && (
-            <button
-              onClick={() => updateField('search', '')}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          )}
-        </div>
-
-        {/* Global Omnisearch & Overdue Toggles */}
-        <div className="flex items-center gap-2">
-          {onOpenGlobalSearch && (
-            <button
-              type="button"
-              onClick={onOpenGlobalSearch}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium border border-border bg-background hover:bg-muted text-muted-foreground hover:text-foreground transition cursor-pointer"
-            >
-              <Command className="h-3.5 w-3.5 text-emerald-500" />
-              <span>Omnisearch</span>
-              <kbd className="hidden sm:inline-block px-1 py-0.2 text-[9px] font-mono text-muted-foreground bg-muted border border-border rounded">
-                ⌘K
-              </kbd>
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => updateField('overdue', !overdue)}
-            className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition cursor-pointer border ${
-              overdue
-                ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/30'
-                : 'border-border bg-background hover:bg-muted text-muted-foreground'
-            }`}
-          >
-            <AlertCircle className="h-3.5 w-3.5" />
-            <span>Overdue</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Filter Selector Pills Row */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-border/60">
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Status Pills */}
-          <div className="flex items-center gap-1 p-0.5 rounded-xl bg-muted/40 border border-border text-xs">
-            {statusOptions.map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => updateField('status', opt.id)}
-                className={`px-2.5 py-1 rounded-lg font-medium transition cursor-pointer text-[11px] ${
-                  status === opt.id
-                    ? 'bg-background text-emerald-600 dark:text-emerald-400 shadow-xs'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-
-          {/* Priority Dropdown */}
-          <select
-            value={priority}
-            onChange={(e) => updateField('priority', e.target.value)}
-            className="text-xs bg-background border border-input rounded-xl px-2.5 py-1.5 text-foreground focus:outline-hidden focus:ring-1 focus:ring-emerald-500 cursor-pointer"
-          >
-            {priorityOptions.map((opt) => (
-              <option key={opt.id} value={opt.id}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        {/* Clear Filters Action */}
-        {hasActiveFilters && (
-          <button
-            type="button"
-            onClick={clearAllFilters}
-            className="flex items-center gap-1 text-[11px] text-muted-foreground hover:text-rose-500 transition cursor-pointer"
-          >
-            <RotateCcw className="h-3 w-3" />
-            <span>Reset filters</span>
+    <div className="flex flex-wrap items-center gap-2">
+      <div className="relative min-w-[200px] flex-1">
+        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden="true" />
+        <input
+          type="search"
+          value={f.search}
+          onChange={(e) => set('search', e.target.value)}
+          placeholder="Search title, code or description"
+          aria-label="Search tasks"
+          className="h-9 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-8 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#00C471]/30 focus:border-[#00C471] dark:border-[#1A3125] dark:bg-[#0A110D] dark:text-slate-100"
+        />
+        {f.search && (
+          <button type="button" onClick={() => set('search', '')} aria-label="Clear search" className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer">
+            <X className="h-3.5 w-3.5" />
           </button>
         )}
       </div>
+
+      {projects.length > 0 && (
+        <select value={f.projectId} onChange={(e) => set('projectId', e.target.value)} aria-label="Project" className={`${selectCls} max-w-[200px]`}>
+          <option value="">All projects</option>
+          {projects.map((p) => (
+            <option key={p._id} value={p._id}>
+              {p.code ? `${p.code} · ${p.name}` : p.name}
+            </option>
+          ))}
+        </select>
+      )}
+
+      <select value={f.status} onChange={(e) => set('status', e.target.value)} aria-label="Status" className={selectCls}>
+        <option value="">Any status</option>
+        {Object.entries(TASK_STATUS).map(([id, m]) => (
+          <option key={id} value={id}>
+            {m.label}
+          </option>
+        ))}
+      </select>
+
+      <select value={f.priority} onChange={(e) => set('priority', e.target.value)} aria-label="Priority" className={selectCls}>
+        <option value="">Any priority</option>
+        {Object.entries(TASK_PRIORITY).map(([id, m]) => (
+          <option key={id} value={id}>
+            {m.label}
+          </option>
+        ))}
+      </select>
+
+      {showMine && (
+        <Toggle on={f.mine} onClick={() => set('mine', !f.mine)} icon={User}>
+          My tasks
+        </Toggle>
+      )}
+      {showReview && (
+        <Toggle on={f.review} onClick={() => set('review', !f.review)} icon={ShieldCheck}>
+          Needs my review
+        </Toggle>
+      )}
+      <Toggle on={f.overdue} onClick={() => set('overdue', !f.overdue)} icon={AlertCircle} tone="rose">
+        Overdue
+      </Toggle>
+
+      {active && (
+        <button type="button" onClick={() => onChange({ ...EMPTY_TASK_FILTERS })} className="inline-flex h-9 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-100 cursor-pointer">
+          <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" /> Reset
+        </button>
+      )}
+
+      {onOpenGlobalSearch && (
+        <button type="button" onClick={onOpenGlobalSearch} title="Search everything (Ctrl+K)" className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-600 hover:bg-slate-50 dark:border-[#1A3125] dark:bg-[#0A110D] dark:text-slate-300 dark:hover:bg-[#13221B] cursor-pointer">
+          <Command className="h-3.5 w-3.5" aria-hidden="true" /> Search all
+        </button>
+      )}
     </div>
   );
 };
