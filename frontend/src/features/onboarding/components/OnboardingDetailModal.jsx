@@ -1,331 +1,352 @@
 /**
  * @file OnboardingDetailModal.jsx
- * @description Comprehensive Employee Onboarding Detail Modal & Interactive Task Checklist.
- * 
- * SPECIFICATION:
- * - Module: M18 Onboarding & Offboarding Lifecycle (BUILD-GUIDE Section 21 · Rows 18.2, 18.3, 18.4)
- * - Design System: Forest & Emerald (#111D17 dark surface, #1A3125 dark border, #00C471 emerald accent).
+ * @description One new hire's onboarding checklist: tasks by category with complete / undo,
+ * a due-date timeline and the details. HR actions (add task, remind, welcome email, cancel) sit in the footer.
  */
 
-import React, { useState } from 'react';
-import {
-  X,
-  CheckCircle2,
-  Check,
-  Mail
-} from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { UserCheck, ListChecks, CalendarClock, Info, Plus, BellRing, Mail, Ban, CheckCircle2, Circle, AlertCircle, User } from 'lucide-react';
+import { toast } from 'sonner';
 import {
   useGetOnboardingByIdQuery,
-  useCompleteTaskMutation,
-  useResendWelcomeEmailMutation
+  useResendWelcomeEmailMutation,
+  useAddChecklistTaskMutation,
+  useRemindChecklistMutation,
+  useCancelChecklistMutation
 } from '../onboardingApi.js';
+import { CATEGORIES, CATEGORY_ORDER, ASSIGNEES, ChecklistStatusChip, CategoryChip, PersonCell, empInfo, fmtDate, dueInfo, isoDate } from './lifecycleKit.jsx';
+import { TaskActions, useLifecycleMe } from './onboardingParts.jsx';
+import { RadialGauge, Meter, fmtDateTime } from '../../projects/components/reportKit.jsx';
+import { tabBarCls, tabCls, tintBtn, Chip } from '../../projects/components/projectParts.jsx';
+import { Dialog, Avatar, btn, inputCls, textareaCls, Field } from '../../../components/common/kit.jsx';
 import { Can } from '../../../components/common/Can.jsx';
-import { toast } from 'sonner';
+import { ConfirmDialog } from '../../../components/common/ConfirmDialog.jsx';
+import { ErrorState } from '../../../components/common/ErrorState.jsx';
 
-const categoryColors = {
-  hr: {
-    label: 'HR',
-    badge: 'bg-emerald-50 dark:bg-[#162820] text-emerald-700 dark:text-[#00C471] border-emerald-200 dark:border-emerald-900/60'
-  },
-  it: {
-    label: 'IT & Hardware',
-    badge: 'bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-900/40'
-  },
-  department: {
-    label: 'Department',
-    badge: 'bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 border-purple-200 dark:border-purple-900/40'
-  },
-  finance: {
-    label: 'Finance',
-    badge: 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-900/40'
-  }
-};
+const OPEN = ['pending', 'in_progress'];
+const TABS = [
+  ['tasks', 'Tasks', ListChecks],
+  ['timeline', 'Timeline', CalendarClock],
+  ['details', 'Details', Info]
+];
+const EMPTY_TASK = { title: '', description: '', category: 'hr', roleAssignee: 'hr', dueDate: '' };
 
 export const OnboardingDetailModal = ({ isOpen, onClose, checklistId, initialChecklist }) => {
-  const [activeCategory, setActiveCategory] = useState('all');
+  const [tab, setTab] = useState('tasks');
+  const [adding, setAdding] = useState(false);
+  const [draft, setDraft] = useState(EMPTY_TASK);
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  const { canWork } = useLifecycleMe();
 
-  const { data: detailRes } = useGetOnboardingByIdQuery(checklistId, {
-    skip: !isOpen || !checklistId
-  });
+  const { data, error, isFetching, refetch } = useGetOnboardingByIdQuery(checklistId, { skip: !isOpen || !checklistId });
+  const chk = data?.data || initialChecklist;
 
-  const checklist = detailRes?.data || initialChecklist;
+  const [resendWelcome, { isLoading: resending }] = useResendWelcomeEmailMutation();
+  const [addTask, { isLoading: addingTask }] = useAddChecklistTaskMutation();
+  const [remind, { isLoading: reminding }] = useRemindChecklistMutation();
+  const [cancelChecklist, { isLoading: cancelling }] = useCancelChecklistMutation();
 
-  const [completeTask, { isLoading: isCompleting }] = useCompleteTaskMutation();
-  const [resendWelcome, { isLoading: isResending }] = useResendWelcomeEmailMutation();
+  const tasks = useMemo(() => chk?.tasks || [], [chk]);
+  const groups = useMemo(() => {
+    const order = [...CATEGORY_ORDER, ...new Set(tasks.map((t) => t.category).filter((c) => !CATEGORY_ORDER.includes(c)))];
+    return order.map((cat) => ({ cat, items: tasks.filter((t) => t.category === cat) })).filter((g) => g.items.length);
+  }, [tasks]);
+  const timeline = useMemo(
+    () => [...tasks].sort((a, b) => (a.dueDate ? new Date(a.dueDate) : Infinity) - (b.dueDate ? new Date(b.dueDate) : Infinity)),
+    [tasks]
+  );
 
-  if (!isOpen || !checklist) return null;
+  if (!chk) return null;
+  const p = empInfo(chk.employeeId);
+  const isOpenChk = OPEN.includes(chk.status);
+  const cancelled = chk.status === 'cancelled';
+  const done = chk.completedTasks ?? tasks.filter((t) => t.completed).length;
+  const total = chk.totalTasks ?? tasks.length;
+  const progress = chk.progressPercent ?? (total ? Math.round((done / total) * 100) : 0);
 
-  const employee = checklist.employeeId || {};
-  const tasks = checklist.tasks || [];
-  const completedTasks = tasks.filter((t) => t.completed).length;
-  const totalTasks = tasks.length;
-  const progressPercent = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
-
-  const handleTaskToggle = async (taskId, currentStatus, taskTitle) => {
-    if (currentStatus) return; // Already completed
+  const call = async (request, fallback) => {
     try {
-      await completeTask({ taskId }).unwrap();
-      toast.success(`Task completed: "${taskTitle}"`);
+      const r = await request.unwrap();
+      toast.success(r?.message || fallback);
+      return true;
     } catch (err) {
-      toast.error(err?.data?.message || 'Failed to complete task');
+      toast.error(err?.data?.message || 'Something went wrong');
+      return false;
     }
   };
 
-  const handleResendWelcomeEmail = async () => {
-    try {
-      await resendWelcome(checklist._id).unwrap();
-      toast.success(`Welcome email dispatched to ${employee.name || 'employee'}`);
-    } catch (err) {
-      toast.error(err?.data?.message || 'Failed to send welcome email');
+  const submitTask = async (e) => {
+    e.preventDefault();
+    if (draft.title.trim().length < 3) return toast.error('Give the task a title of at least 3 characters');
+    const body = { id: chk._id, kind: 'onboarding', title: draft.title.trim(), category: draft.category, roleAssignee: draft.roleAssignee };
+    if (draft.description.trim()) body.description = draft.description.trim();
+    if (draft.dueDate) body.dueDate = draft.dueDate;
+    if (await call(addTask(body), 'Task added')) {
+      setDraft(EMPTY_TASK);
+      setAdding(false);
     }
   };
 
-  const filteredTasks = tasks.filter((t) => {
-    if (activeCategory === 'all') return true;
-    return t.category === activeCategory;
-  });
+  const confirmCancel = async () => {
+    if (reason.trim().length < 3) return toast.error('Give a reason of at least 3 characters');
+    if (await call(cancelChecklist({ id: chk._id, kind: 'onboarding', reason: reason.trim() }), 'Onboarding cancelled')) {
+      setCancelOpen(false);
+      setReason('');
+    }
+  };
 
-  return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/15 backdrop-blur-xs animate-in fade-in duration-150">
-      <div className="bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] w-full max-w-3xl rounded-2xl shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
-        {/* Header */}
-        <div className="px-6 py-4 border-b border-slate-200 dark:border-[#1A3125] flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-xl bg-emerald-50 dark:bg-[#162820] text-emerald-700 dark:text-[#00C471] flex items-center justify-center font-bold text-base border border-emerald-200 dark:border-emerald-900/60 shadow-xs">
-              {employee.name?.[0] || 'E'}
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h3 className="font-bold text-slate-900 dark:text-white text-base">
-                  {employee.name || 'New Employee'}
-                </h3>
-                <span
-                  className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border ${
-                    checklist.status === 'completed'
-                      ? 'bg-emerald-50 dark:bg-[#162820] text-emerald-700 dark:text-[#00C471] border-emerald-200 dark:border-emerald-900/60'
-                      : checklist.status === 'in_progress'
-                      ? 'bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-900/40'
-                      : 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-900/40'
-                  }`}
-                >
-                  {checklist.status?.replace('_', ' ')}
-                </span>
-              </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                <span className="text-slate-700 dark:text-slate-200 font-semibold">
-                  {employee.designation?.title || 'Designation Pending'}
-                </span>{' '}
-                • {employee.department?.name || 'Department Pending'}{' '}
-                {employee.employeeCode && (
-                  <span className="font-mono text-slate-400">({employee.employeeCode})</span>
-                )}
-              </p>
-            </div>
-          </div>
+  const set = (k) => (e) => setDraft((d) => ({ ...d, [k]: e.target.value }));
 
+  const footer = (
+    <>
+      <Can perform="onboard.manage">
+        <div className="mr-auto flex flex-wrap gap-2">
           <button
-            onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#162820] transition cursor-pointer"
+            type="button"
+            className={tintBtn.emerald}
+            disabled={!isOpenChk}
+            onClick={() => {
+              setTab('tasks');
+              setAdding(true);
+            }}
           >
-            <X className="w-5 h-5" />
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Add task
+          </button>
+          <button type="button" className={tintBtn.sky} disabled={!isOpenChk || reminding} onClick={() => call(remind({ id: chk._id, kind: 'onboarding' }), 'Reminders sent')}>
+            <BellRing className="h-3.5 w-3.5" aria-hidden="true" /> {reminding ? 'Sending…' : 'Remind owners'}
+          </button>
+          <button type="button" className={tintBtn.violet} disabled={cancelled || resending} onClick={() => call(resendWelcome(chk._id), `Welcome email sent to ${p.name}`)}>
+            <Mail className="h-3.5 w-3.5" aria-hidden="true" /> {resending ? 'Sending…' : 'Resend welcome email'}
+          </button>
+          <button type="button" className={tintBtn.rose} disabled={!isOpenChk} onClick={() => setCancelOpen(true)}>
+            <Ban className="h-3.5 w-3.5" aria-hidden="true" /> Cancel onboarding
           </button>
         </div>
+      </Can>
+      <button type="button" className={btn.quiet} onClick={onClose}>
+        Close
+      </button>
+    </>
+  );
 
-        {/* Content Body */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-5 text-xs">
-          {/* Quick Metrics Bar */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-3.5 rounded-xl border border-slate-200 dark:border-[#1A3125] bg-slate-50 dark:bg-[#162820]/40">
-            <div>
-              <span className="text-[10px] text-slate-400 block font-medium uppercase tracking-wider">
-                Progress
-              </span>
-              <p className="font-bold text-emerald-700 dark:text-[#00C471] text-base mt-0.5 font-mono">
-                {progressPercent}%
-              </p>
-            </div>
-            <div>
-              <span className="text-[10px] text-slate-400 block font-medium uppercase tracking-wider">
-                Tasks Completed
-              </span>
-              <p className="font-bold text-slate-800 dark:text-slate-100 text-sm mt-0.5 font-mono">
-                {completedTasks} / {totalTasks}
-              </p>
-            </div>
-            <div>
-              <span className="text-[10px] text-slate-400 block font-medium uppercase tracking-wider">
-                Joining Date
-              </span>
-              <p className="font-bold text-slate-800 dark:text-slate-200 text-xs mt-0.5 font-mono">
-                {checklist.startDate ? new Date(checklist.startDate).toLocaleDateString() : 'Active'}
-              </p>
-            </div>
-            <div>
-              <span className="text-[10px] text-slate-400 block font-medium uppercase tracking-wider">
-                Email Status
-              </span>
-              <p className="font-semibold text-emerald-600 dark:text-[#00C471] text-xs mt-0.5 flex items-center gap-1">
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                Dispatched
-              </p>
-            </div>
-          </div>
-
-          {/* Overall Progress Gauge */}
-          <div className="space-y-1.5">
-            <div className="flex justify-between text-xs font-semibold text-slate-700 dark:text-slate-300">
-              <span>Onboarding Milestone Completion</span>
-              <span className="font-mono text-emerald-600 dark:text-[#00C471]">{progressPercent}%</span>
-            </div>
-            <div className="w-full h-2.5 bg-slate-100 dark:bg-[#162820] rounded-full overflow-hidden border border-slate-200/60 dark:border-[#1A3125]">
-              <div
-                className="h-full bg-emerald-500 rounded-full transition-all duration-300"
-                style={{ width: `${progressPercent}%` }}
-              />
-            </div>
-          </div>
-
-          {/* Category Filter Tabs */}
-          <div className="flex items-center gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-[#162820]/60 border border-slate-200 dark:border-[#1A3125] overflow-x-auto">
-            <button
-              onClick={() => setActiveCategory('all')}
-              className={`px-3 py-1 text-xs font-bold rounded-lg transition cursor-pointer whitespace-nowrap ${
-                activeCategory === 'all'
-                  ? 'bg-white dark:bg-[#111D17] text-emerald-700 dark:text-[#00C471] shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              All Tasks ({totalTasks})
-            </button>
-            {['hr', 'it', 'department', 'finance'].map((cat) => {
-              const count = tasks.filter((t) => t.category === cat).length;
-              if (count === 0) return null;
-              return (
-                <button
-                  key={cat}
-                  onClick={() => setActiveCategory(cat)}
-                  className={`px-3 py-1 text-xs font-bold rounded-lg transition cursor-pointer whitespace-nowrap ${
-                    activeCategory === cat
-                      ? 'bg-white dark:bg-[#111D17] text-emerald-700 dark:text-[#00C471] shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                  }`}
-                >
-                  {categoryColors[cat]?.label || cat} ({count})
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Task Items List */}
-          <div className="space-y-2.5">
-            {filteredTasks.length === 0 ? (
-              <div className="p-8 text-center rounded-xl border border-dashed border-slate-200 dark:border-[#1A3125] text-slate-400">
-                No tasks found in this category.
+  return (
+    <>
+      <Dialog
+        open={isOpen}
+        onClose={onClose}
+        icon={UserCheck}
+        title={`Onboarding: ${p.name}`}
+        subtitle={[p.code, p.designation, p.department].filter(Boolean).join(' · ')}
+        width="max-w-4xl"
+        height="h-[85vh]"
+        footer={footer}
+      >
+        <div className="space-y-5">
+          <div className="grid items-center gap-4 rounded-xl border border-slate-200 bg-slate-50/60 p-4 dark:border-[#1A3125] dark:bg-[#0A110D] sm:grid-cols-[1fr_220px]">
+            <div className="space-y-3">
+              <PersonCell employee={chk.employeeId} size="lg" />
+              <div className="flex flex-wrap items-center gap-1.5">
+                <ChecklistStatusChip status={chk.status} />
+                {chk.overdueTasks > 0 && isOpenChk && <Chip meta={{ label: `${chk.overdueTasks} overdue`, tone: 'rose' }} />}
+                <Chip meta={{ label: `Joining ${fmtDate(chk.employeeId?.joiningDate || chk.startDate)}`, tone: 'slate' }} />
               </div>
-            ) : (
-              filteredTasks.map((task) => {
-                const catMeta = categoryColors[task.category] || categoryColors.hr;
+              {cancelled && chk.cancelReason && (
+                <p className="rounded-lg bg-slate-100 px-3 py-2 text-xs text-slate-700 dark:bg-slate-800/60 dark:text-slate-300">
+                  <span className="font-semibold">Cancelled:</span> {chk.cancelReason}
+                </p>
+              )}
+            </div>
+            <RadialGauge value={progress} label="Progress" caption={`${done} of ${total} tasks`} statusOverride={cancelled ? 'neutral' : chk.overdueTasks > 0 && isOpenChk ? 'warning' : 'good'} />
+          </div>
+
+          {error && !data && <ErrorState error={error} onRetry={refetch} isRetrying={isFetching} title="Could not load the full checklist" />}
+
+          <div className={tabBarCls} role="tablist" aria-label="Checklist sections">
+            {TABS.map(([k, l, Icon]) => (
+              <button key={k} type="button" role="tab" aria-selected={tab === k} className={tabCls(tab === k)} onClick={() => setTab(k)}>
+                <Icon className="h-3.5 w-3.5" aria-hidden="true" /> {l}
+              </button>
+            ))}
+          </div>
+
+          {tab === 'tasks' && (
+            <div className="space-y-5">
+              {adding && (
+                <form onSubmit={submitTask} className="space-y-3 rounded-xl border border-emerald-200 bg-emerald-50/40 p-4 dark:border-[#00C471]/25 dark:bg-[#00C471]/5">
+                  <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Add a task</h3>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <Field label="Title" htmlFor="ob-task-title">
+                      <input id="ob-task-title" required minLength={3} maxLength={200} value={draft.title} onChange={set('title')} className={inputCls} />
+                    </Field>
+                    <Field label="Due date" htmlFor="ob-task-due" optional>
+                      <input id="ob-task-due" type="date" min={isoDate(new Date())} value={draft.dueDate} onChange={set('dueDate')} className={inputCls} />
+                    </Field>
+                    <Field label="Category" htmlFor="ob-task-cat">
+                      <select id="ob-task-cat" value={draft.category} onChange={set('category')} className={inputCls}>
+                        {CATEGORY_ORDER.map((c) => (
+                          <option key={c} value={c}>
+                            {CATEGORIES[c].long}
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                    <Field label="Assigned to" htmlFor="ob-task-role" hint="The owner is picked from this role.">
+                      <select id="ob-task-role" value={draft.roleAssignee} onChange={set('roleAssignee')} className={inputCls}>
+                        {Object.entries(ASSIGNEES).map(([k, l]) => (
+                          <option key={k} value={k}>
+                            {l}
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                  </div>
+                  <Field label="Description" htmlFor="ob-task-desc" optional>
+                    <textarea id="ob-task-desc" rows={2} maxLength={1000} value={draft.description} onChange={set('description')} className={textareaCls} />
+                  </Field>
+                  <div className="flex justify-end gap-2">
+                    <button type="button" className={btn.ghost} onClick={() => setAdding(false)} disabled={addingTask}>
+                      Cancel
+                    </button>
+                    <button type="submit" className={btn.primary} disabled={addingTask}>
+                      <Plus className="h-3.5 w-3.5" aria-hidden="true" /> {addingTask ? 'Adding…' : 'Add task'}
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {groups.length === 0 && <p className="py-10 text-center text-sm text-slate-500 dark:text-slate-400">This checklist has no tasks yet.</p>}
+
+              {groups.map(({ cat, items }) => {
+                const d = items.filter((t) => t.completed).length;
                 return (
-                  <div
-                    key={task._id}
-                    className={`p-3.5 rounded-xl border transition flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-                      task.completed
-                        ? 'border-slate-200 dark:border-[#1A3125] bg-slate-50/40 dark:bg-[#111D17]/50'
-                        : 'border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#111D17] hover:border-emerald-300 dark:hover:border-emerald-800/80'
-                    }`}
-                  >
-                    <div className="flex items-start gap-3 flex-1">
-                      <button
-                        type="button"
-                        disabled={task.completed || isCompleting}
-                        onClick={() => handleTaskToggle(task._id, task.completed, task.title)}
-                        className={`mt-0.5 w-5 h-5 rounded-md flex items-center justify-center border transition shrink-0 cursor-pointer ${
-                          task.completed
-                            ? 'bg-emerald-600 border-emerald-600 text-white'
-                            : 'border-slate-300 dark:border-[#1A3125] hover:border-emerald-500 bg-white dark:bg-[#162820]'
-                        }`}
-                        title={task.completed ? 'Task completed' : 'Mark task complete'}
-                      >
-                        {task.completed && <Check className="w-3.5 h-3.5 stroke-[3]" />}
-                      </button>
-
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span
-                            className={`font-bold text-xs ${
-                              task.completed
-                                ? 'text-slate-400 dark:text-slate-500 line-through'
-                                : 'text-slate-900 dark:text-white'
-                            }`}
-                          >
-                            {task.title}
-                          </span>
-                          <span
-                            className={`text-[9px] font-bold uppercase px-2 py-0.5 rounded-md border ${catMeta.badge}`}
-                          >
-                            {catMeta.label}
-                          </span>
-                          <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-[#162820] text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-[#1A3125] uppercase font-mono">
-                            {task.roleAssignee}
-                          </span>
-                        </div>
-
-                        {task.description && (
-                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                            {task.description}
-                          </p>
-                        )}
-
-                        {task.completed && task.completedAt && (
-                          <p className="text-[10px] text-emerald-600 dark:text-[#00C471] font-mono flex items-center gap-1">
-                            <CheckCircle2 className="w-3 h-3" />
-                            Completed on {new Date(task.completedAt).toLocaleString()}
-                          </p>
-                        )}
+                  <section key={cat} className="space-y-2">
+                    <div className="flex items-center gap-3">
+                      <CategoryChip category={cat} />
+                      <span className="text-xs tabular-nums text-slate-500 dark:text-slate-400">
+                        {d} of {items.length} done
+                      </span>
+                      <div className="ml-auto w-28">
+                        <Meter value={d} max={items.length} label={`${CATEGORIES[cat]?.label || cat} progress`} />
                       </div>
                     </div>
-
-                    <div className="text-right shrink-0 sm:border-l sm:border-slate-100 dark:sm:border-[#1A3125] sm:pl-3">
-                      <span className="text-[9px] text-slate-400 uppercase block font-sans">
-                        Deadline
-                      </span>
-                      <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-300 font-mono">
-                        {task.dueDate ? new Date(task.dueDate).toLocaleDateString() : 'Immediate'}
-                      </span>
-                    </div>
-                  </div>
+                    <ul className="divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200 dark:divide-[#1A3125] dark:border-[#1A3125]">
+                      {items.map((t) => (
+                        <TaskRow key={t._id} task={t} actionable={!cancelled && canWork(chk, t)} />
+                      ))}
+                    </ul>
+                  </section>
                 );
-              })
-            )}
-          </div>
-        </div>
+              })}
+            </div>
+          )}
 
-        {/* Footer */}
-        <div className="px-6 py-3.5 border-t border-slate-200 dark:border-[#1A3125] bg-slate-50 dark:bg-[#162820]/40 flex items-center justify-between">
-          <span className="text-[11px] text-slate-400">
-            Lifecycle Module M18 • Row 18.2
-          </span>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-3.5 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#111D17] text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#162820] transition cursor-pointer"
-            >
-              Close
-            </button>
-            <Can perform="onboard.manage">
-              <button
-                type="button"
-                disabled={isResending}
-                onClick={handleResendWelcomeEmail}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white shadow-xs transition disabled:opacity-50 cursor-pointer"
-              >
-                <Mail className="w-3.5 h-3.5" />
-                {isResending ? 'Sending...' : 'Resend Welcome Email'}
-              </button>
-            </Can>
-          </div>
+          {tab === 'timeline' &&
+            (timeline.length === 0 ? (
+              <p className="py-10 text-center text-sm text-slate-500 dark:text-slate-400">No tasks to place on the timeline.</p>
+            ) : (
+              <ol className="relative ml-3 space-y-4 border-l border-slate-200 pl-6 dark:border-[#1A3125]">
+                {timeline.map((t) => {
+                  const due = dueInfo(t.dueDate, t.completed);
+                  const late = !t.completed && due.tone === 'rose';
+                  const Icon = t.completed ? CheckCircle2 : late ? AlertCircle : Circle;
+                  return (
+                    <li key={t._id} className="relative">
+                      <span
+                        className={`absolute -left-[35px] top-0.5 grid h-5 w-5 place-items-center rounded-full bg-white dark:bg-[#111D17] ${
+                          t.completed ? 'text-[#00a85a] dark:text-[#00C471]' : late ? 'text-rose-600 dark:text-rose-400' : 'text-slate-400'
+                        }`}
+                      >
+                        <Icon className="h-4 w-4" aria-hidden="true" />
+                      </span>
+                      <p className="text-xs font-medium text-slate-500 dark:text-slate-400">{t.dueDate ? fmtDate(t.dueDate) : 'No due date'}</p>
+                      <p className={`text-sm font-semibold ${t.completed ? 'text-slate-500 line-through dark:text-slate-400' : 'text-slate-900 dark:text-white'}`}>{t.title}</p>
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                        <CategoryChip category={t.category} />
+                        <Chip meta={t.completed ? { label: `Done ${fmtDate(t.completedAt)}`, tone: 'emerald' } : due} />
+                      </div>
+                    </li>
+                  );
+                })}
+              </ol>
+            ))}
+
+          {tab === 'details' && (
+            <dl className="grid gap-4 sm:grid-cols-2">
+              <Detail label="Template">{chk.templateId?.name || 'Built-in defaults'}</Detail>
+              <Detail label="Joining date">{fmtDate(chk.employeeId?.joiningDate || chk.startDate)}</Detail>
+              <Detail label="Checklist started">{fmtDate(chk.startDate)}</Detail>
+              <Detail label="Completed on">{chk.completedDate ? fmtDate(chk.completedDate) : 'Not yet'}</Detail>
+              <Detail label="Manager">{chk.employeeId?.managerId ? <PersonCell employee={chk.employeeId.managerId} size="sm" sub={chk.employeeId.managerId.employeeCode || 'Manager'} /> : 'No manager set'}</Detail>
+              <Detail label="Email">{p.email ? <a href={`mailto:${p.email}`} className="text-[#049856] hover:underline dark:text-emerald-300">{p.email}</a> : '—'}</Detail>
+              <Detail label="Department">{p.department || '—'}</Detail>
+              <Detail label="Designation">{p.designation || '—'}</Detail>
+            </dl>
+          )}
         </div>
-      </div>
-    </div>
+      </Dialog>
+
+      <ConfirmDialog
+        isOpen={cancelOpen}
+        title="Cancel this onboarding?"
+        message={`${p.name}'s open tasks will stop and owners will no longer see them. This cannot be undone.`}
+        confirmText="Cancel onboarding"
+        cancelText="Keep it"
+        confirmVariant="danger"
+        icon={Ban}
+        isLoading={cancelling}
+        onConfirm={confirmCancel}
+        onCancel={() => !cancelling && setCancelOpen(false)}
+        details={
+          <label className="block">
+            <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">Reason (required)</span>
+            <textarea rows={3} value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} placeholder="For example: offer withdrawn before joining" className={`${textareaCls} mt-1.5`} />
+          </label>
+        }
+      />
+    </>
   );
 };
+
+function Detail({ label, children }) {
+  return (
+    <div className="rounded-xl border border-slate-200 p-3 dark:border-[#1A3125]">
+      <dt className="text-xs text-slate-500 dark:text-slate-400">{label}</dt>
+      <dd className="mt-1 text-sm font-medium text-slate-900 dark:text-white">{children}</dd>
+    </div>
+  );
+}
+
+function TaskRow({ task: t, actionable }) {
+  const owner = t.ownerId && typeof t.ownerId === 'object' ? t.ownerId : null;
+  const doneBy = t.completedBy && typeof t.completedBy === 'object' ? t.completedBy : null;
+  return (
+    <li className="flex flex-col gap-3 bg-white p-4 transition-colors hover:bg-slate-50/70 dark:bg-[#111D17] dark:hover:bg-[#13221B] sm:flex-row sm:items-start">
+      {t.completed ? (
+        <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-[#00a85a] dark:text-[#00C471]" aria-label="Done" />
+      ) : (
+        <Circle className="mt-0.5 h-5 w-5 shrink-0 text-slate-300 dark:text-slate-600" aria-label="Open" />
+      )}
+      <div className="min-w-0 flex-1 space-y-1.5">
+        <p className={`text-sm font-semibold ${t.completed ? 'text-slate-500 line-through dark:text-slate-400' : 'text-slate-900 dark:text-white'}`}>{t.title}</p>
+        {t.description && <p className="text-xs text-slate-500 dark:text-slate-400">{t.description}</p>}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-slate-600 dark:text-slate-300">
+          <span className="inline-flex items-center gap-1.5">
+            {owner ? <Avatar name={owner.name} src={owner.avatar} size="sm" /> : <User className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />}
+            {owner?.name || (t.ownerId ? 'Assigned' : 'Unassigned')}
+          </span>
+          <span className="text-slate-500 dark:text-slate-400">Role: {ASSIGNEES[t.roleAssignee] || t.roleAssignee}</span>
+          {!t.completed && <Chip meta={dueInfo(t.dueDate)} />}
+        </div>
+        {t.completed && (
+          <p className="text-xs text-emerald-700 dark:text-emerald-300">
+            Done {fmtDateTime(t.completedAt)}
+            {doneBy?.name && ` by ${doneBy.name}`}
+          </p>
+        )}
+        {t.notes && <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-700 dark:bg-[#0A110D] dark:text-slate-300">{t.notes}</p>}
+      </div>
+      {actionable && <TaskActions task={t} />}
+    </li>
+  );
+}

@@ -33,7 +33,7 @@ import { notify } from '../../services/notify.service.js';
 import { emitToCompany } from '../../services/socket.service.js';
 import { initializeEmployeeLeaveBalances } from '../leaves/leave.service.js';
 import { assertEmployeeAssetClearance } from '../assets/asset.service.js';
-import { initOnboardingForEmployee } from '../onboarding/onboarding.service.js';
+import { initOnboardingForEmployee, initOffboardingForEmployee } from '../onboarding/onboarding.service.js';
 import { SettingService } from '../settings/setting.service.js';
 
 /**
@@ -694,6 +694,22 @@ export const updateEmployeeStatus = async (id, { status, reason }, actor) => {
   } else if (status === 'Active' && employee.userId) {
     // Re-activating employee re-activates login account
     await User.findByIdAndUpdate(employee.userId, { isActive: true });
+  }
+
+  // Exits started here (not through a resignation) still get an exit clearance checklist
+  if (['Terminated', 'Notice'].includes(status) && beforeStatus !== status) {
+    try {
+      const Resignation = (await import('../../models/resignation.model.js')).default;
+      const accepted = await Resignation.findOne({ employeeId: employee._id, status: 'accepted', isDeleted: false }).sort({ decidedAt: -1 }).lean();
+      await initOffboardingForEmployee({
+        employeeId: employee._id,
+        lastWorkingDay: status === 'Terminated' ? new Date() : accepted?.officialLastWorkingDay || new Date(Date.now() + 30 * 86400000),
+        exitType: status === 'Terminated' ? 'termination' : 'resignation',
+        resignationId: accepted?._id || null
+      });
+    } catch (err) {
+      console.error('[Offboarding Init Error]', err.message);
+    }
   }
 
   await recordAuditLog({

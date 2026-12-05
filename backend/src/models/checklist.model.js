@@ -105,6 +105,12 @@ const ChecklistSchema = new mongoose.Schema(
       type: Date,
       default: null
     },
+    // Offboarding context: anchors task due dates and the service letters
+    lastWorkingDay: { type: Date, default: null },
+    exitType: { type: String, enum: ['resignation', 'termination', null], default: null },
+    resignationId: { type: mongoose.Schema.Types.ObjectId, ref: 'Resignation', default: null },
+    cancelReason: { type: String, trim: true, default: '', maxlength: 500 },
+    cancelledAt: { type: Date, default: null },
     tasks: {
       type: [ChecklistTaskItemSchema],
       default: []

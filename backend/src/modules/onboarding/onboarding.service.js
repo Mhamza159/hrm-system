@@ -1,15 +1,22 @@
 /**
  * @file onboarding.service.js
- * @description Core Domain Service for Employee Lifecycle (M18 Onboarding & Offboarding).
- * 
- * SPECIFICATION & INTEGRITY:
- * - Module: M18 Onboarding & Offboarding (BUILD-GUIDE Section 21 · Rows 18.1 to 18.11)
- * - Security: PBAC Scoped Access Control & Field-Level Audit Trails.
- * - Integrations: Asset Clearance assertion (M23), Email Service (M2), PDFKit streaming.
+ * @description Employee lifecycle (M18): checklist templates, onboarding, resignations,
+ * exit clearance, exit interviews, service letters, settlement read-out and the lifecycle overview.
+ *
+ * Rules
+ * - Visibility follows the permission scope resolved by checkPermission (req.permissionScope):
+ *   all = everyone; department/team = my department, departments I head and my direct reports;
+ *   own = me.
+ * - A resignation is decided once, while submitted. Accepting puts the employee in Notice and opens
+ *   the exit clearance, with task due dates counted from the official last working day.
+ *   The employee may withdraw while it is still submitted.
+ * - Terminations and direct Notice changes (employees module) also open the exit clearance.
+ * - Clearance is signed off per category; IT and the final sign-off need every asset returned.
+ * - Money is not computed here: the payroll final settlement owns it. This module only shows its
+ *   status next to live loan, leave and asset figures.
  */
 
 import PDFDocument from 'pdfkit';
-import mongoose from 'mongoose';
 import ChecklistTemplate from '../../models/checklistTemplate.model.js';
 import Checklist from '../../models/checklist.model.js';
 import Resignation from '../../models/resignation.model.js';
@@ -18,258 +25,237 @@ import { Employee } from '../../models/employee.model.js';
 import { User } from '../../models/user.model.js';
 import { Department } from '../../models/department.model.js';
 import { Role } from '../../models/role.model.js';
+import { Asset } from '../../models/asset.model.js';
+import { Loan } from '../../models/loan.model.js';
+import { LeaveBalance } from '../../models/leaveBalance.model.js';
+import '../../models/leaveType.model.js'; // registers LeaveType for balance populate
+import { FinalSettlement } from '../../models/finalSettlement.model.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { recordAuditLog } from '../../services/audit.service.js';
 import { emailService } from '../../services/email.service.js';
 import { notify } from '../../services/notify.service.js';
-import { assertEmployeeAssetClearance } from '../assets/asset.service.js';
+import { assertEmployeeAssetClearance, getEmployeeActiveAssets } from '../assets/asset.service.js';
 import { SettingService } from '../settings/setting.service.js';
 import { assertSuperAdminIfApplicantIsHR } from '../../utils/hrApprovalGuard.js';
 
-// =========================================================================
-// SLICE 1: CHECKLIST TEMPLATE MASTER AUTHORING (18.1)
-// =========================================================================
+const DAY = 86_400_000;
+const CATEGORIES = ['it', 'hr', 'department', 'finance', 'admin'];
+const ACTIVE = ['pending', 'in_progress'];
+const EMP_SELECT = 'name employeeCode email avatar departmentId designationId managerId userId joiningDate status';
+const EMP_POPULATE = {
+  path: 'employeeId',
+  select: EMP_SELECT,
+  populate: [
+    { path: 'departmentId', select: 'name code' },
+    { path: 'designationId', select: 'title' },
+    { path: 'managerId', select: 'name employeeCode avatar' }
+  ]
+};
+
+const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const sameId = (a, b) => Boolean(a && b) && String(a._id || a) === String(b._id || b);
+const startOfDay = (d) => {
+  const x = new Date(d);
+  x.setHours(0, 0, 0, 0);
+  return x;
+};
+const fmtDay = (d) => new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+
+const audit = (user, action, resource, resourceId, extra = {}) =>
+  recordAuditLog({ actorId: user?._id, action, module: 'onboarding', resource, resourceId, ...extra })
+    .catch((err) => console.error('[Audit Error]', err.message));
+
+const tell = (userIds, payload) => {
+  const ids = [...new Set(userIds.filter(Boolean).map(String))];
+  if (!ids.length) return Promise.resolve();
+  return notify(ids, { type: 'onboarding', ...payload }).catch((err) => console.error('[Notify Error]', err.message));
+};
+
+const usersWithRole = async (name) => {
+  const role = await Role.findOne({ name }).select('_id').lean();
+  return role ? User.find({ roles: role._id, isActive: true }).select('_id').lean() : [];
+};
+const hrUserIds = async () => (await usersWithRole('HR Manager')).map((u) => u._id);
+
+/* ------------------------------------------------------------------ scope */
+
+/**
+ * Employee ids the caller may see, or null when unrestricted.
+ * @returns {Promise<null|import('mongoose').Types.ObjectId[]>}
+ */
+export const scopedEmployeeIds = async (user, scope) => {
+  if (scope === 'all') return null;
+  const me = await Employee.findOne({ userId: user._id, isDeleted: false }).select('_id departmentId').lean();
+  if (!me) return [];
+  if (scope !== 'department' && scope !== 'team') return [me._id];
+  const headed = await Department.find({ headId: user._id }).distinct('_id');
+  const depts = [me.departmentId, ...headed].filter(Boolean);
+  return Employee.find({ isDeleted: false, $or: [{ departmentId: { $in: depts } }, { managerId: me._id }, { _id: me._id }] }).distinct('_id');
+};
+
+const assertInScope = async (employeeId, user, scope, what = 'record') => {
+  const ids = await scopedEmployeeIds(user, scope);
+  if (ids && !ids.some((id) => sameId(id, employeeId))) {
+    throw new ApiError(403, `Forbidden: this ${what} is outside your access scope`);
+  }
+};
+
+/* ------------------------------------------------------- task instantiation */
+
+/** Users who own each assignee role for this employee. IT tasks fall back to HR when no Super Admin is active. */
+const resolveOwners = async (employee) => {
+  let manager = null;
+  if (employee.managerId) {
+    manager = (await Employee.findById(employee.managerId).select('userId').lean())?.userId || null;
+  }
+  if (!manager && employee.departmentId) {
+    manager = (await Department.findById(employee.departmentId).select('headId').lean())?.headId || null;
+  }
+  const [hr] = await usersWithRole('HR Manager');
+  const [it] = await usersWithRole('Super Admin');
+  return { employee: employee.userId || null, manager, hr: hr?._id || null, it_admin: it?._id || hr?._id || null };
+};
+
+const buildTasks = (rawTasks, owners, anchor) =>
+  rawTasks.map((t) => ({
+    title: t.title,
+    description: t.description || '',
+    category: t.category || 'hr',
+    roleAssignee: t.roleAssignee || 'employee',
+    ownerId: owners[t.roleAssignee || 'employee'] || null,
+    dueDate: new Date(anchor.getTime() + (Number.isFinite(t.dueDaysOffset) ? t.dueDaysOffset : 0) * DAY),
+    completed: false
+  }));
+
+/** Recomputes progress and status after any task change. */
+const recompute = (checklist) => {
+  const total = checklist.tasks.length;
+  const done = checklist.tasks.filter((t) => t.completed).length;
+  checklist.progressPercent = total ? Math.round((done / total) * 100) : 0;
+  if (total && done === total) {
+    checklist.status = 'completed';
+    checklist.completedDate = checklist.completedDate || new Date();
+  } else {
+    checklist.status = done > 0 ? 'in_progress' : (checklist.type === 'onboarding' ? 'in_progress' : 'pending');
+    checklist.completedDate = null;
+  }
+};
+
+const pickTemplate = async (type, departmentId, templateId) => {
+  if (templateId) {
+    const t = await ChecklistTemplate.findOne({ _id: templateId, type, isDeleted: false });
+    if (t) return t;
+  }
+  if (departmentId) {
+    const t = await ChecklistTemplate.findOne({ type, departmentId, isActive: true, isDeleted: false }).sort({ updatedAt: -1 });
+    if (t) return t;
+  }
+  return ChecklistTemplate.findOne({ type, departmentId: null, isActive: true, isDeleted: false }).sort({ updatedAt: -1 });
+};
+
+const DEFAULT_ONBOARDING = [
+  { title: 'Complete employee profile and emergency contacts', description: 'Fill in personal details, emergency contacts and bank info.', category: 'hr', roleAssignee: 'employee', dueDaysOffset: 1 },
+  { title: 'Provision workstation and credentials', description: 'Laptop, work email and access permissions.', category: 'it', roleAssignee: 'it_admin', dueDaysOffset: 0 },
+  { title: 'Team orientation', description: 'Meet the manager and team, review current work and expectations.', category: 'department', roleAssignee: 'manager', dueDaysOffset: 3 }
+];
+const DEFAULT_OFFBOARDING = [
+  { title: 'Return laptop, access card and hardware tokens', description: 'Hand company assets back to IT.', category: 'it', roleAssignee: 'it_admin', dueDaysOffset: 0 },
+  { title: 'Settle expense claims and advances', description: 'Clear pending expense claims and advance balances.', category: 'finance', roleAssignee: 'hr', dueDaysOffset: 0 },
+  { title: 'Project handover and documentation sign-off', description: 'Hand over repositories, credentials and work documents.', category: 'department', roleAssignee: 'manager', dueDaysOffset: -3 },
+  { title: 'Exit clearance and final payroll', description: 'Verify asset returns and release service certificates.', category: 'hr', roleAssignee: 'hr', dueDaysOffset: 0 }
+];
+
+/* =================================================================== templates */
 
 export const createChecklistTemplate = async ({ templateData, user, ipAddress, userAgent }) => {
-  const normalizedName = templateData.name.trim();
-
-  const existing = await ChecklistTemplate.findOne({
-    name: { $regex: new RegExp(`^${normalizedName}$`, 'i') },
-    isDeleted: false
-  });
-
-  if (existing) {
-    throw new ApiError(409, `Checklist template '${normalizedName}' already exists`);
+  const name = templateData.name.trim();
+  if (await ChecklistTemplate.exists({ name: { $regex: `^${escapeRegex(name)}$`, $options: 'i' }, isDeleted: false })) {
+    throw new ApiError(409, `Checklist template '${name}' already exists`);
   }
-
-  const template = await ChecklistTemplate.create({
-    ...templateData,
-    name: normalizedName,
-    createdBy: user._id
-  });
-
-  await recordAuditLog({
-    actorId: user._id,
-    action: 'onboard.manage',
-    module: 'onboarding',
-    resource: 'ChecklistTemplate',
-    resourceId: template._id,
-    after: template.toObject(),
-    ipAddress,
-    userAgent
-  }).catch((err) => console.error('[Audit Error]', err.message));
-
+  const template = await ChecklistTemplate.create({ ...templateData, name, createdBy: user._id });
+  audit(user, 'onboard.manage', 'ChecklistTemplate', template._id, { after: template.toObject(), ipAddress, userAgent });
   return template;
 };
 
-export const getChecklistTemplates = async ({ filters = {}, user }) => {
+export const getChecklistTemplates = async ({ filters = {} }) => {
   const query = { isDeleted: false };
-
-  if (filters.type) {
-    query.type = filters.type;
-  }
-
-  if (filters.departmentId) {
-    query.departmentId = filters.departmentId;
-  }
-
-  if (filters.isActive !== undefined) {
-    query.isActive = filters.isActive === 'true' || filters.isActive === true;
-  }
+  if (filters.type) query.type = filters.type;
+  if (filters.departmentId) query.departmentId = filters.departmentId;
+  if (filters.isActive !== undefined) query.isActive = filters.isActive === 'true' || filters.isActive === true;
 
   const templates = await ChecklistTemplate.find(query)
     .populate('departmentId', 'name code')
     .populate('createdBy', 'name email')
-    .sort({ createdAt: -1 });
-
-  return templates;
+    .sort({ createdAt: -1 })
+    .lean();
+  const usage = await Checklist.aggregate([
+    { $match: { isDeleted: false, templateId: { $in: templates.map((t) => t._id) } } },
+    { $group: { _id: '$templateId', count: { $sum: 1 }, active: { $sum: { $cond: [{ $in: ['$status', ACTIVE] }, 1, 0] } } } }
+  ]);
+  const byId = new Map(usage.map((u) => [String(u._id), u]));
+  return templates.map((t) => ({ ...t, usageCount: byId.get(String(t._id))?.count || 0, activeUsage: byId.get(String(t._id))?.active || 0 }));
 };
 
 export const getChecklistTemplateById = async (id) => {
   const template = await ChecklistTemplate.findOne({ _id: id, isDeleted: false })
     .populate('departmentId', 'name code')
     .populate('createdBy', 'name email');
-
-  if (!template) {
-    throw new ApiError(404, 'Checklist template not found');
-  }
-
+  if (!template) throw new ApiError(404, 'Checklist template not found');
   return template;
 };
 
 export const updateChecklistTemplate = async ({ id, updateData, user, ipAddress, userAgent }) => {
   const template = await ChecklistTemplate.findOne({ _id: id, isDeleted: false });
-
-  if (!template) {
-    throw new ApiError(404, 'Checklist template not found');
-  }
-
-  if (updateData.name && updateData.name.trim().toLowerCase() !== template.name.toLowerCase()) {
-    const duplicate = await ChecklistTemplate.findOne({
-      _id: { $ne: id },
-      name: { $regex: new RegExp(`^${updateData.name.trim()}$`, 'i') },
-      isDeleted: false
-    });
-    if (duplicate) {
-      throw new ApiError(409, `A checklist template named '${updateData.name.trim()}' already exists`);
-    }
-    template.name = updateData.name.trim();
-  }
-
+  if (!template) throw new ApiError(404, 'Checklist template not found');
   const before = template.toObject();
 
-  if (updateData.type !== undefined) template.type = updateData.type;
-  if (updateData.departmentId !== undefined) template.departmentId = updateData.departmentId;
-  if (updateData.tasks !== undefined) template.tasks = updateData.tasks;
-  if (updateData.isActive !== undefined) template.isActive = updateData.isActive;
-
+  if (updateData.name && updateData.name.trim().toLowerCase() !== template.name.toLowerCase()) {
+    const name = updateData.name.trim();
+    if (await ChecklistTemplate.exists({ _id: { $ne: id }, name: { $regex: `^${escapeRegex(name)}$`, $options: 'i' }, isDeleted: false })) {
+      throw new ApiError(409, `A checklist template named '${name}' already exists`);
+    }
+    template.name = name;
+  }
+  for (const key of ['type', 'departmentId', 'tasks', 'isActive']) {
+    if (updateData[key] !== undefined) template[key] = updateData[key];
+  }
   await template.save();
-
-  await recordAuditLog({
-    actorId: user._id,
-    action: 'onboard.manage',
-    module: 'onboarding',
-    resource: 'ChecklistTemplate',
-    resourceId: template._id,
-    before,
-    after: template.toObject(),
-    ipAddress,
-    userAgent
-  }).catch((err) => console.error('[Audit Error]', err.message));
-
+  audit(user, 'onboard.manage', 'ChecklistTemplate', template._id, { before, after: template.toObject(), ipAddress, userAgent });
   return template;
+};
+
+export const duplicateChecklistTemplate = async ({ id, user }) => {
+  const src = await ChecklistTemplate.findOne({ _id: id, isDeleted: false }).lean();
+  if (!src) throw new ApiError(404, 'Checklist template not found');
+  let name = `${src.name} (copy)`;
+  for (let n = 2; await ChecklistTemplate.exists({ name, isDeleted: false }); n += 1) name = `${src.name} (copy ${n})`;
+  const copy = await ChecklistTemplate.create({
+    name,
+    type: src.type,
+    departmentId: src.departmentId,
+    tasks: src.tasks.map(({ _id, ...t }) => t),
+    isActive: false,
+    createdBy: user._id
+  });
+  audit(user, 'onboard.manage', 'ChecklistTemplate', copy._id, { after: { duplicatedFrom: src._id } });
+  return copy;
 };
 
 export const deleteChecklistTemplate = async ({ id, user, ipAddress, userAgent }) => {
   const template = await ChecklistTemplate.findOne({ _id: id, isDeleted: false });
-
-  if (!template) {
-    throw new ApiError(404, 'Checklist template not found');
-  }
-
-  const before = template.toObject();
+  if (!template) throw new ApiError(404, 'Checklist template not found');
   template.isDeleted = true;
   await template.save();
-
-  await recordAuditLog({
-    actorId: user._id,
-    action: 'onboard.manage',
-    module: 'onboarding',
-    resource: 'ChecklistTemplate',
-    resourceId: template._id,
-    before,
-    after: { isDeleted: true },
-    ipAddress,
-    userAgent
-  }).catch((err) => console.error('[Audit Error]', err.message));
-
+  audit(user, 'onboard.manage', 'ChecklistTemplate', template._id, { after: { isDeleted: true }, ipAddress, userAgent });
   return { message: 'Checklist template deleted successfully' };
 };
 
-// =========================================================================
-// SLICE 2: AUTOMATED ONBOARDING CHECKLIST INGESTION (18.2)
-// =========================================================================
+/* ================================================================= onboarding */
 
 export const initOnboardingForEmployee = async ({ employee, templateId }) => {
-  let template = null;
-  if (templateId) {
-    template = await ChecklistTemplate.findOne({ _id: templateId, isDeleted: false });
-  } else if (employee.departmentId) {
-    template = await ChecklistTemplate.findOne({
-      type: 'onboarding',
-      departmentId: employee.departmentId,
-      isActive: true,
-      isDeleted: false
-    });
-  }
-
-  if (!template) {
-    template = await ChecklistTemplate.findOne({
-      type: 'onboarding',
-      departmentId: null,
-      isActive: true,
-      isDeleted: false
-    });
-  }
-
-  const rawTasks = template?.tasks?.length
-    ? template.tasks
-    : [
-        {
-          title: 'Complete Employee Profile & Emergency Contacts',
-          description: 'Fill in personal details, emergency contacts, and bank info.',
-          category: 'hr',
-          roleAssignee: 'employee',
-          dueDaysOffset: 1,
-          isMandatory: true
-        },
-        {
-          title: 'Provision Corporate Workstation & Credentials',
-          description: 'Setup company laptop, work email, and access permissions.',
-          category: 'it',
-          roleAssignee: 'it_admin',
-          dueDaysOffset: 0,
-          isMandatory: true
-        },
-        {
-          title: 'Team Orientation & Sprint Introduction',
-          description: 'Meet manager and team, review ongoing sprints and expectations.',
-          category: 'department',
-          roleAssignee: 'manager',
-          dueDaysOffset: 3,
-          isMandatory: true
-        }
-      ];
-
-  // Resolve Manager User
-  let managerUserId = null;
-  if (employee.managerId) {
-    const mgrEmp = await Employee.findById(employee.managerId).select('userId');
-    if (mgrEmp?.userId) managerUserId = mgrEmp.userId;
-  }
-  if (!managerUserId && employee.departmentId) {
-    const dept = await Department.findById(employee.departmentId);
-    if (dept?.headId) {
-      managerUserId = dept.headId;
-    }
-  }
-
-  // Resolve HR User
-  const hrRole = await Role.findOne({ name: 'HR Manager' });
-  const hrUser = hrRole ? await User.findOne({ roles: hrRole._id, isActive: true }) : null;
-
-  // Resolve IT Admin
-  const saRole = await Role.findOne({ name: 'Super Admin' });
-  const itUser = saRole ? await User.findOne({ roles: saRole._id, isActive: true }) : null;
-
+  const template = await pickTemplate('onboarding', employee.departmentId, templateId);
+  const owners = await resolveOwners(employee);
   const startDate = employee.joiningDate ? new Date(employee.joiningDate) : new Date();
-
-  const instantiatedTasks = rawTasks.map((t) => {
-    let ownerId = null;
-    if (t.roleAssignee === 'employee') {
-      ownerId = employee.userId || null;
-    } else if (t.roleAssignee === 'manager') {
-      ownerId = managerUserId;
-    } else if (t.roleAssignee === 'hr') {
-      ownerId = hrUser?._id || null;
-    } else if (t.roleAssignee === 'it_admin') {
-      ownerId = itUser?._id || hrUser?._id || null;
-    }
-
-    const offsetDays = typeof t.dueDaysOffset === 'number' ? t.dueDaysOffset : 0;
-    const dueDate = new Date(startDate.getTime() + offsetDays * 86400000);
-
-    return {
-      title: t.title,
-      description: t.description || '',
-      category: t.category || 'hr',
-      roleAssignee: t.roleAssignee || 'employee',
-      ownerId,
-      dueDate,
-      completed: false
-    };
-  });
-
   const checklist = await Checklist.create({
     employeeId: employee._id,
     templateId: template?._id || null,
@@ -277,769 +263,549 @@ export const initOnboardingForEmployee = async ({ employee, templateId }) => {
     status: 'in_progress',
     startDate,
     progressPercent: 0,
-    tasks: instantiatedTasks
+    tasks: buildTasks(template?.tasks?.length ? template.tasks : DEFAULT_ONBOARDING, owners, startDate)
   });
-
+  const others = [owners.manager, owners.hr, owners.it_admin].filter((id) => id && !sameId(id, owners.employee));
+  tell(others, { title: 'New onboarding tasks', body: `You have onboarding tasks for ${employee.name}.`, link: '/onboarding/my-tasks' });
   return checklist;
 };
 
-export const getOnboardings = async ({ query = {}, user }) => {
-  const filter = { type: query.type || 'onboarding', isDeleted: false };
-  if (query.status) {
-    filter.status = query.status;
-  }
-
-  const userRoles = user.roles?.map((r) => r.name || r) || [];
-  const isSuperAdmin = userRoles.includes('Super Admin');
-  const isHR = userRoles.includes('HR Manager');
-  const isDeptManager = userRoles.includes('Department Manager');
-
-  if (isSuperAdmin || isHR) {
-    // HR & Admin see all
-  } else if (isDeptManager) {
-    const mgrEmp = await Employee.findOne({ userId: user._id });
-    if (mgrEmp?.departmentId) {
-      const deptEmployees = await Employee.find({ departmentId: mgrEmp.departmentId }).select('_id');
-      filter.employeeId = { $in: deptEmployees.map((e) => e._id) };
-    } else if (mgrEmp) {
-      const subordinates = await Employee.find({ managerId: mgrEmp._id }).select('_id');
-      filter.employeeId = { $in: subordinates.map((e) => e._id) };
-    }
-  } else {
-    const emp = await Employee.findOne({ userId: user._id }).select('_id');
-    if (emp) {
-      filter.employeeId = emp._id;
-    } else {
-      return [];
-    }
-  }
-
-  const checklists = await Checklist.find(filter)
-    .populate({
-      path: 'employeeId',
-      select: 'name firstName lastName employeeCode workEmail departmentId designationId',
-      populate: [
-        { path: 'departmentId', select: 'name code' },
-        { path: 'designationId', select: 'title' }
-      ]
-    })
-    .populate('templateId', 'name')
-    .sort({ createdAt: -1 });
-
-  return checklists;
+/** Adds overdue / next-due facts to a lean checklist. */
+const withTaskFacts = (c) => {
+  const now = Date.now();
+  const open = (c.tasks || []).filter((t) => !t.completed);
+  const overdue = open.filter((t) => t.dueDate && new Date(t.dueDate).getTime() < now);
+  const next = open.filter((t) => t.dueDate).sort((a, b) => new Date(a.dueDate) - new Date(b.dueDate))[0];
+  return {
+    ...c,
+    totalTasks: (c.tasks || []).length,
+    completedTasks: (c.tasks || []).length - open.length,
+    overdueTasks: ACTIVE.includes(c.status) ? overdue.length : 0,
+    nextDueDate: next?.dueDate || null
+  };
 };
 
-export const getOnboardingById = async (id, user) => {
-  const checklist = await Checklist.findOne({ _id: id, isDeleted: false })
-    .populate({
-      path: 'employeeId',
-      select: 'name firstName lastName employeeCode workEmail departmentId designationId userId',
-      populate: [
-        { path: 'departmentId', select: 'name code' },
-        { path: 'designationId', select: 'title' }
-      ]
-    })
+const listChecklists = async ({ type, query = {}, user, scope }) => {
+  const filter = { type, isDeleted: false };
+  if (query.status) filter.status = query.status;
+  const ids = await scopedEmployeeIds(user, scope);
+  if (ids) filter.employeeId = { $in: ids };
+  if (query.departmentId) {
+    const inDept = await Employee.find({ departmentId: query.departmentId }).distinct('_id');
+    filter.employeeId = { $in: ids ? inDept.filter((d) => ids.some((i) => sameId(i, d))) : inDept };
+  }
+  const rows = await Checklist.find(filter)
+    .populate(EMP_POPULATE)
     .populate('templateId', 'name')
-    .populate('tasks.ownerId', 'name email')
-    .populate('tasks.completedBy', 'name email');
-
-  if (!checklist) {
-    throw new ApiError(404, 'Checklist instance not found');
-  }
-
-  const userRoles = user?.roles?.map((r) => r.name || r) || [];
-  const isSuperAdmin = userRoles.includes('Super Admin');
-  const isHR = userRoles.includes('HR Manager');
-  const isDeptManager = userRoles.includes('Department Manager');
-
-  if (!isSuperAdmin && !isHR) {
-    if (isDeptManager) {
-      const mgrEmp = await Employee.findOne({ userId: user._id }).select('_id departmentId');
-      const empDept = checklist.employeeId?.departmentId?._id?.toString() || checklist.employeeId?.departmentId?.toString();
-      if (!mgrEmp?.departmentId || empDept !== mgrEmp.departmentId.toString()) {
-        throw new ApiError(403, 'Forbidden: You cannot access onboarding records outside your department');
-      }
-    } else {
-      if (checklist.employeeId?.userId?.toString() !== user._id?.toString()) {
-        throw new ApiError(403, 'Forbidden: You can only access your own onboarding record');
-      }
-    }
-  }
-
-  return checklist;
+    .populate('resignationId', 'reason officialLastWorkingDay intendedLastWorkingDay status')
+    .sort({ createdAt: -1 })
+    .lean();
+  // Records of employees that were removed from the database can no longer be acted on
+  return rows.filter((r) => r.employeeId).map(withTaskFacts);
 };
 
-// =========================================================================
-// SLICE 3: TASK OWNERSHIP & COMPLETION TRACKING (18.3)
-// =========================================================================
+export const getOnboardings = ({ query, user, scope }) => listChecklists({ type: 'onboarding', query, user, scope });
+
+const loadChecklist = async (id, user, scope, type) => {
+  const filter = { _id: id, isDeleted: false };
+  if (type) filter.type = type;
+  const checklist = await Checklist.findOne(filter)
+    .populate(EMP_POPULATE)
+    .populate('templateId', 'name')
+    .populate('resignationId')
+    .populate('tasks.ownerId', 'name email avatar')
+    .populate('tasks.completedBy', 'name email')
+    .lean();
+  if (!checklist) throw new ApiError(404, 'Checklist not found');
+  await assertInScope(checklist.employeeId?._id, user, scope, 'checklist');
+  return withTaskFacts(checklist);
+};
+
+export const getOnboardingById = (id, user, scope) => loadChecklist(id, user, scope, 'onboarding');
+
+/* ================================================================== my tasks */
 
 export const getMyAssignedTasks = async ({ user }) => {
-  const emp = await Employee.findOne({ userId: user._id });
+  const emp = await Employee.findOne({ userId: user._id }).select('_id').lean();
+  const or = [{ 'tasks.ownerId': user._id }];
+  if (emp) or.push({ employeeId: emp._id, 'tasks.roleAssignee': 'employee' });
 
-  const query = {
-    isDeleted: false,
-    $or: [
-      { 'tasks.ownerId': user._id }
-    ]
-  };
+  const checklists = await Checklist.find({ isDeleted: false, status: { $ne: 'cancelled' }, $or: or })
+    .populate('employeeId', 'name employeeCode avatar')
+    .lean();
 
-  if (emp) {
-    query.$or.push({
-      employeeId: emp._id,
-      'tasks.roleAssignee': 'employee'
-    });
-  }
-
-  const checklists = await Checklist.find(query).populate('employeeId', 'name employeeCode');
-
-  const myTasks = [];
+  const mine = [];
   for (const chk of checklists) {
     for (const t of chk.tasks) {
-      const isOwner =
-        (t.ownerId && t.ownerId.toString() === user._id.toString()) ||
-        (emp && chk.employeeId?._id?.toString() === emp._id.toString() && t.roleAssignee === 'employee');
-
-      if (isOwner) {
-        myTasks.push({
-          _id: t._id,
-          checklistId: chk._id,
-          employeeName: chk.employeeId?.name || 'Employee',
-          title: t.title,
-          description: t.description,
-          category: t.category,
-          roleAssignee: t.roleAssignee,
-          dueDate: t.dueDate,
-          completed: t.completed,
-          completedAt: t.completedAt,
-          notes: t.notes
-        });
-      }
+      const isOwner = sameId(t.ownerId, user._id) || (emp && sameId(chk.employeeId, emp._id) && t.roleAssignee === 'employee');
+      if (!isOwner) continue;
+      mine.push({
+        _id: t._id,
+        checklistId: chk._id,
+        checklistType: chk.type,
+        checklistStatus: chk.status,
+        employeeId: chk.employeeId?._id,
+        employeeName: chk.employeeId?.name || 'Employee',
+        employeeCode: chk.employeeId?.employeeCode || '',
+        employeeAvatar: chk.employeeId?.avatar || '',
+        isSelf: Boolean(emp && sameId(chk.employeeId, emp._id)),
+        title: t.title,
+        description: t.description,
+        category: t.category,
+        roleAssignee: t.roleAssignee,
+        dueDate: t.dueDate,
+        completed: t.completed,
+        completedAt: t.completedAt,
+        notes: t.notes
+      });
     }
   }
-
-  // Sort by dueDate ascending
-  myTasks.sort((a, b) => {
-    if (!a.dueDate) return 1;
-    if (!b.dueDate) return -1;
-    return new Date(a.dueDate) - new Date(b.dueDate);
-  });
-
-  return myTasks;
+  return mine.sort((a, b) => (a.dueDate ? new Date(a.dueDate) : Infinity) - (b.dueDate ? new Date(b.dueDate) : Infinity));
 };
 
-export const completeChecklistTask = async ({ taskId, user, notes = '', ipAddress, userAgent }) => {
-  const checklist = await Checklist.findOne({
-    'tasks._id': taskId,
-    isDeleted: false
+const findTask = async (taskId) => {
+  const checklist = await Checklist.findOne({ 'tasks._id': taskId, isDeleted: false });
+  const task = checklist?.tasks.id(taskId);
+  if (!task) throw new ApiError(404, 'Checklist task not found');
+  return { checklist, task };
+};
+
+const canWorkTask = async (checklist, task, user, scope) => {
+  if (scope === 'all') return true;
+  if (sameId(task.ownerId, user._id)) return true;
+  const emp = await Employee.findOne({ userId: user._id }).select('_id').lean();
+  return Boolean(emp && sameId(checklist.employeeId, emp._id) && task.roleAssignee === 'employee');
+};
+
+const announceCompletion = async (checklist) => {
+  const emp = await Employee.findById(checklist.employeeId).select('name userId managerId departmentId').lean();
+  const owners = await resolveOwners(emp || {});
+  const isOn = checklist.type === 'onboarding';
+  tell([...(await hrUserIds()), owners.manager, emp?.userId], {
+    title: isOn ? 'Onboarding complete' : 'Exit clearance complete',
+    body: isOn ? `${emp?.name} has finished every onboarding task.` : `${emp?.name} is fully cleared. Service letters and the final settlement can now go ahead.`,
+    link: isOn ? '/onboarding' : '/offboarding'
   });
+};
 
-  if (!checklist) {
-    throw new ApiError(404, 'Checklist task not found');
-  }
-
-  const task = checklist.tasks.id(taskId);
-  if (!task) {
-    throw new ApiError(404, 'Task item not found');
-  }
-
-  const userRoles = user.roles?.map((r) => r.name || r) || [];
-  const isSuperAdmin = userRoles.includes('Super Admin');
-  const isHR = userRoles.includes('HR Manager');
-
-  // Verify ownership if not HR/Admin
-  if (!isSuperAdmin && !isHR) {
-    const isOwner = task.ownerId && task.ownerId.toString() === user._id.toString();
-    const emp = await Employee.findOne({ userId: user._id });
-    const isSelfTask = emp && checklist.employeeId.toString() === emp._id.toString() && task.roleAssignee === 'employee';
-
-    if (!isOwner && !isSelfTask) {
-      throw new ApiError(403, 'You do not have permission to mark this task as completed');
-    }
+export const completeChecklistTask = async ({ taskId, user, scope, notes = '', ipAddress, userAgent }) => {
+  const { checklist, task } = await findTask(taskId);
+  if (checklist.status === 'cancelled') throw new ApiError(400, 'This checklist was cancelled');
+  if (task.completed) throw new ApiError(400, 'This task is already completed');
+  if (!(await canWorkTask(checklist, task, user, scope))) {
+    throw new ApiError(403, 'You do not have permission to mark this task as completed');
   }
 
   task.completed = true;
   task.completedAt = new Date();
   task.completedBy = user._id;
   if (notes) task.notes = notes;
+  const wasDone = checklist.status === 'completed';
+  recompute(checklist);
 
-  const totalTasks = checklist.tasks.length;
-  const completedTasks = checklist.tasks.filter((t) => t.completed).length;
-  checklist.progressPercent = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 100;
-
-  if (completedTasks === totalTasks) {
-    checklist.status = 'completed';
-    checklist.completedDate = new Date();
-  } else if (checklist.status === 'pending') {
-    checklist.status = 'in_progress';
+  // Exit clearance never completes while company assets are still out
+  if (checklist.type === 'offboarding' && (task.category === 'it' || checklist.status === 'completed')) {
+    await assertEmployeeAssetClearance(checklist.employeeId);
   }
-
   await checklist.save();
+  if (!wasDone && checklist.status === 'completed') announceCompletion(checklist);
 
-  await recordAuditLog({
-    actorId: user._id,
-    action: 'onboard.manage',
-    module: 'onboarding',
-    resource: 'Checklist',
-    resourceId: checklist._id,
-    after: { taskId, taskTitle: task.title, progressPercent: checklist.progressPercent },
-    ipAddress,
-    userAgent
-  }).catch((err) => console.error('[Audit Error]', err.message));
-
+  audit(user, 'onboard.manage', 'Checklist', checklist._id, { after: { taskId, taskTitle: task.title, progressPercent: checklist.progressPercent }, ipAddress, userAgent });
   return { checklist, task };
 };
 
-// =========================================================================
-// SLICE 4 & 5: RESIGNATION SUBMISSION & DECISION (18.5, 18.6)
-// =========================================================================
+export const reopenChecklistTask = async ({ taskId, user, scope }) => {
+  const { checklist, task } = await findTask(taskId);
+  if (checklist.status === 'cancelled') throw new ApiError(400, 'This checklist was cancelled');
+  if (!task.completed) throw new ApiError(400, 'This task is not completed');
+  if (scope !== 'all' && !sameId(task.completedBy, user._id) && !(await canWorkTask(checklist, task, user, scope))) {
+    throw new ApiError(403, 'You cannot reopen this task');
+  }
+  task.completed = false;
+  task.completedAt = null;
+  task.completedBy = null;
+  recompute(checklist);
+  await checklist.save();
+  audit(user, 'onboard.manage', 'Checklist', checklist._id, { after: { reopenedTask: task.title, progressPercent: checklist.progressPercent } });
+  return { checklist, task };
+};
+
+export const addChecklistTask = async ({ id, type, taskData, user, scope }) => {
+  const checklist = await Checklist.findOne({ _id: id, type, isDeleted: false });
+  if (!checklist) throw new ApiError(404, 'Checklist not found');
+  await assertInScope(checklist.employeeId, user, scope, 'checklist');
+  if (!ACTIVE.includes(checklist.status) && checklist.status !== 'completed') throw new ApiError(400, 'Tasks cannot be added to a cancelled checklist');
+
+  const employee = await Employee.findById(checklist.employeeId).lean();
+  const owners = await resolveOwners(employee);
+  checklist.tasks.push({
+    title: taskData.title,
+    description: taskData.description || '',
+    category: taskData.category,
+    roleAssignee: taskData.roleAssignee,
+    ownerId: owners[taskData.roleAssignee] || null,
+    dueDate: taskData.dueDate ? new Date(taskData.dueDate) : new Date(),
+    completed: false
+  });
+  recompute(checklist);
+  await checklist.save();
+  tell([owners[taskData.roleAssignee]], { title: 'New lifecycle task', body: `${taskData.title} (${employee.name})`, link: '/onboarding/my-tasks' });
+  audit(user, 'onboard.manage', 'Checklist', checklist._id, { after: { addedTask: taskData.title } });
+  return checklist;
+};
+
+export const cancelChecklist = async ({ id, type, reason, user, scope }) => {
+  const checklist = await Checklist.findOne({ _id: id, type, isDeleted: false });
+  if (!checklist) throw new ApiError(404, 'Checklist not found');
+  await assertInScope(checklist.employeeId, user, scope, 'checklist');
+  if (!ACTIVE.includes(checklist.status)) throw new ApiError(400, `A ${checklist.status.replace('_', ' ')} checklist cannot be cancelled`);
+  checklist.status = 'cancelled';
+  checklist.cancelReason = reason;
+  checklist.cancelledAt = new Date();
+  await checklist.save();
+  audit(user, 'onboard.manage', 'Checklist', checklist._id, { after: { status: 'cancelled', reason } });
+  return checklist;
+};
+
+/** Notifies every owner with an open task on the checklist. */
+export const remindChecklist = async ({ id, type, user, scope }) => {
+  const checklist = await Checklist.findOne({ _id: id, type, isDeleted: false }).populate('employeeId', 'name userId').lean();
+  if (!checklist) throw new ApiError(404, 'Checklist not found');
+  await assertInScope(checklist.employeeId?._id, user, scope, 'checklist');
+  if (!ACTIVE.includes(checklist.status)) throw new ApiError(400, 'Only open checklists can be reminded');
+
+  const pending = new Map();
+  for (const t of checklist.tasks.filter((x) => !x.completed)) {
+    const owner = t.ownerId || (t.roleAssignee === 'employee' ? checklist.employeeId?.userId : null);
+    if (owner) pending.set(String(owner), (pending.get(String(owner)) || 0) + 1);
+  }
+  await Promise.all(
+    [...pending].map(([owner, n]) =>
+      tell([owner], {
+        title: checklist.type === 'onboarding' ? 'Onboarding tasks waiting' : 'Exit clearance tasks waiting',
+        body: `${n} open task${n > 1 ? 's' : ''} for ${checklist.employeeId?.name}.`,
+        link: '/onboarding/my-tasks'
+      })
+    )
+  );
+  const unassigned = checklist.tasks.filter((t) => !t.completed && !t.ownerId && t.roleAssignee !== 'employee').length;
+  return { reminded: pending.size, unassigned };
+};
+
+/* =============================================================== resignations */
 
 export const submitResignation = async ({ resignationData, user, ipAddress, userAgent }) => {
   const employee = await Employee.findOne({ userId: user._id });
-  if (!employee) {
-    throw new ApiError(404, 'No employee record linked to current user account');
-  }
+  if (!employee) throw new ApiError(404, 'No employee record linked to current user account');
 
-  // Check duplicate active resignation
-  const activeResignation = await Resignation.findOne({
-    employeeId: employee._id,
-    status: { $in: ['submitted', 'accepted'] },
-    isDeleted: false
-  });
-
-  if (activeResignation) {
+  if (await Resignation.exists({ employeeId: employee._id, status: { $in: ['submitted', 'accepted'] }, isDeleted: false })) {
     throw new ApiError(400, 'An active resignation is already in progress');
+  }
+  const intended = new Date(resignationData.intendedLastWorkingDay);
+  if (startOfDay(intended) < startOfDay(new Date())) {
+    throw new ApiError(400, 'Intended last working day cannot be in the past');
   }
 
   const resignation = await Resignation.create({
     employeeId: employee._id,
-    intendedLastWorkingDay: new Date(resignationData.intendedLastWorkingDay),
+    intendedLastWorkingDay: intended,
     reason: resignationData.reason,
     comments: resignationData.comments || '',
     submissionDate: new Date(),
     status: 'submitted'
   });
 
-  // Notify HR Managers
-  const hrRole = await Role.findOne({ name: 'HR Manager' });
-  if (hrRole) {
-    const hrUsers = await User.find({ roles: hrRole._id, isActive: true }).select('_id');
-    if (hrUsers.length > 0) {
-      await notify(hrUsers.map((u) => u._id), {
-        title: 'New Resignation Submitted',
-        body: `${employee.name} has submitted a formal resignation.`,
-        type: 'onboarding',
-        link: '/offboarding'
-      }).catch((err) => console.error('[Notify Error]', err.message));
-    }
-  }
-
-  await recordAuditLog({
-    actorId: user._id,
-    action: 'resignation.submit',
-    module: 'onboarding',
-    resource: 'Resignation',
-    resourceId: resignation._id,
-    after: resignation.toObject(),
-    ipAddress,
-    userAgent
-  }).catch((err) => console.error('[Audit Error]', err.message));
-
+  const owners = await resolveOwners(employee);
+  tell([...(await hrUserIds()), owners.manager], {
+    title: 'New resignation submitted',
+    body: `${employee.name} has resigned. Intended last working day: ${fmtDay(intended)}.`,
+    link: '/resignations'
+  });
+  audit(user, 'resignation.submit', 'Resignation', resignation._id, { after: resignation.toObject(), ipAddress, userAgent });
   return resignation;
+};
+
+export const withdrawResignation = async ({ id, user }) => {
+  const employee = await Employee.findOne({ userId: user._id }).select('_id name managerId departmentId userId');
+  const resignation = await Resignation.findOne({ _id: id, isDeleted: false });
+  if (!resignation) throw new ApiError(404, 'Resignation record not found');
+  if (!employee || !sameId(resignation.employeeId, employee._id)) throw new ApiError(403, 'You can only withdraw your own resignation');
+  if (resignation.status !== 'submitted') throw new ApiError(400, 'Only a resignation that is still under review can be withdrawn');
+
+  resignation.status = 'withdrawn';
+  resignation.withdrawnAt = new Date();
+  await resignation.save();
+
+  const owners = await resolveOwners(employee);
+  tell([...(await hrUserIds()), owners.manager], { title: 'Resignation withdrawn', body: `${employee.name} withdrew their resignation.`, link: '/resignations' });
+  audit(user, 'resignation.submit', 'Resignation', resignation._id, { after: { status: 'withdrawn' } });
+  return resignation;
+};
+
+const exitFacts = async (resignations) => {
+  const ids = resignations.map((r) => r._id);
+  const empIds = resignations.map((r) => r.employeeId?._id || r.employeeId);
+  const [interviews, checklists] = await Promise.all([
+    ExitInterview.find({ resignationId: { $in: ids } }).distinct('resignationId'),
+    Checklist.find({ employeeId: { $in: empIds }, type: 'offboarding', isDeleted: false, status: { $ne: 'cancelled' } })
+      .select('employeeId status progressPercent resignationId').sort({ createdAt: -1 }).lean()
+  ]);
+  const hasInterview = new Set(interviews.map(String));
+  return (r) => {
+    const chk = checklists.find((c) => sameId(c.resignationId, r._id)) || (r.status === 'accepted' ? checklists.find((c) => sameId(c.employeeId, r.employeeId)) : null);
+    return {
+      ...r,
+      exitInterviewSubmitted: hasInterview.has(String(r._id)),
+      clearance: chk ? { checklistId: chk._id, status: chk.status, progressPercent: chk.progressPercent } : null
+    };
+  };
 };
 
 export const getMyResignation = async ({ user }) => {
-  const employee = await Employee.findOne({ userId: user._id });
+  const employee = await Employee.findOne({ userId: user._id }).select('_id').lean();
   if (!employee) return null;
-
-  const resignation = await Resignation.findOne({
-    employeeId: employee._id,
-    isDeleted: false
-  }).sort({ createdAt: -1 });
-
-  return resignation;
+  const resignation = await Resignation.findOne({ employeeId: employee._id, isDeleted: false })
+    .sort({ createdAt: -1 })
+    .populate('decidedBy', 'name')
+    .populate('handoverEmployeeId', 'name employeeCode avatar')
+    .lean();
+  if (!resignation) return null;
+  return (await exitFacts([resignation]))(resignation);
 };
 
-export const getResignations = async ({ query = {}, user }) => {
+export const getResignations = async ({ query = {}, user, scope }) => {
   const filter = { isDeleted: false };
-  if (query.status) {
-    filter.status = query.status;
-  }
+  if (query.status) filter.status = query.status;
+  const ids = await scopedEmployeeIds(user, scope);
+  if (ids) filter.employeeId = { $in: ids };
 
-  const userRoles = user.roles?.map((r) => r.name || r) || [];
-  const isSuperAdmin = userRoles.includes('Super Admin');
-  const isHR = userRoles.includes('HR Manager');
-  const isDeptManager = userRoles.includes('Department Manager');
-
-  if (isSuperAdmin || isHR) {
-    // view all
-  } else if (isDeptManager) {
-    const mgrEmp = await Employee.findOne({ userId: user._id });
-    if (mgrEmp?.departmentId) {
-      const deptEmployees = await Employee.find({ departmentId: mgrEmp.departmentId }).select('_id');
-      filter.employeeId = { $in: deptEmployees.map((e) => e._id) };
-    } else if (mgrEmp) {
-      const subordinates = await Employee.find({ managerId: mgrEmp._id }).select('_id');
-      filter.employeeId = { $in: subordinates.map((e) => e._id) };
-    }
-  } else {
-    const emp = await Employee.findOne({ userId: user._id });
-    if (emp) {
-      filter.employeeId = emp._id;
-    } else {
-      return [];
-    }
-  }
-
-  const resignations = await Resignation.find(filter)
-    .populate({
-      path: 'employeeId',
-      select: 'name employeeCode workEmail departmentId designationId',
-      populate: [
-        { path: 'departmentId', select: 'name code' },
-        { path: 'designationId', select: 'title' }
-      ]
-    })
+  const rows = await Resignation.find(filter)
+    .populate(EMP_POPULATE)
     .populate('decidedBy', 'name email')
-    .sort({ submissionDate: -1 });
-
-  return resignations;
+    .populate('handoverEmployeeId', 'name employeeCode avatar')
+    .sort({ submissionDate: -1 })
+    .lean();
+  const facts = await exitFacts(rows);
+  return rows.filter((r) => r.employeeId).map(facts);
 };
 
-export const decideResignation = async ({ id, decisionData, user, ipAddress, userAgent }) => {
+export const decideResignation = async ({ id, decisionData, user, scope, ipAddress, userAgent }) => {
   const resignation = await Resignation.findOne({ _id: id, isDeleted: false });
-  if (!resignation) {
-    throw new ApiError(404, 'Resignation record not found');
-  }
-
+  if (!resignation) throw new ApiError(404, 'Resignation record not found');
+  await assertInScope(resignation.employeeId, user, scope, 'resignation');
   await assertSuperAdminIfApplicantIsHR(resignation.employeeId, user, 'resignation request');
+  if (resignation.status !== 'submitted') throw new ApiError(400, `This resignation is already ${resignation.status}`);
 
-  const userRoles = user.roles?.map((r) => r.name || r) || [];
-  const isSuperAdmin = userRoles.includes('Super Admin');
-  const isHR = userRoles.includes('HR Manager');
-  const isDeptManager = userRoles.includes('Department Manager');
-
-  // Verify Dept Manager scope
-  if (isDeptManager && !isSuperAdmin && !isHR) {
-    const mgrEmp = await Employee.findOne({ userId: user._id });
-    const targetEmp = await Employee.findById(resignation.employeeId);
-    if (!targetEmp || !mgrEmp || targetEmp.departmentId?.toString() !== mgrEmp.departmentId?.toString()) {
-      throw new ApiError(403, 'You may only review resignations within your department');
-    }
-  }
+  const employee = await Employee.findById(resignation.employeeId);
+  if (!employee) throw new ApiError(404, 'Employee not found');
+  if (sameId(employee.userId, user._id)) throw new ApiError(403, 'You cannot decide your own resignation');
 
   const before = resignation.toObject();
-
   resignation.status = decisionData.status;
   resignation.decidedBy = user._id;
   resignation.decidedAt = new Date();
+  if (decisionData.comments) resignation.decisionComments = decisionData.comments;
 
+  let handover = null;
   if (decisionData.status === 'accepted') {
-    resignation.officialLastWorkingDay = new Date(decisionData.officialLastWorkingDay);
-    if (decisionData.handoverEmployeeId) {
-      resignation.handoverEmployeeId = decisionData.handoverEmployeeId;
+    const lwd = new Date(decisionData.officialLastWorkingDay);
+    if (startOfDay(lwd) < startOfDay(resignation.submissionDate)) {
+      throw new ApiError(400, 'Official last working day cannot be before the resignation was submitted');
     }
-    // Transition employee status to 'Notice'
-    await Employee.findByIdAndUpdate(resignation.employeeId, { status: 'Notice' });
-
-    // Auto-instantiate Offboarding Checklist
-    await initOffboardingForEmployee({ employeeId: resignation.employeeId });
-  } else if (decisionData.status === 'rejected') {
+    if (decisionData.handoverEmployeeId) {
+      if (sameId(decisionData.handoverEmployeeId, employee._id)) throw new ApiError(400, 'Handover must go to another employee');
+      handover = await Employee.findOne({ _id: decisionData.handoverEmployeeId, isDeleted: false, status: { $in: ['Active', 'Probation'] } }).select('name userId').lean();
+      if (!handover) throw new ApiError(400, 'Handover employee must be an active employee');
+      resignation.handoverEmployeeId = handover._id;
+    }
+    resignation.officialLastWorkingDay = lwd;
+    if (Number.isInteger(decisionData.noticePeriodDays)) resignation.noticePeriodDays = decisionData.noticePeriodDays;
+  } else {
     resignation.rejectionReason = decisionData.rejectionReason || '';
   }
-
-  if (decisionData.comments) {
-    resignation.comments = (resignation.comments ? resignation.comments + '\n' : '') + decisionData.comments;
-  }
-
   await resignation.save();
 
-  // Notify employee of resignation decision (Module M18 -> M8)
-  const empRecord = await Employee.findById(resignation.employeeId).select('userId name');
-  if (empRecord?.userId) {
-    await notify([empRecord.userId], {
-      title: `Resignation ${decisionData.status === 'accepted' ? 'Accepted' : 'Rejected'}`,
-      body: decisionData.status === 'accepted'
-        ? `Your resignation has been accepted. Official last working day set to ${new Date(resignation.officialLastWorkingDay).toLocaleDateString()}.`
-        : `Your resignation request was rejected. Reason: ${resignation.rejectionReason || 'Please contact HR.'}`,
-      type: 'onboarding',
-      link: '/profile'
-    }).catch((err) => console.error('[Notify Error]', err.message));
+  if (decisionData.status === 'accepted') {
+    employee.status = 'Notice';
+    await employee.save();
+    await initOffboardingForEmployee({ employeeId: employee._id, lastWorkingDay: resignation.officialLastWorkingDay, exitType: 'resignation', resignationId: resignation._id });
   }
 
-  await recordAuditLog({
-    actorId: user._id,
-    action: 'offboard.manage',
-    module: 'onboarding',
-    resource: 'Resignation',
-    resourceId: resignation._id,
-    before,
-    after: resignation.toObject(),
-    ipAddress,
-    userAgent
-  }).catch((err) => console.error('[Audit Error]', err.message));
+  const owners = await resolveOwners(employee);
+  const accepted = decisionData.status === 'accepted';
+  tell([employee.userId], {
+    title: `Resignation ${accepted ? 'accepted' : 'not accepted'}`,
+    body: accepted
+      ? `Your last working day is ${fmtDay(resignation.officialLastWorkingDay)}. Your exit clearance checklist is open.`
+      : `Your resignation was not accepted. Reason: ${resignation.rejectionReason || 'please contact HR'}.`,
+    link: '/resignations'
+  });
+  if (accepted) {
+    tell([owners.manager].filter((m) => !sameId(m, user._id)), { title: 'Resignation accepted', body: `${employee.name} leaves on ${fmtDay(resignation.officialLastWorkingDay)}.`, link: '/offboarding' });
+    if (handover?.userId) tell([handover.userId], { title: 'Work handover assigned', body: `You will take over ${employee.name}'s work before ${fmtDay(resignation.officialLastWorkingDay)}.`, link: '/resignations' });
+  }
 
+  audit(user, 'offboard.manage', 'Resignation', resignation._id, { before, after: resignation.toObject(), ipAddress, userAgent });
   return resignation;
 };
 
-// =========================================================================
-// SLICE 6: CROSS-DEPARTMENTAL EXIT CLEARANCE (18.7)
-// =========================================================================
+/* ============================================================ exit clearance */
 
-export const initOffboardingForEmployee = async ({ employeeId }) => {
-  const existing = await Checklist.findOne({
-    employeeId,
-    type: 'offboarding',
-    isDeleted: false
-  });
-  if (existing) return existing;
+/**
+ * Opens the exit clearance for an employee once; due dates count from the last working day.
+ * Called on accepted resignations and by the employees module on termination / notice.
+ */
+export const initOffboardingForEmployee = async ({ employeeId, lastWorkingDay = null, exitType = 'resignation', resignationId = null }) => {
+  const existing = await Checklist.findOne({ employeeId, type: 'offboarding', isDeleted: false, status: { $ne: 'cancelled' } });
+  if (existing) {
+    if (lastWorkingDay && !existing.lastWorkingDay) {
+      existing.lastWorkingDay = lastWorkingDay;
+      existing.resignationId = existing.resignationId || resignationId;
+      await existing.save();
+    }
+    return existing;
+  }
 
-  const employee = await Employee.findById(employeeId);
+  const employee = await Employee.findById(employeeId).lean();
   if (!employee) return null;
+  const template = await pickTemplate('offboarding', employee.departmentId);
+  const owners = await resolveOwners(employee);
+  const lwd = lastWorkingDay ? new Date(lastWorkingDay) : new Date();
 
-  let template = await ChecklistTemplate.findOne({
-    type: 'offboarding',
-    departmentId: employee.departmentId,
-    isActive: true,
-    isDeleted: false
-  });
-
-  if (!template) {
-    template = await ChecklistTemplate.findOne({
-      type: 'offboarding',
-      departmentId: null,
-      isActive: true,
-      isDeleted: false
-    });
-  }
-
-  const defaultOffboardTasks = template?.tasks?.length
-    ? template.tasks
-    : [
-        {
-          title: 'Return Laptop, Access Card & Hardware Tokens',
-          description: 'Custody transfer of company physical assets to IT inventory.',
-          category: 'it',
-          roleAssignee: 'it_admin',
-          dueDaysOffset: 0
-        },
-        {
-          title: 'Final Travel & Expense Reimbursement Settlement',
-          description: 'Clear pending expense claims and advance balances.',
-          category: 'finance',
-          roleAssignee: 'hr',
-          dueDaysOffset: 0
-        },
-        {
-          title: 'Project Handover & Documentation Sign-off',
-          description: 'Handover repository branches, credentials, and work documents.',
-          category: 'department',
-          roleAssignee: 'manager',
-          dueDaysOffset: 0
-        },
-        {
-          title: 'Exit Clearance & Final Payroll Clearance',
-          description: 'Verify all asset returns and release service certificates.',
-          category: 'hr',
-          roleAssignee: 'hr',
-          dueDaysOffset: 0
-        }
-      ];
-
-  // Resolve Manager User
-  let managerUserId = null;
-  if (employee.managerId) {
-    const mgrEmp = await Employee.findById(employee.managerId).select('userId');
-    if (mgrEmp?.userId) managerUserId = mgrEmp.userId;
-  }
-  if (!managerUserId && employee.departmentId) {
-    const dept = await Department.findById(employee.departmentId);
-    if (dept?.headId) {
-      managerUserId = dept.headId;
-    }
-  }
-
-  // Resolve HR User
-  const hrRole = await Role.findOne({ name: 'HR Manager' });
-  const hrUser = hrRole ? await User.findOne({ roles: hrRole._id, isActive: true }) : null;
-
-  // Resolve IT Admin
-  const saRole = await Role.findOne({ name: 'Super Admin' });
-  const itUser = saRole ? await User.findOne({ roles: saRole._id, isActive: true }) : null;
-
-  const tasks = defaultOffboardTasks.map((t) => {
-    let ownerId = null;
-    if (t.roleAssignee === 'employee') {
-      ownerId = employee.userId || null;
-    } else if (t.roleAssignee === 'manager') {
-      ownerId = managerUserId;
-    } else if (t.roleAssignee === 'hr') {
-      ownerId = hrUser?._id || null;
-    } else if (t.roleAssignee === 'it_admin') {
-      ownerId = itUser?._id || hrUser?._id || null;
-    }
-
-    return {
-      title: t.title,
-      description: t.description || '',
-      category: t.category,
-      roleAssignee: t.roleAssignee,
-      ownerId,
-      dueDate: new Date(),
-      completed: false
-    };
-  });
-
-  const offboardingChecklist = await Checklist.create({
+  const checklist = await Checklist.create({
     employeeId: employee._id,
     templateId: template?._id || null,
     type: 'offboarding',
     status: 'pending',
     startDate: new Date(),
+    lastWorkingDay: lwd,
+    exitType,
+    resignationId,
     progressPercent: 0,
-    tasks
+    tasks: buildTasks(template?.tasks?.length ? template.tasks : DEFAULT_OFFBOARDING, owners, lwd)
   });
-
-  return offboardingChecklist;
-};
-
-export const getOffboardings = async ({ query = {}, user }) => {
-  const filter = { type: 'offboarding', isDeleted: false };
-  if (query.status) {
-    filter.status = query.status;
-  }
-
-  const userRoles = user?.roles?.map((r) => r.name || r) || [];
-  const isSuperAdmin = userRoles.includes('Super Admin');
-  const isHR = userRoles.includes('HR Manager');
-  const isDeptManager = userRoles.includes('Department Manager');
-
-  if (!isSuperAdmin && !isHR) {
-    if (isDeptManager) {
-      const mgrEmp = await Employee.findOne({ userId: user._id }).select('_id departmentId');
-      if (mgrEmp?.departmentId) {
-        const deptEmployees = await Employee.find({ departmentId: mgrEmp.departmentId, isDeleted: false }).select('_id');
-        filter.employeeId = { $in: deptEmployees.map((e) => e._id) };
-      } else {
-        return [];
-      }
-    } else {
-      const emp = await Employee.findOne({ userId: user._id }).select('_id');
-      if (emp) {
-        filter.employeeId = emp._id;
-      } else {
-        return [];
-      }
-    }
-  }
-
-  const checklists = await Checklist.find(filter)
-    .populate({
-      path: 'employeeId',
-      select: 'name employeeCode workEmail departmentId designationId',
-      populate: [
-        { path: 'departmentId', select: 'name code' },
-        { path: 'designationId', select: 'title' }
-      ]
-    })
-    .sort({ createdAt: -1 });
-
-  return checklists;
-};
-
-export const signoffDepartmentClearance = async ({ id, departmentCategory, user, notes = '', ipAddress, userAgent }) => {
-  const checklist = await Checklist.findOne({ _id: id, type: 'offboarding', isDeleted: false });
-  if (!checklist) {
-    throw new ApiError(404, 'Offboarding checklist not found');
-  }
-
-  const userRoles = user?.roles?.map((r) => r.name || r) || [];
-  const isSuperAdmin = userRoles.includes('Super Admin');
-  const isHR = userRoles.includes('HR Manager');
-  const isDeptManager = userRoles.includes('Department Manager');
-
-  if (!isSuperAdmin && !isHR) {
-    if (isDeptManager) {
-      if (departmentCategory !== 'department') {
-        throw new ApiError(403, 'Department Managers can only sign off departmental clearance category.');
-      }
-      const mgrEmp = await Employee.findOne({ userId: user._id }).select('_id departmentId');
-      const targetEmp = await Employee.findById(checklist.employeeId).select('departmentId');
-      if (!mgrEmp?.departmentId || targetEmp?.departmentId?.toString() !== mgrEmp.departmentId.toString()) {
-        throw new ApiError(403, 'Forbidden: You cannot sign off clearance for employees outside your department.');
-      }
-    } else {
-      throw new ApiError(403, 'Employees cannot sign off clearance approvals.');
-    }
-  }
-
-  // 18.7: ASSET LOCK CHECK on final clearance (or when signing off IT / HR category)
-  if (departmentCategory === 'it' || departmentCategory === 'hr') {
-    await assertEmployeeAssetClearance(checklist.employeeId);
-  }
-
-  // Mark all tasks in this department category as completed
-  let categoryUpdated = false;
-  for (const task of checklist.tasks) {
-    if (task.category === departmentCategory) {
-      task.completed = true;
-      task.completedAt = new Date();
-      task.completedBy = user._id;
-      if (notes) task.notes = notes;
-      categoryUpdated = true;
-    }
-  }
-
-  if (!categoryUpdated) {
-    // If no explicit task in category, add signoff task
-    checklist.tasks.push({
-      title: `${departmentCategory.toUpperCase()} Clearance Sign-off`,
-      category: departmentCategory,
-      roleAssignee: 'hr',
-      completed: true,
-      completedAt: new Date(),
-      completedBy: user._id,
-      notes
-    });
-  }
-
-  const totalTasks = checklist.tasks.length;
-  const completedTasks = checklist.tasks.filter((t) => t.completed).length;
-  checklist.progressPercent = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 100;
-
-  if (completedTasks === totalTasks) {
-    checklist.status = 'completed';
-    checklist.completedDate = new Date();
-  } else {
-    checklist.status = 'in_progress';
-  }
-
-  await checklist.save();
-
-  await recordAuditLog({
-    actorId: user._id,
-    action: 'offboard.manage',
-    module: 'onboarding',
-    resource: 'Checklist',
-    resourceId: checklist._id,
-    after: { departmentCategory, progressPercent: checklist.progressPercent },
-    ipAddress,
-    userAgent
-  }).catch((err) => console.error('[Audit Error]', err.message));
-
+  tell([owners.manager, owners.hr, owners.it_admin], { title: 'Exit clearance opened', body: `Clearance tasks for ${employee.name} are due by ${fmtDay(lwd)}.`, link: '/onboarding/my-tasks' });
   return checklist;
 };
 
-// =========================================================================
-// SLICE 7: FINAL SETTLEMENT LINKAGE (18.9)
-// =========================================================================
+export const getOffboardings = async ({ query, user, scope }) => {
+  const rows = await listChecklists({ type: 'offboarding', query, user, scope });
+  const assets = await Asset.aggregate([
+    { $match: { isDeleted: false, status: 'assigned', assignedTo: { $in: rows.map((r) => r.employeeId?._id).filter(Boolean) } } },
+    { $group: { _id: '$assignedTo', count: { $sum: 1 } } }
+  ]);
+  const byEmp = new Map(assets.map((a) => [String(a._id), a.count]));
+  return rows.map((r) => ({
+    ...r,
+    lastWorkingDay: r.lastWorkingDay || r.resignationId?.officialLastWorkingDay || null,
+    assetsOutstanding: byEmp.get(String(r.employeeId?._id)) || 0,
+    pendingCategories: [...new Set(r.tasks.filter((t) => !t.completed).map((t) => t.category))]
+  }));
+};
 
-export const getEmployeeSettlementSummary = async (checklistId) => {
-  const checklist = await Checklist.findOne({ _id: checklistId, isDeleted: false }).populate('employeeId');
-  if (!checklist) {
-    throw new ApiError(404, 'Checklist not found');
+export const getOffboardingById = async ({ id, user, scope }) => {
+  const checklist = await loadChecklist(id, user, scope, 'offboarding');
+  const assets = await getEmployeeActiveAssets(checklist.employeeId._id);
+  return { ...checklist, lastWorkingDay: checklist.lastWorkingDay || checklist.resignationId?.officialLastWorkingDay || null, assets };
+};
+
+export const signoffDepartmentClearance = async ({ id, departmentCategory, user, scope, notes = '', ipAddress, userAgent }) => {
+  const checklist = await Checklist.findOne({ _id: id, type: 'offboarding', isDeleted: false });
+  if (!checklist) throw new ApiError(404, 'Offboarding checklist not found');
+  if (scope !== 'all') {
+    if (scope === 'own') throw new ApiError(403, 'Employees cannot sign off clearance approvals.');
+    if (departmentCategory !== 'department') throw new ApiError(403, 'Department managers can only sign off the department clearance.');
+    await assertInScope(checklist.employeeId, user, scope, 'exit clearance');
   }
+  if (!ACTIVE.includes(checklist.status)) throw new ApiError(400, `This clearance is already ${checklist.status}`);
 
+  const open = checklist.tasks.filter((t) => t.category === departmentCategory && !t.completed);
+  if (!checklist.tasks.some((t) => t.category === departmentCategory)) throw new ApiError(400, `This checklist has no ${departmentCategory} tasks`);
+  if (!open.length) throw new ApiError(400, `The ${departmentCategory} clearance is already signed off`);
+
+  const now = new Date();
+  open.forEach((t) => {
+    t.completed = true;
+    t.completedAt = now;
+    t.completedBy = user._id;
+    if (notes) t.notes = notes;
+  });
+  recompute(checklist);
+  if (departmentCategory === 'it' || checklist.status === 'completed') {
+    await assertEmployeeAssetClearance(checklist.employeeId);
+  }
+  await checklist.save();
+  if (checklist.status === 'completed') announceCompletion(checklist);
+
+  audit(user, 'offboard.manage', 'Checklist', checklist._id, { after: { departmentCategory, progressPercent: checklist.progressPercent }, ipAddress, userAgent });
+  return checklist;
+};
+
+/* ================================================================ settlement */
+
+/**
+ * What stands between this employee and the payroll final settlement. Payroll computes the money;
+ * this read-out shows its status beside live loans, leave and assets.
+ */
+export const getEmployeeSettlementSummary = async ({ id, user, scope }) => {
+  const checklist = await Checklist.findOne({ _id: id, isDeleted: false }).populate('employeeId').populate('resignationId').lean();
+  if (!checklist?.employeeId) throw new ApiError(404, 'Checklist not found');
   const employee = checklist.employeeId;
-  if (!employee) {
-    throw new ApiError(404, 'Associated employee record not found');
-  }
+  await assertInScope(employee._id, user, scope, 'settlement');
 
-  // Compile settlement summary figures with live M10 Loans and M6 Leaves aggregation
-  let outstandingLoansPaisa = 0;
-  try {
-    const Loan = mongoose.models.Loan;
-    if (Loan) {
-      const activeLoans = await Loan.find({
-        employeeId: employee._id,
-        status: { $in: ['active', 'disbursed', 'approved'] },
-        isDeleted: false
-      });
-      outstandingLoansPaisa = activeLoans.reduce((acc, l) => acc + (l.remainingBalance || 0), 0);
-    }
-  } catch (err) {
-    console.error('[Settlement Loan Fetch Error]', err.message);
-  }
+  const year = new Date().getFullYear();
+  const [loans, balance, assets, settlement] = await Promise.all([
+    Loan.find({ employeeId: employee._id, status: { $in: ['approved', 'active'] }, remainingBalance: { $gt: 0 }, 'disbursement.status': { $ne: 'pending' } })
+      .select('loanId type amount remainingBalance').lean(),
+    LeaveBalance.findOne({ employeeId: employee._id, year }).populate('balances.leaveTypeId', 'name isPaid').lean(),
+    getEmployeeActiveAssets(employee._id),
+    FinalSettlement.findOne({ employeeId: employee._id, status: { $ne: 'cancelled' } }).sort({ createdAt: -1 })
+      .select('reference status netSettlement totalEarnings totalDeductions lastWorkingDate createdAt').lean()
+  ]);
 
-  let encashableLeaveDays = 0;
-  try {
-    const LeaveBalance = mongoose.models.LeaveBalance;
-    if (LeaveBalance) {
-      const currentYear = new Date().getFullYear();
-      const lb = await LeaveBalance.findOne({ employeeId: employee._id, year: currentYear });
-      if (lb?.balances?.length) {
-        encashableLeaveDays = lb.balances.reduce((acc, b) => {
-          const avail = (b.allocatedDays || 0) + (b.carriedForwardDays || 0) - (b.usedDays || 0) - (b.encashedDays || 0);
-          return acc + Math.max(0, avail);
-        }, 0);
-      }
-    }
-  } catch (err) {
-    console.error('[Settlement Leave Fetch Error]', err.message);
-  }
+  const leave = (balance?.balances || []).map((b) => ({
+    leaveType: b.leaveTypeId?.name || 'Leave',
+    isPaid: Boolean(b.leaveTypeId?.isPaid),
+    availableDays: Math.max(0, (b.allocatedDays || 0) + (b.carriedForwardDays || 0) - (b.usedDays || 0) - (b.pendingDays || 0) - (b.encashedDays || 0))
+  }));
+  const lastWorkingDay = checklist.lastWorkingDay || checklist.resignationId?.officialLastWorkingDay || checklist.resignationId?.intendedLastWorkingDay || null;
 
-  const lastWorkingDay = checklist.completedDate || new Date();
-  let proRatedSalaryPaisa = 0;
-  if (employee.salary) {
-    const dailyRate = Math.round((Number(employee.salary) * 100) / 30);
-    const dayOfMonth = new Date(lastWorkingDay).getDate();
-    proRatedSalaryPaisa = Math.max(0, dailyRate * Math.min(30, dayOfMonth));
-  }
-
-  const summary = {
+  return {
     employeeId: employee._id,
     employeeName: employee.name,
     employeeCode: employee.employeeCode,
     joiningDate: employee.joiningDate,
     lastWorkingDay,
+    exitType: checklist.exitType || 'resignation',
     clearanceStatus: checklist.status,
-    encashableLeaveDays,
-    outstandingLoansPaisa,
-    proRatedSalaryPaisa
+    clearanceProgress: checklist.progressPercent,
+    outstandingLoansPaisa: loans.reduce((a, l) => a + l.remainingBalance, 0),
+    loans,
+    encashableLeaveDays: leave.filter((l) => l.isPaid).reduce((a, l) => a + l.availableDays, 0),
+    leave,
+    assets,
+    settlement,
+    canStartSettlement: !settlement && ['Notice', 'Resigned', 'Terminated'].includes(employee.status)
   };
-
-  return summary;
 };
 
-// =========================================================================
-// SLICE 8: SCHEDULED ACCOUNT DEACTIVATION (18.11)
-// =========================================================================
+/* ================================================================ deactivation */
 
 export const runAccountDeactivationJob = async () => {
   const today = new Date();
   today.setHours(23, 59, 59, 999);
+  const due = await Resignation.find({ status: 'accepted', officialLastWorkingDay: { $lte: today }, isDeleted: false });
 
-  // Find accepted resignations where officialLastWorkingDay <= today
-  const dueResignations = await Resignation.find({
-    status: 'accepted',
-    officialLastWorkingDay: { $lte: today },
-    isDeleted: false
-  });
-
-  let deactivatedCount = 0;
   const processedEmployees = [];
-
-  for (const res of dueResignations) {
+  for (const res of due) {
     const employee = await Employee.findById(res.employeeId);
-    if (!employee || employee.status === 'Resigned' || employee.status === 'Terminated') {
-      continue;
-    }
-
-    // 1. Transition Employee Status
+    // Only people still serving notice: HR may have retained someone after accepting
+    if (!employee || employee.status !== 'Notice') continue;
     employee.status = 'Resigned';
     await employee.save();
-
-    // 2. Revoke linked User account access
-    if (employee.userId) {
-      await User.findByIdAndUpdate(employee.userId, {
-        isActive: false,
-        refreshTokenHash: null
-      });
-    }
-
-    deactivatedCount++;
+    if (employee.userId) await User.findByIdAndUpdate(employee.userId, { isActive: false, refreshTokenHash: null });
     processedEmployees.push(employee.name);
-
-    await recordAuditLog({
+    recordAuditLog({
       actorId: employee.userId || employee._id,
       action: 'offboard.manage',
       module: 'onboarding',
@@ -1049,63 +815,37 @@ export const runAccountDeactivationJob = async () => {
       notes: 'Automated deactivation on official last working day.'
     }).catch((err) => console.error('[Audit Error]', err.message));
   }
-
-  return { deactivatedCount, processedEmployees };
+  return { deactivatedCount: processedEmployees.length, processedEmployees };
 };
 
-// =========================================================================
-// SLICE 9: WELCOME EMAIL (18.4)
-// =========================================================================
+/* ================================================================ welcome email */
 
-export const sendWelcomeEmail = async ({ id, user }) => {
-  const checklist = await Checklist.findOne({ _id: id, isDeleted: false }).populate('employeeId');
-  if (!checklist || !checklist.employeeId) {
-    throw new ApiError(404, 'Checklist not found');
-  }
-
-  const employee = checklist.employeeId;
-  const email = employee.email || employee.workEmail || employee.personalEmail;
-
-  if (!email) {
-    throw new ApiError(400, 'Employee does not have an active email address');
-  }
-
-  await emailService.sendWelcomeOnboardingEmail(
-    email,
-    employee.name,
-    null // resend: never email a placeholder password the account doesn't actually have
-  );
-
-  return { message: `Welcome email sent successfully to ${email}` };
+export const sendWelcomeEmail = async ({ id, user, scope }) => {
+  const checklist = await Checklist.findOne({ _id: id, isDeleted: false }).populate('employeeId', 'name email');
+  if (!checklist?.employeeId) throw new ApiError(404, 'Checklist not found');
+  await assertInScope(checklist.employeeId._id, user, scope, 'checklist');
+  const { email, name } = checklist.employeeId;
+  if (!email) throw new ApiError(400, 'Employee does not have an email address');
+  // resend: never email a placeholder password the account doesn't actually have
+  await emailService.sendWelcomeOnboardingEmail(email, name, null);
+  return { message: `Welcome email sent to ${email}` };
 };
 
-// =========================================================================
-// SLICE 10: CONFIDENTIAL EXIT INTERVIEW (18.8)
-// =========================================================================
+/* ============================================================== exit interview */
 
 export const submitExitInterview = async ({ interviewData, user, ipAddress, userAgent }) => {
   const employee = await Employee.findOne({ userId: user._id });
-  if (!employee) {
-    throw new ApiError(404, 'Employee record not found');
-  }
-
-  const resignation = await Resignation.findOne({
-    _id: interviewData.resignationId,
-    employeeId: employee._id,
-    isDeleted: false
-  });
-  if (!resignation) {
-    throw new ApiError(404, 'Resignation record not found or does not belong to you');
-  }
-
-  const existing = await ExitInterview.findOne({ resignationId: interviewData.resignationId });
-  if (existing) {
+  if (!employee) throw new ApiError(404, 'Employee record not found');
+  const resignation = await Resignation.findOne({ _id: interviewData.resignationId, employeeId: employee._id, isDeleted: false });
+  if (!resignation) throw new ApiError(404, 'Resignation record not found or does not belong to you');
+  if (resignation.status !== 'accepted') throw new ApiError(400, 'The exit interview opens once your resignation is accepted');
+  if (await ExitInterview.exists({ resignationId: resignation._id })) {
     throw new ApiError(400, 'An exit interview has already been submitted for this resignation');
   }
 
   const interview = await ExitInterview.create({
     employeeId: employee._id,
-    resignationId: interviewData.resignationId,
+    resignationId: resignation._id,
     ratings: interviewData.ratings,
     primaryReason: interviewData.primaryReason,
     feedbackManagement: interviewData.feedbackManagement || '',
@@ -1113,167 +853,177 @@ export const submitExitInterview = async ({ interviewData, user, ipAddress, user
     wouldRecommend: interviewData.wouldRecommend ?? true,
     isConfidential: true
   });
-
-  await recordAuditLog({
-    actorId: user._id,
-    action: 'offboard.view',
-    module: 'onboarding',
-    resource: 'ExitInterview',
-    resourceId: interview._id,
-    after: { resignationId: interview.resignationId, confidential: true },
-    ipAddress,
-    userAgent
-  }).catch((err) => console.error('[Audit Error]', err.message));
-
+  audit(user, 'offboard.view', 'ExitInterview', interview._id, { after: { resignationId: interview.resignationId, confidential: true }, ipAddress, userAgent });
   return interview;
 };
 
-export const getExitInterviewByResignation = async ({ resignationId, user }) => {
-  const userRoles = user.roles?.map((r) => r.name || r) || [];
-  const isSuperAdmin = userRoles.includes('Super Admin');
-  const isHR = userRoles.includes('HR Manager');
-
-  if (!isSuperAdmin && !isHR) {
-    throw new ApiError(403, 'Exit interviews are confidential and restricted strictly to HR Management');
-  }
-
-  const interview = await ExitInterview.findOne({ resignationId })
-    .populate('employeeId', 'name employeeCode')
-    .populate('resignationId');
-
-  if (!interview) {
-    throw new ApiError(404, 'Exit interview questionnaire not found');
-  }
-
+export const getExitInterviewByResignation = async ({ resignationId, scope }) => {
+  if (scope !== 'all') throw new ApiError(403, 'Exit interviews are confidential and restricted to HR');
+  const interview = await ExitInterview.findOne({ resignationId }).populate('employeeId', 'name employeeCode avatar').populate('resignationId');
+  if (!interview) throw new ApiError(404, 'Exit interview not found');
   return interview;
 };
 
-// =========================================================================
-// SLICE 11: EXPERIENCE & RELIEVING LETTER PDF STREAMING (18.10)
-// =========================================================================
+/* ==================================================================== overview */
 
-export const streamServiceLetterPdf = async ({ employeeId, type, user, res }) => {
-  const employee = await Employee.findById(employeeId).populate('departmentId').populate('designationId');
-  if (!employee) {
-    throw new ApiError(404, 'Employee not found');
-  }
+const RATING_KEYS = ['cultureRating', 'managementRating', 'compensationRating', 'workLifeBalanceRating', 'careerGrowthRating'];
 
-  const userRoles = user?.roles?.map((r) => r.name || r) || [];
-  const isSuperAdmin = userRoles.includes('Super Admin');
-  const isHR = userRoles.includes('HR Manager');
-  const isDeptManager = userRoles.includes('Department Manager');
+/** Lifecycle dashboard: counts, joiners vs leavers, reasons, exit sentiment, upcoming exits, overdue work. */
+export const getLifecycleOverview = async ({ user, scope }) => {
+  const ids = await scopedEmployeeIds(user, scope);
+  const empMatch = ids ? { employeeId: { $in: ids } } : {};
+  const now = new Date();
+  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+  const nextMonth = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+  const in30 = new Date(now.getTime() + 30 * DAY);
+  const trendStart = new Date(now.getFullYear(), now.getMonth() - 5, 1);
 
-  if (!isSuperAdmin && !isHR) {
-    if (isDeptManager) {
-      const mgrEmp = await Employee.findOne({ userId: user._id }).select('departmentId');
-      const empDept = employee.departmentId?._id?.toString() || employee.departmentId?.toString();
-      if (!mgrEmp?.departmentId || empDept !== mgrEmp.departmentId.toString()) {
-        throw new ApiError(403, 'Forbidden: You can only generate service letters for subordinates in your department.');
-      }
-    } else {
-      if (employee.userId?.toString() !== user._id?.toString()) {
-        throw new ApiError(403, 'Forbidden: You can only download your own service letters.');
+  const [allChecklists, allResignations, inNotice, joiners, interviews] = await Promise.all([
+    Checklist.find({ ...empMatch, isDeleted: false }).populate(EMP_POPULATE).populate('resignationId', 'officialLastWorkingDay').lean(),
+    Resignation.find({ ...empMatch, isDeleted: false }).populate(EMP_POPULATE).lean(),
+    Employee.countDocuments({ isDeleted: false, status: 'Notice', ...(ids ? { _id: { $in: ids } } : {}) }),
+    Employee.find({ isDeleted: false, joiningDate: { $gte: trendStart }, ...(ids ? { _id: { $in: ids } } : {}) }).select('joiningDate').lean(),
+    scope === 'all' ? ExitInterview.find({}).lean() : Promise.resolve(null)
+  ]);
+
+  const checklists = allChecklists.filter((c) => c.employeeId);
+  const resignations = allResignations.filter((r) => r.employeeId);
+  const onboarding = checklists.filter((c) => c.type === 'onboarding');
+  const offboarding = checklists.filter((c) => c.type === 'offboarding' && c.status !== 'cancelled');
+  const lwdOf = (c) => c.lastWorkingDay || c.resignationId?.officialLastWorkingDay || c.startDate;
+
+  const overdue = [];
+  for (const c of checklists.filter((x) => ACTIVE.includes(x.status))) {
+    for (const t of c.tasks) {
+      if (!t.completed && t.dueDate && new Date(t.dueDate) < now) {
+        overdue.push({ taskId: t._id, checklistId: c._id, checklistType: c.type, title: t.title, category: t.category, roleAssignee: t.roleAssignee, dueDate: t.dueDate, employee: { _id: c.employeeId?._id, name: c.employeeId?.name, avatar: c.employeeId?.avatar, employeeCode: c.employeeId?.employeeCode } });
       }
     }
   }
+  overdue.sort((a, b) => new Date(a.dueDate) - new Date(b.dueDate));
 
-  // Check exit clearance status
-  const offboarding = await Checklist.findOne({
-    employeeId,
-    type: 'offboarding',
-    isDeleted: false
+  const statusCounts = (list) => ['pending', 'in_progress', 'completed', 'cancelled'].reduce((acc, s) => ({ ...acc, [s]: list.filter((c) => c.status === s).length }), {});
+
+  const trend = Array.from({ length: 6 }, (_, i) => {
+    const from = new Date(now.getFullYear(), now.getMonth() - 5 + i, 1);
+    const to = new Date(now.getFullYear(), now.getMonth() - 4 + i, 1);
+    const inMonth = (d) => d && new Date(d) >= from && new Date(d) < to;
+    return {
+      month: from.toLocaleDateString('en-GB', { month: 'short', year: '2-digit' }),
+      joiners: joiners.filter((e) => inMonth(e.joiningDate)).length,
+      leavers: offboarding.filter((c) => inMonth(lwdOf(c))).length
+    };
   });
 
+  const reasons = Object.entries(
+    resignations.filter((r) => r.status !== 'withdrawn').reduce((acc, r) => ({ ...acc, [r.reason]: (acc[r.reason] || 0) + 1 }), {})
+  ).map(([reason, count]) => ({ reason, count })).sort((a, b) => b.count - a.count);
+
+  const byDept = new Map();
+  for (const c of onboarding.filter((x) => x.status !== 'cancelled')) {
+    const name = c.employeeId?.departmentId?.name || 'No department';
+    const row = byDept.get(name) || { department: name, total: 0, completed: 0, progressSum: 0 };
+    row.total += 1;
+    row.completed += c.status === 'completed' ? 1 : 0;
+    row.progressSum += c.progressPercent || 0;
+    byDept.set(name, row);
+  }
+
+  const upcomingExits = offboarding
+    .filter((c) => ACTIVE.includes(c.status) || (lwdOf(c) && new Date(lwdOf(c)) >= startOfDay(now)))
+    .filter((c) => lwdOf(c) && new Date(lwdOf(c)) <= in30 && new Date(lwdOf(c)) >= startOfDay(now))
+    .map((c) => ({ checklistId: c._id, lastWorkingDay: lwdOf(c), status: c.status, progressPercent: c.progressPercent, exitType: c.exitType || 'resignation', employee: { _id: c.employeeId?._id, name: c.employeeId?.name, avatar: c.employeeId?.avatar, employeeCode: c.employeeId?.employeeCode, department: c.employeeId?.departmentId?.name || '' } }))
+    .sort((a, b) => new Date(a.lastWorkingDay) - new Date(b.lastWorkingDay));
+
+  let exitInterviews = null;
+  if (interviews) {
+    const n = interviews.length;
+    exitInterviews = {
+      count: n,
+      averages: RATING_KEYS.map((k) => ({ key: k, average: n ? Number((interviews.reduce((a, i) => a + (i.ratings?.[k] || 0), 0) / n).toFixed(2)) : 0 })),
+      recommendPercent: n ? Math.round((interviews.filter((i) => i.wouldRecommend).length / n) * 100) : 0
+    };
+  }
+
+  return {
+    counts: {
+      activeOnboardings: onboarding.filter((c) => ACTIVE.includes(c.status)).length,
+      activeClearances: offboarding.filter((c) => ACTIVE.includes(c.status)).length,
+      overdueTasks: overdue.length,
+      pendingResignations: resignations.filter((r) => r.status === 'submitted').length,
+      inNotice,
+      exitsThisMonth: offboarding.filter((c) => { const d = lwdOf(c); return d && new Date(d) >= monthStart && new Date(d) < nextMonth; }).length,
+      joinersThisMonth: joiners.filter((e) => new Date(e.joiningDate) >= monthStart && new Date(e.joiningDate) < nextMonth).length
+    },
+    onboardingStatus: statusCounts(onboarding),
+    clearanceStatus: statusCounts(offboarding),
+    resignationStatus: ['submitted', 'accepted', 'rejected', 'withdrawn'].reduce((acc, s) => ({ ...acc, [s]: resignations.filter((r) => r.status === s).length }), {}),
+    trend,
+    reasons,
+    onboardingByDepartment: [...byDept.values()].map(({ progressSum, ...r }) => ({ ...r, averageProgress: r.total ? Math.round(progressSum / r.total) : 0 })),
+    upcomingExits,
+    overdueTasks: overdue.slice(0, 12),
+    exitInterviews
+  };
+};
+
+/* ============================================================== service letters */
+
+export const streamServiceLetterPdf = async ({ employeeId, type, user, scope, res }) => {
+  const employee = await Employee.findById(employeeId).populate('departmentId').populate('designationId');
+  if (!employee) throw new ApiError(404, 'Employee not found');
+  if (scope !== 'all') {
+    const isSelf = sameId(employee.userId, user._id);
+    if (!isSelf) {
+      if (scope === 'own') throw new ApiError(403, 'Forbidden: You can only download your own service letters.');
+      await assertInScope(employee._id, user, scope, 'employee');
+    }
+  }
+
+  const offboarding = await Checklist.findOne({ employeeId, type: 'offboarding', isDeleted: false, status: { $ne: 'cancelled' } })
+    .sort({ createdAt: -1 }).populate('resignationId', 'officialLastWorkingDay');
   if (!offboarding || offboarding.status !== 'completed') {
     throw new ApiError(400, 'Cannot generate service letter: All departmental exit clearances must be completed first.');
   }
 
   const isRelieving = type === 'relieving';
-  const letterTitle = isRelieving ? 'RELIEVING LETTER' : 'EXPERIENCE & SERVICE CERTIFICATE';
   const safeCode = (employee.employeeCode || 'EMP').replace(/[^a-zA-Z0-9_-]/g, '');
-  const safeType = type === 'relieving' ? 'relieving' : 'experience';
-  const filename = `${safeCode}_${safeType}_letter.pdf`;
-
   res.setHeader('Content-Type', 'application/pdf');
-  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  res.setHeader('Content-Disposition', `attachment; filename="${safeCode}_${isRelieving ? 'relieving' : 'experience'}_letter.pdf"`);
 
-  const doc = new PDFDocument({ margin: 50, size: 'A4' });
-  doc.pipe(res);
-
-  // Corporate Header
   let companyName = 'HRM ENTERPRISE SUITE';
   try {
     const company = await SettingService.getSetting('company');
     if (company?.name) companyName = company.name.toUpperCase();
   } catch {
-    // fallback
+    // keep the default name
   }
 
-  doc
-    .fontSize(20)
-    .font('Helvetica-Bold')
-    .text(companyName, { align: 'center' })
-    .fontSize(10)
-    .font('Helvetica')
-    .text('Global Corporate Headquarters • Human Resources Operations', { align: 'center' })
-    .moveDown(2);
+  const long = (d) => new Date(d).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
+  const joined = employee.joiningDate ? long(employee.joiningDate) : 'date of joining';
+  const lwdDate = offboarding.lastWorkingDay || offboarding.resignationId?.officialLastWorkingDay || offboarding.completedDate;
+  const lwd = lwdDate ? long(lwdDate) : 'last working day';
+  const role = employee.designationId?.title || 'Staff Member';
+  const dept = employee.departmentId?.name || 'Operations';
 
-  // Document Title
-  doc
-    .fontSize(14)
-    .font('Helvetica-Bold')
-    .text(letterTitle, { align: 'center', underline: true })
-    .moveDown(1.5);
+  const doc = new PDFDocument({ margin: 50, size: 'A4' });
+  doc.pipe(res);
+  doc.fontSize(20).font('Helvetica-Bold').text(companyName, { align: 'center' })
+    .fontSize(10).font('Helvetica').text('Human Resources', { align: 'center' }).moveDown(2);
+  doc.fontSize(14).font('Helvetica-Bold').text(isRelieving ? 'RELIEVING LETTER' : 'EXPERIENCE CERTIFICATE', { align: 'center', underline: true }).moveDown(1.5);
+  doc.fontSize(10).font('Helvetica').text(`Date: ${long(new Date())}`, { align: 'right' })
+    .text(`Ref: HR/${new Date().getFullYear()}/${employee.employeeCode || '001'}`).moveDown(1.5);
+  doc.fontSize(11).font('Helvetica-Bold').text('TO WHOM IT MAY CONCERN').moveDown(1);
 
-  const dateStr = new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
-  const joiningDateStr = employee.joiningDate
-    ? new Date(employee.joiningDate).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })
-    : 'Date of Joining';
-  const lwdStr = offboarding.completedDate
-    ? new Date(offboarding.completedDate).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })
-    : 'Last Working Day';
-
-  doc
-    .fontSize(10)
-    .font('Helvetica')
-    .text(`Date: ${dateStr}`, { align: 'right' })
-    .text(`Ref ID: HRM/${new Date().getFullYear()}/${employee.employeeCode || '001'}`)
-    .moveDown(1.5);
-
-  // Recipient
-  doc
-    .fontSize(11)
-    .font('Helvetica-Bold')
-    .text('TO WHOM IT MAY CONCERN')
-    .moveDown(1);
-
-  // Body Content
-  let bodyText = '';
-  if (isRelieving) {
-    bodyText = `This is to formally certify that ${employee.name} (Employee Code: ${employee.employeeCode || 'N/A'}) was employed with us as a ${employee.designationId?.title || 'Staff Member'} in the ${employee.departmentId?.name || 'Operations'} Department from ${joiningDateStr} to ${lwdStr}.\n\n` +
-      `We confirm that ${employee.name} has completed all necessary handover procedures and received full departmental clearance from all organizational units. They stand relieved of their official duties effective ${lwdStr}.\n\n` +
-      `We wish them the very best in all their future professional endeavors.`;
-  } else {
-    bodyText = `This certificate is presented to certify that ${employee.name} was associated with our organization from ${joiningDateStr} to ${lwdStr}.\n\n` +
-      `During their tenure as ${employee.designationId?.title || 'Staff Member'}, we found them to be diligent, dedicated, and a valued professional in our team. All company assets and departmental commitments have been successfully cleared.\n\n` +
-      `We thank them for their contributions and wish them continuous success in their future career.`;
-  }
-
-  doc
-    .font('Helvetica')
-    .fontSize(11)
-    .text(bodyText, { align: 'justify', lineGap: 6 })
-    .moveDown(3);
-
-  // Signatures
-  doc
-    .fontSize(10)
-    .font('Helvetica-Bold')
-    .text('Authorized Signatory,')
-    .moveDown(0.5)
-    .font('Helvetica')
-    .text('Director of Human Resources & Operations')
-    .text('HRM Global Systems');
-
+  const body = isRelieving
+    ? `This is to certify that ${employee.name} (Employee Code: ${employee.employeeCode || 'N/A'}) was employed with us as ${role} in the ${dept} department from ${joined} to ${lwd}.\n\n` +
+      `${employee.name} has completed the handover and received clearance from every department, and is relieved of their duties effective ${lwd}.\n\n` +
+      'We wish them the very best in their future endeavours.'
+    : `This is to certify that ${employee.name} worked with our organisation as ${role} in the ${dept} department from ${joined} to ${lwd}.\n\n` +
+      'During this time we found them diligent and dedicated, and a valued member of the team. All company assets and commitments have been cleared.\n\n' +
+      'We thank them for their contribution and wish them continued success.';
+  doc.font('Helvetica').fontSize(11).text(body, { align: 'justify', lineGap: 6 }).moveDown(3);
+  doc.fontSize(10).font('Helvetica-Bold').text('Authorised signatory').moveDown(0.5)
+    .font('Helvetica').text('Human Resources').text(companyName);
   doc.end();
 };

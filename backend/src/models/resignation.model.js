@@ -69,6 +69,8 @@ const ResignationSchema = new mongoose.Schema(
       default: '',
       maxlength: 500
     },
+    decisionComments: { type: String, trim: true, default: '', maxlength: 1000 },
+    withdrawnAt: { type: Date, default: null },
     noticePeriodDays: {
       type: Number,
       default: 30

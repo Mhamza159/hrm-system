@@ -1,300 +1,269 @@
 /**
  * @file OffboardingPage.jsx
- * @description Cross-Departmental Exit Clearance, Asset Recovery Lock & Official Letters.
- * 
- * SPECIFICATION:
- * - Module: M18 Onboarding & Offboarding (BUILD-GUIDE Section 21 · Rows 18.7, 18.9, 18.10)
- * - Permissions: Guarded by 'offboard.view' (hrOnly in routing) and 'offboard.manage'
- * - Design System: Forest & Emerald (#111D17 dark surface, #1A3125 dark border, #00C471 emerald accent).
+ * @description Exit clearance list: every departing employee's sign-offs, outstanding assets and
+ * last working day. HR sees everyone; department managers see their departments and reports.
+ * `?open=<checklistId>` opens that clearance's detail.
  */
 
-import React, { useState } from 'react';
-import {
-  ShieldAlert,
-  CheckCircle2,
-  AlertTriangle,
-  Laptop,
-  Download,
-  Lock,
-  Search,
-  Eye,
-  Layers
-} from 'lucide-react';
-import { useGetOffboardingsQuery } from '../onboardingApi.js';
+import React, { useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { motion, useReducedMotion } from 'motion/react';
+import { toast } from 'sonner';
+import { AlarmClock, CalendarClock, CheckCircle2, ClipboardCheck, Laptop, Search, ShieldAlert, UserX } from 'lucide-react';
+import { useGetOffboardingsQuery, useTriggerDeactivationMutation } from '../onboardingApi.js';
 import { ExitClearanceDetailModal } from '../components/ExitClearanceDetailModal.jsx';
+import { ChecklistStatusChip, PersonCell, daysUntil, empInfo, fmtDate } from '../components/lifecycleKit.jsx';
+import { ClearanceStrip, DaysLeftChip, ExitTypeChip, lwdOf, useIsHR } from '../components/clearanceParts.jsx';
+import { ConfirmDialog } from '../../../components/common/ConfirmDialog.jsx';
+import { ErrorState } from '../../../components/common/ErrorState.jsx';
 import { ScreenSkeleton } from '../../../components/common/ScreenSkeleton.jsx';
 import { RefreshButton } from '../../../components/common/RefreshButton.jsx';
+import { btn, cardCls, inputCls } from '../../../components/common/kit.jsx';
+import { Explainer, KpiGrid, KpiTile, Meter } from '../../projects/components/reportKit.jsx';
+import { Chip, tabBarCls, tabCls, tintBtn } from '../../projects/components/projectParts.jsx';
+import { springs, staggerItem, staggerList } from '../../../lib/motion.js';
+
+const OPEN = ['pending', 'in_progress'];
+const TABS = [
+  { key: 'open', label: 'Open', match: (r) => OPEN.includes(r.status) },
+  { key: 'completed', label: 'Cleared', match: (r) => r.status === 'completed' },
+  { key: 'cancelled', label: 'Cancelled', match: (r) => r.status === 'cancelled' },
+  { key: 'all', label: 'All', match: () => true }
+];
 
 export const OffboardingPage = () => {
-  const [selectedOffboarding, setSelectedOffboarding] = useState(null);
-  const [isDetailOpen, setIsDetailOpen] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
+  const reduce = useReducedMotion();
+  const isHR = useIsHR();
+  const [params, setParams] = useSearchParams();
+  const openId = params.get('open');
+  const [tab, setTab] = useState('open');
+  const [search, setSearch] = useState('');
+  const [dept, setDept] = useState('');
+  const [askDeactivate, setAskDeactivate] = useState(false);
 
-  const { data: offboardRes, isLoading, isFetching, refetch } = useGetOffboardingsQuery();
-  const offboardings = offboardRes?.data || [];
+  const { data: res, isLoading, isFetching, error, refetch } = useGetOffboardingsQuery();
+  const [triggerDeactivation, { isLoading: deactivating }] = useTriggerDeactivationMutation();
+  const rows = useMemo(() => res?.data || [], [res]);
 
-  if (isLoading && !offboardRes) {
-    return (
-      <div className="p-6 max-w-7xl mx-auto space-y-6">
-        <ScreenSkeleton variant="table" />
-      </div>
-    );
-  }
+  const kpi = useMemo(() => {
+    const open = rows.filter((r) => OPEN.includes(r.status));
+    return {
+      open: open.length,
+      cleared: rows.filter((r) => r.status === 'completed').length,
+      assets: open.reduce((s, r) => s + (r.assetsOutstanding || 0), 0),
+      assetPeople: open.filter((r) => r.assetsOutstanding > 0).length,
+      overdue: open.reduce((s, r) => s + (r.overdueTasks || 0), 0),
+      soon: open.filter((r) => {
+        const n = daysUntil(lwdOf(r));
+        return n != null && n >= 0 && n <= 7;
+      }).length
+    };
+  }, [rows]);
 
-  const handleOpenDetail = (item) => {
-    setSelectedOffboarding(item);
-    setIsDetailOpen(true);
-  };
+  const departments = useMemo(() => [...new Set(rows.map((r) => empInfo(r.employeeId).department).filter(Boolean))].sort(), [rows]);
 
-  const handleDownloadLetter = (employeeId, type) => {
-    const backendBase = import.meta.env.VITE_API_URL || 'http://localhost:5000/api/v1';
-    window.open(`${backendBase}/employees/${employeeId}/letters/${type}`, '_blank');
-  };
-
-  const totalOffboardings = offboardings.length;
-  const inProgressCount = offboardings.filter((o) => o.status !== 'completed').length;
-  const completedCount = offboardings.filter((o) => o.status === 'completed').length;
-
-  const filteredOffboardings = offboardings.filter((item) => {
-    if (statusFilter && item.status !== statusFilter) return false;
-    if (!searchQuery.trim()) return true;
-    const q = searchQuery.toLowerCase();
-    const name = item.employeeId?.name || '';
-    const code = item.employeeId?.employeeCode || '';
-    const dept = item.employeeId?.department?.name || '';
-    return name.toLowerCase().includes(q) || code.toLowerCase().includes(q) || dept.toLowerCase().includes(q);
+  const tabMatch = TABS.find((t) => t.key === tab).match;
+  const q = search.trim().toLowerCase();
+  const shown = rows.filter((r) => {
+    if (!tabMatch(r)) return false;
+    const p = empInfo(r.employeeId);
+    if (dept && p.department !== dept) return false;
+    return !q || [p.name, p.code, p.department, p.designation].some((v) => v.toLowerCase().includes(q));
   });
 
+  const setOpen = (id) =>
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (id) next.set('open', id);
+        else next.delete('open');
+        return next;
+      },
+      { replace: true }
+    );
+
+  const runDeactivation = async () => {
+    try {
+      const r = await triggerDeactivation().unwrap();
+      toast.success(r?.message || `${r?.data?.deactivatedCount ?? 0} account(s) deactivated`);
+      setAskDeactivate(false);
+      refetch();
+    } catch (err) {
+      toast.error(err?.data?.message || 'Could not run the deactivation check');
+    }
+  };
+
+  if (isLoading && !res) return <ScreenSkeleton variant="cards" />;
+
   return (
-    <div className="p-6 max-w-7xl mx-auto space-y-6 animate-in fade-in duration-150">
-      {/* Top Banner */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="w-12 h-12 rounded-2xl bg-rose-50 dark:bg-[#162820] text-rose-600 dark:text-rose-400 flex items-center justify-center border border-rose-200 dark:border-rose-900/60 shadow-xs">
-            <ShieldAlert className="w-6 h-6" />
-          </div>
-          <div>
-            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white">
-              Exit Clearance & Offboarding
-            </h1>
-            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-              Departmental sign-offs, hardware custody recovery (M23 lock), and official service letters.
-            </p>
-          </div>
-        </div>
-
-        <RefreshButton onRefresh={refetch} isFetching={isFetching} />
-      </div>
-
-      {/* Telemetry Metric Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-        <div className="p-4 rounded-2xl border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#111D17] shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
-              Total In Clearance
-            </span>
-            <Layers className="w-4 h-4 text-emerald-600 dark:text-[#00C471]" />
-          </div>
-          <p className="text-2xl font-bold text-slate-900 dark:text-white mt-1.5 font-mono">
-            {totalOffboardings}
+    <div className="space-y-6">
+      <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <h1 className="flex items-center gap-2 text-xl font-bold tracking-tight text-slate-900 dark:text-white">
+            <ShieldAlert className="h-5 w-5 text-[#00C471]" aria-hidden="true" /> Exit clearance
+          </h1>
+          <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">
+            Department sign-offs, asset returns and service letters for everyone who is leaving.
           </p>
         </div>
-
-        <div className="p-4 rounded-2xl border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#111D17] shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
-              Pending Sign-Offs
-            </span>
-            <AlertTriangle className="w-4 h-4 text-amber-500" />
-          </div>
-          <p className="text-2xl font-bold text-amber-600 dark:text-amber-400 mt-1.5 font-mono">
-            {inProgressCount}
-          </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <RefreshButton onRefresh={refetch} isFetching={isFetching} />
+          {isHR && (
+            <button type="button" className={tintBtn.rose} onClick={() => setAskDeactivate(true)}>
+              <UserX className="h-3.5 w-3.5" /> Run deactivation check
+            </button>
+          )}
         </div>
+      </header>
 
-        <div className="p-4 rounded-2xl border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#111D17] shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
-              Fully Cleared
-            </span>
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-[#00C471]" />
-          </div>
-          <p className="text-2xl font-bold text-emerald-600 dark:text-[#00C471] mt-1.5 font-mono">
-            {completedCount}
-          </p>
-        </div>
-
-        <div className="p-4 rounded-2xl border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#111D17] shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
-              Hardware Custody
-            </span>
-            <Laptop className="w-4 h-4 text-sky-500" />
-          </div>
-          <p className="text-xs font-semibold text-slate-600 dark:text-slate-300 mt-2 flex items-center gap-1">
-            <Lock className="w-3.5 h-3.5 text-rose-500" />
-            M23 Return Gate Active
-          </p>
-        </div>
-      </div>
-
-      {/* Filter Bar */}
-      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4 border-b border-slate-200 dark:border-[#1A3125] pb-4">
-        <div className="relative flex-1 sm:w-72">
-          <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search departing staff..."
-            className="w-full pl-9 pr-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#111D17] text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-emerald-500"
-          />
-        </div>
-
-        <select
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
-          className="px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#111D17] text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-emerald-500"
-        >
-          <option value="">All Clearance Statuses</option>
-          <option value="pending">Pending</option>
-          <option value="in_progress">In Progress</option>
-          <option value="completed">Completed (Cleared)</option>
-        </select>
-      </div>
-
-      {/* Main Clearance List */}
-      {isLoading ? (
-        <div className="py-12 text-center text-xs text-slate-400">Loading offboarding checklists...</div>
-      ) : filteredOffboardings.length === 0 ? (
-        <div className="py-16 text-center rounded-2xl border border-dashed border-slate-200 dark:border-[#1A3125] bg-white/50 dark:bg-[#111D17]/50">
-          <CheckCircle2 className="w-12 h-12 mx-auto text-emerald-600 dark:text-[#00C471] mb-3" />
-          <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-            No active exit clearances
-          </h3>
-          <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto mt-1">
-            When employees resign or depart, multi-departmental exit clearance workflows will appear here.
-          </p>
-        </div>
+      {error && !res ? (
+        <ErrorState error={error} onRetry={refetch} isRetrying={isFetching} />
       ) : (
-        <div className="space-y-4">
-          {filteredOffboardings.map((item) => {
-            const isCompleted = item.status === 'completed';
-            const employee = item.employeeId || {};
-            const employeeId = employee._id;
+        <>
+          <KpiGrid cols="sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+            <KpiTile icon={ClipboardCheck} tone="blue" label="Open clearances" value={kpi.open} hint="Not started or in progress; the employee is still being cleared." />
+            <KpiTile icon={CheckCircle2} label="Fully cleared" value={kpi.cleared} hint="Every category signed off; letters can be downloaded." />
+            <KpiTile
+              icon={Laptop}
+              tone={kpi.assets ? 'rose' : 'slate'}
+              label="Assets outstanding"
+              value={kpi.assets}
+              status={kpi.assets ? 'critical' : 'good'}
+              statusText={kpi.assets ? `${kpi.assetPeople} ${kpi.assetPeople === 1 ? 'person' : 'people'} still holding assets` : 'All returned'}
+              hint="Company assets still assigned to people in open clearances."
+            />
+            <KpiTile
+              icon={AlarmClock}
+              tone={kpi.overdue ? 'amber' : 'slate'}
+              label="Overdue tasks"
+              value={kpi.overdue}
+              hint="Open clearance tasks past their due date."
+            />
+            <KpiTile icon={CalendarClock} tone="violet" label="Leaving within 7 days" value={kpi.soon} hint="Open clearances whose last working day is this week." />
+          </KpiGrid>
 
-            return (
-              <div
-                key={item._id}
-                className="rounded-2xl border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#111D17] p-5 shadow-xs hover:border-emerald-300 dark:hover:border-emerald-800/80 transition space-y-4"
-              >
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 dark:border-[#1A3125] pb-3">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                        {employee.name || 'Departing Employee'}
-                      </h3>
-                      <span
-                        className={`text-[10px] font-bold uppercase px-2.5 py-0.5 rounded-full border ${
-                          isCompleted
-                            ? 'bg-emerald-50 dark:bg-[#162820] text-emerald-700 dark:text-[#00C471] border-emerald-200 dark:border-emerald-900/60'
-                            : 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-900/40'
-                        }`}
-                      >
-                        {item.status}
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                      {employee.department?.name || 'Department'} • Progress: {item.progressPercent || 0}%
-                    </p>
-                  </div>
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+            <div className={tabBarCls} role="tablist" aria-label="Clearance status">
+              {TABS.map((t) => (
+                <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} className={tabCls(tab === t.key)} onClick={() => setTab(t.key)}>
+                  {t.label}
+                  <span className="tabular-nums opacity-80">{rows.filter(t.match).length}</span>
+                </button>
+              ))}
+            </div>
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <label className="relative block sm:w-64">
+                <span className="sr-only">Search departing employees</span>
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden="true" />
+                <input type="search" className={`${inputCls} h-9 pl-9`} placeholder="Search by name or code" value={search} onChange={(e) => setSearch(e.target.value)} />
+              </label>
+              <label className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                Department
+                <select className={`${inputCls} h-9 w-44`} value={dept} onChange={(e) => setDept(e.target.value)}>
+                  <option value="">All departments</option>
+                  {departments.map((d) => (
+                    <option key={d} value={d}>
+                      {d}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          </div>
 
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <button
-                      type="button"
-                      onClick={() => handleOpenDetail(item)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white shadow-xs transition cursor-pointer"
-                    >
-                      <Eye className="w-3.5 h-3.5" />
-                      Inspect Clearance
-                    </button>
-
-                    {isCompleted && employeeId && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => handleDownloadLetter(employeeId, 'experience')}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-50 text-emerald-700 dark:bg-[#162820] dark:text-[#00C471] hover:bg-emerald-100 dark:hover:bg-[#1A3125] border border-emerald-200 dark:border-emerald-900/60 transition cursor-pointer"
-                        >
-                          <Download className="w-3.5 h-3.5" />
-                          Experience Letter
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDownloadLetter(employeeId, 'relieving')}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-50 text-emerald-700 dark:bg-[#162820] dark:text-[#00C471] hover:bg-emerald-100 dark:hover:bg-[#1A3125] border border-emerald-200 dark:border-emerald-900/60 transition cursor-pointer"
-                        >
-                          <Download className="w-3.5 h-3.5" />
-                          Relieving Letter
-                        </button>
-                      </>
-                    )}
-                  </div>
-                </div>
-
-                {/* Clearance Categories Status Grid */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  {['it', 'finance', 'admin', 'hr'].map((cat) => {
-                    const catTasks = item.tasks?.filter((t) => t.category === cat) || [];
-                    const catDone = catTasks.length > 0 && catTasks.every((t) => t.completed);
-
-                    return (
-                      <div
-                        key={cat}
-                        className={`p-3 rounded-xl border flex items-center justify-between ${
-                          catDone
-                            ? 'border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/40 dark:bg-[#162820]/40'
-                            : 'border-slate-200 dark:border-[#1A3125] bg-slate-50/50 dark:bg-[#162820]/20'
-                        }`}
-                      >
-                        <div>
-                          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 block">
-                            {cat} Clearance
-                          </span>
-                          <span className="text-[10px] text-slate-400 font-mono">
-                            {catTasks.filter((t) => t.completed).length}/{catTasks.length} Done
-                          </span>
-                        </div>
-                        {catDone ? (
-                          <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-[#00C471]" />
-                        ) : (
-                          <AlertTriangle className="w-4 h-4 text-amber-500" />
-                        )}
+          {shown.length === 0 ? (
+            <div className={`${cardCls} border-dashed px-6 py-14 text-center`}>
+              <CheckCircle2 className="mx-auto h-8 w-8 text-slate-300 dark:text-slate-600" aria-hidden="true" />
+              <h2 className="mt-3 text-sm font-semibold text-slate-900 dark:text-white">{rows.length ? 'No clearances match these filters' : 'No exit clearances yet'}</h2>
+              <p className="mx-auto mt-1 max-w-sm text-sm text-slate-500 dark:text-slate-400">
+                {rows.length ? 'Try another status, department or search.' : 'A clearance opens when a resignation is accepted or an employee is terminated.'}
+              </p>
+            </div>
+          ) : (
+            <motion.ul variants={staggerList} initial="hidden" animate="show" className="grid gap-4 lg:grid-cols-2">
+              {shown.map((r) => {
+                const lwd = lwdOf(r);
+                const open = OPEN.includes(r.status);
+                const done = r.completedTasks ?? (r.tasks || []).filter((t) => t.completed).length;
+                const total = r.totalTasks ?? (r.tasks || []).length;
+                return (
+                  <motion.li
+                    key={r._id}
+                    variants={staggerItem(reduce)}
+                    whileHover={reduce ? undefined : { y: -2 }}
+                    transition={springs.snappy}
+                    className={`${cardCls} flex flex-col gap-4 p-5 transition-shadow hover:shadow-md`}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <PersonCell employee={r.employeeId} />
+                      <div className="flex shrink-0 flex-col items-end gap-1">
+                        <ChecklistStatusChip status={r.status} />
+                        <ExitTypeChip type={r.exitType} />
                       </div>
-                    );
-                  })}
-                </div>
-              </div>
-            );
-          })}
-        </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                      <span>
+                        Last working day <span className="font-semibold text-slate-800 dark:text-slate-100">{fmtDate(lwd)}</span>
+                      </span>
+                      <DaysLeftChip date={lwd} open={open} />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-slate-500 dark:text-slate-400">
+                          <span className="font-semibold tabular-nums text-slate-900 dark:text-white">{done}</span> of {total} tasks done
+                        </span>
+                        <span className="font-semibold tabular-nums text-slate-900 dark:text-white">{r.progressPercent || 0}%</span>
+                      </div>
+                      <Meter value={r.progressPercent || 0} status={r.status === 'completed' ? 'good' : r.overdueTasks ? 'warning' : 'good'} label="Clearance progress" />
+                    </div>
+
+                    <ClearanceStrip tasks={r.tasks} />
+
+                    <div className="mt-auto flex flex-wrap items-center gap-2 border-t border-slate-100 pt-4 dark:border-[#1A3125]">
+                      {open && r.assetsOutstanding > 0 && (
+                        <Chip meta={{ tone: 'rose' }} className="gap-1">
+                          <Laptop className="h-3 w-3" aria-hidden="true" /> {r.assetsOutstanding} asset{r.assetsOutstanding === 1 ? '' : 's'} not returned
+                        </Chip>
+                      )}
+                      {open && r.overdueTasks > 0 && <Chip meta={{ tone: 'amber', label: `${r.overdueTasks} overdue` }} />}
+                      <button type="button" className={`${btn.primary} ms-auto`} onClick={() => setOpen(r._id)}>
+                        Open clearance
+                      </button>
+                    </div>
+                  </motion.li>
+                );
+              })}
+            </motion.ul>
+          )}
+
+          <Explainer title="How exit clearance works">
+            <p>
+              A clearance opens when a resignation is accepted or an employee is terminated. Its tasks are grouped into IT, department, finance, admin and HR,
+              and each group is signed off by the people responsible for it.
+            </p>
+            <p>Department managers sign off the department handover; HR signs off the rest.</p>
+            <p>IT cannot sign off, and the clearance cannot finish, while company assets are still assigned to the employee. Return them in Assets first.</p>
+            <p>Experience and relieving letters unlock once every category is signed off.</p>
+            <p>The money (salary for days worked, leave encashment, loan recovery) is calculated on the payroll final settlement page, not here.</p>
+          </Explainer>
+        </>
       )}
 
-      {/* Detail Inspection Modal */}
-      {isDetailOpen && selectedOffboarding && (
-        <ExitClearanceDetailModal
-          isOpen={isDetailOpen}
-          onClose={() => {
-            setIsDetailOpen(false);
-            setSelectedOffboarding(null);
-          }}
-          offboarding={selectedOffboarding}
-          onSignoffSuccess={() => {
-            refetch();
-          }}
-        />
-      )}
+      <ExitClearanceDetailModal key={openId || "none"} isOpen={Boolean(openId)} onClose={() => setOpen(null)} offboarding={rows.find((r) => r._id === openId) || (openId ? { _id: openId } : null)} onSignoffSuccess={refetch} />
+
+      <ConfirmDialog
+        isOpen={askDeactivate}
+        title="Run the deactivation check now?"
+        message="Accounts of employees whose official last working day has passed will be deactivated and they will no longer be able to sign in. This also runs every night."
+        confirmText="Run check"
+        confirmVariant="warning"
+        icon={UserX}
+        isLoading={deactivating}
+        onConfirm={runDeactivation}
+        onCancel={() => setAskDeactivate(false)}
+      />
     </div>
   );
 };

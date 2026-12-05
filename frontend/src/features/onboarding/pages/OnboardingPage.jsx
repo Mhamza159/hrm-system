@@ -1,345 +1,265 @@
 /**
  * @file OnboardingPage.jsx
- * @description Active Employee Onboarding Workflows & Lifecycle Progress Tracker.
- * 
- * SPECIFICATION:
- * - Module: M18 Onboarding & Offboarding (BUILD-GUIDE Section 21 · Rows 18.2, 18.4)
- * - Permissions: Guarded by 'onboard.view' (hrOnly in routing) and 'onboard.manage'
- * - Design System: Forest & Emerald (#111D17 dark surface, #1A3125 dark border, #00C471 emerald accent).
+ * @description New-hire onboarding checklists. HR sees everyone, department managers see their
+ * team (the backend scopes the list). Tiles, tabs and search are all derived from that list.
  */
 
-import React, { useState } from 'react';
-import {
-  UserCheck,
-  Search,
-  CheckCircle2,
-  Clock,
-  Mail,
-  Layers,
-  Eye,
-  Laptop
-} from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { UserCheck, Search, CheckCircle2, AlarmClock, Gauge, Hourglass, LayoutGrid, Table2, Mail, CalendarDays, FileText } from 'lucide-react';
+import { toast } from 'sonner';
 import { useGetOnboardingsQuery, useResendWelcomeEmailMutation } from '../onboardingApi.js';
 import { useGetDepartmentsQuery } from '../../departments/departmentsApi.js';
 import { OnboardingDetailModal } from '../components/OnboardingDetailModal.jsx';
+import { ProgressRing } from '../components/onboardingParts.jsx';
+import { ChecklistStatusChip, PersonCell, empInfo, fmtDate, dueInfo } from '../components/lifecycleKit.jsx';
+import { KpiTile, KpiGrid, Explainer, Meter, fmtPct } from '../../projects/components/reportKit.jsx';
+import { tabBarCls, tabCls, tintBtn, Chip } from '../../projects/components/projectParts.jsx';
+import { ViewToggle } from '../../projects/components/timesheetParts.jsx';
+import { cardCls, inputCls, StaggerList, StaggerItem } from '../../../components/common/kit.jsx';
 import { Can } from '../../../components/common/Can.jsx';
 import { ScreenSkeleton } from '../../../components/common/ScreenSkeleton.jsx';
 import { RefreshButton } from '../../../components/common/RefreshButton.jsx';
-import { toast } from 'sonner';
+import { EmptyState } from '../../../components/common/EmptyState.jsx';
+import { ErrorState } from '../../../components/common/ErrorState.jsx';
+
+const TABS = [
+  ['all', 'All'],
+  ['in_progress', 'In progress'],
+  ['completed', 'Completed'],
+  ['cancelled', 'Cancelled']
+];
+const OPEN = ['pending', 'in_progress'];
+// "In progress" also covers checklists not started yet: both are still open
+const inTab = (c, tab) => tab === 'all' || (tab === 'in_progress' ? OPEN.includes(c.status) : c.status === tab);
 
 export const OnboardingPage = () => {
-  const [statusFilter, setStatusFilter] = useState('');
-  const [selectedDept, setSelectedDept] = useState('');
+  const [tab, setTab] = useState('all');
+  const [dept, setDept] = useState('');
   const [search, setSearch] = useState('');
-  const [selectedChecklist, setSelectedChecklist] = useState(null);
-  const [isDetailOpen, setIsDetailOpen] = useState(false);
+  const [asTable, setAsTable] = useState(false);
+  const [selected, setSelected] = useState(null);
 
-  const { data: checklistsRes, isLoading, isFetching, refetch } = useGetOnboardingsQuery({
-    type: 'onboarding',
-    status: statusFilter || undefined
-  });
-  const checklists = checklistsRes?.data || [];
+  const { data: res, isLoading, isFetching, error, refetch } = useGetOnboardingsQuery({ departmentId: dept || undefined });
+  const rows = useMemo(() => res?.data || [], [res]);
+  const { data: deptRes } = useGetDepartmentsQuery();
+  const departments = deptRes?.data || [];
+  const [resendWelcome, { isLoading: resending }] = useResendWelcomeEmailMutation();
 
-  const { data: deptData } = useGetDepartmentsQuery();
-  const departments = deptData?.data || [];
+  const kpi = useMemo(() => {
+    const open = rows.filter((c) => OPEN.includes(c.status));
+    const counted = rows.filter((c) => c.status !== 'cancelled');
+    return {
+      open: open.length,
+      completed: rows.filter((c) => c.status === 'completed').length,
+      overdue: open.reduce((s, c) => s + (c.overdueTasks || 0), 0),
+      overdueHires: open.filter((c) => c.overdueTasks > 0).length,
+      avg: counted.length ? counted.reduce((s, c) => s + (c.progressPercent || 0), 0) / counted.length : null,
+      counted: counted.length
+    };
+  }, [rows]);
 
-  const [resendWelcomeEmail, { isLoading: isResending }] = useResendWelcomeEmailMutation();
+  const visible = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return rows.filter((c) => {
+      if (!inTab(c, tab)) return false;
+      if (!q) return true;
+      const p = empInfo(c.employeeId);
+      return p.name.toLowerCase().includes(q) || p.code.toLowerCase().includes(q);
+    });
+  }, [rows, tab, search]);
 
-  if (isLoading && !checklistsRes) {
-    return (
-      <div className="p-6 max-w-7xl mx-auto space-y-6">
-        <ScreenSkeleton variant="table" />
-      </div>
-    );
-  }
-
-  const handleResendWelcome = async (id, name) => {
+  const handleResend = async (chk) => {
     try {
-      await resendWelcomeEmail(id).unwrap();
-      toast.success(`Welcome email re-dispatched to ${name}`);
+      const r = await resendWelcome(chk._id).unwrap();
+      toast.success(r?.message || `Welcome email sent to ${empInfo(chk.employeeId).name}`);
     } catch (err) {
-      toast.error(err?.data?.message || 'Failed to send welcome email');
+      toast.error(err?.data?.message || 'Could not send the welcome email');
     }
   };
-
-  const handleOpenDetail = (chk) => {
-    setSelectedChecklist(chk);
-    setIsDetailOpen(true);
-  };
-
-  const filteredChecklists = checklists.filter((item) => {
-    if (selectedDept && item.employeeId?.department?._id !== selectedDept && item.employeeId?.department !== selectedDept) {
-      return false;
-    }
-    if (!search.trim()) return true;
-    const name = item.employeeId?.name || '';
-    const email = item.employeeId?.email || '';
-    const code = item.employeeId?.employeeCode || '';
-    const q = search.toLowerCase();
-    return (
-      name.toLowerCase().includes(q) ||
-      email.toLowerCase().includes(q) ||
-      code.toLowerCase().includes(q)
-    );
-  });
-
-  const totalActive = checklists.length;
-  const inProgressCount = checklists.filter((c) => c.status === 'in_progress').length;
-  const completedCount = checklists.filter((c) => c.status === 'completed').length;
-  const pendingProvisioning = checklists.filter((c) =>
-    c.tasks?.some((t) => t.category === 'it' && !t.completed)
-  ).length;
 
   return (
-    <div className="p-6 max-w-7xl mx-auto space-y-6 animate-in fade-in duration-150">
-      {/* Top Banner */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="w-12 h-12 rounded-2xl bg-emerald-50 dark:bg-[#162820] text-emerald-700 dark:text-[#00C471] flex items-center justify-center border border-emerald-200 dark:border-emerald-900/60 shadow-xs">
-            <UserCheck className="w-6 h-6" />
-          </div>
-          <div>
-            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white">
-              Employee Onboarding
-            </h1>
-            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-              Track new-hire onboarding checklists, department handoffs, and IT provisioning.
-            </p>
-          </div>
+    <div className="mx-auto max-w-7xl space-y-6 p-4 sm:p-6">
+      <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <h1 className="flex items-center gap-2 text-xl font-bold tracking-tight text-slate-900 dark:text-white">
+            <UserCheck className="h-5 w-5 text-[#00C471]" aria-hidden="true" /> Onboarding
+          </h1>
+          <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">Follow each new hire's checklist, chase overdue tasks and see who is ready for day one.</p>
         </div>
         <RefreshButton onRefresh={refetch} isFetching={isFetching} />
-      </div>
+      </header>
 
-      {/* Telemetry Metric Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-        <div className="p-4 rounded-2xl border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#111D17] shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
-              Total In View
-            </span>
-            <Layers className="w-4 h-4 text-emerald-600 dark:text-[#00C471]" />
-          </div>
-          <p className="text-2xl font-bold text-slate-900 dark:text-white mt-1.5 font-mono">
-            {totalActive}
-          </p>
-        </div>
-
-        <div className="p-4 rounded-2xl border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#111D17] shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
-              In Progress
-            </span>
-            <Clock className="w-4 h-4 text-sky-500" />
-          </div>
-          <p className="text-2xl font-bold text-slate-900 dark:text-white mt-1.5 font-mono">
-            {inProgressCount}
-          </p>
-        </div>
-
-        <div className="p-4 rounded-2xl border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#111D17] shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
-              IT Provisioning
-            </span>
-            <Laptop className="w-4 h-4 text-amber-500" />
-          </div>
-          <p className="text-2xl font-bold text-slate-900 dark:text-white mt-1.5 font-mono">
-            {pendingProvisioning}
-          </p>
-        </div>
-
-        <div className="p-4 rounded-2xl border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#111D17] shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
-              Fully Completed
-            </span>
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-[#00C471]" />
-          </div>
-          <p className="text-2xl font-bold text-slate-900 dark:text-white mt-1.5 font-mono">
-            {completedCount}
-          </p>
-        </div>
-      </div>
-
-      {/* Filters Bar */}
-      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4 border-b border-slate-200 dark:border-[#1A3125] pb-4">
-        <div className="relative flex-1 sm:w-72">
-          <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search by name, email, code..."
-            className="w-full pl-9 pr-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#111D17] text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-emerald-500"
-          />
-        </div>
-
-        <div className="flex items-center gap-3">
-          <select
-            value={selectedDept}
-            onChange={(e) => setSelectedDept(e.target.value)}
-            className="px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#111D17] text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-emerald-500"
-          >
-            <option value="">All Departments</option>
-            {departments.map((d) => (
-              <option key={d._id} value={d._id}>
-                {d.name}
-              </option>
-            ))}
-          </select>
-
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#111D17] text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-emerald-500"
-          >
-            <option value="">All Statuses</option>
-            <option value="pending">Pending</option>
-            <option value="in_progress">In Progress</option>
-            <option value="completed">Completed</option>
-            <option value="cancelled">Cancelled</option>
-          </select>
-        </div>
-      </div>
-
-      {/* Onboarding List Cards */}
-      {isLoading ? (
-        <div className="py-12 text-center text-xs text-slate-400">Loading onboardings...</div>
-      ) : filteredChecklists.length === 0 ? (
-        <div className="py-16 text-center rounded-2xl border border-dashed border-slate-200 dark:border-[#1A3125] bg-white/50 dark:bg-[#111D17]/50">
-          <UserCheck className="w-12 h-12 mx-auto text-slate-400 mb-3" />
-          <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-            No active onboardings found
-          </h3>
-          <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto mt-1">
-            When new candidates are converted to employees, automated onboarding checklists will appear here.
-          </p>
-        </div>
+      {isLoading && !res ? (
+        <ScreenSkeleton variant="cards" />
+      ) : error && !res ? (
+        <ErrorState error={error} onRetry={refetch} isRetrying={isFetching} title="Could not load onboardings" />
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {filteredChecklists.map((chk) => {
-            const completedTaskCount = chk.tasks?.filter((t) => t.completed).length || 0;
-            const totalTaskCount = chk.tasks?.length || 0;
-            const pct = totalTaskCount > 0 ? Math.round((completedTaskCount / totalTaskCount) * 100) : 0;
-            const employee = chk.employeeId || {};
+        <>
+          <KpiGrid>
+            <KpiTile icon={Hourglass} tone="blue" label="In progress" value={kpi.open} hint="Open checklists, including ones not started yet." />
+            <KpiTile icon={CheckCircle2} label="Completed" value={kpi.completed} hint="New hires with every onboarding task done." />
+            <KpiTile
+              icon={AlarmClock}
+              tone={kpi.overdue ? 'rose' : 'slate'}
+              label="Overdue tasks"
+              value={kpi.overdue}
+              status={kpi.overdue ? 'critical' : 'good'}
+              statusText={kpi.overdue ? `Across ${kpi.overdueHires} new hire${kpi.overdueHires === 1 ? '' : 's'}` : 'Nothing overdue'}
+              hint="Open tasks past their due date on open checklists."
+            />
+            <KpiTile
+              icon={Gauge}
+              tone="violet"
+              label="Average progress"
+              value={kpi.avg == null ? '—' : fmtPct(kpi.avg)}
+              hint={kpi.counted ? `Share of tasks done, averaged over ${kpi.counted} checklist${kpi.counted === 1 ? '' : 's'} (cancelled left out).` : 'Shows once a checklist exists.'}
+            />
+          </KpiGrid>
 
-            return (
-              <div
-                key={chk._id}
-                className="rounded-2xl border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#111D17] p-5 shadow-xs hover:border-emerald-300 dark:hover:border-emerald-800/80 transition flex flex-col justify-between group"
-              >
-                <div>
-                  <div className="flex items-start justify-between gap-2 mb-2">
-                    <span
-                      className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border ${
-                        chk.status === 'completed'
-                          ? 'bg-emerald-50 dark:bg-[#162820] text-emerald-700 dark:text-[#00C471] border-emerald-200 dark:border-emerald-900/60'
-                          : chk.status === 'in_progress'
-                          ? 'bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-900/40'
-                          : 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-900/40'
-                      }`}
-                    >
-                      {chk.status?.replace('_', ' ')}
-                    </span>
-                    <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 font-mono">
-                      {completedTaskCount} / {totalTaskCount} Tasks
-                    </span>
-                  </div>
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+            <div className={tabBarCls} role="tablist" aria-label="Filter by status">
+              {TABS.map(([k, l]) => (
+                <button key={k} type="button" role="tab" aria-selected={tab === k} className={tabCls(tab === k)} onClick={() => setTab(k)}>
+                  {l} <span className="tabular-nums opacity-80">{rows.filter((c) => inTab(c, k)).length}</span>
+                </button>
+              ))}
+            </div>
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <label className="relative sm:w-64">
+                <span className="sr-only">Search by name or employee code</span>
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden="true" />
+                <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search name or code" className={`${inputCls} pl-9`} />
+              </label>
+              <label className="sm:w-52">
+                <span className="sr-only">Department</span>
+                <select value={dept} onChange={(e) => setDept(e.target.value)} className={inputCls}>
+                  <option value="">All departments</option>
+                  {departments.map((d) => (
+                    <option key={d._id} value={d._id}>
+                      {d.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <ViewToggle asTable={asTable} onChange={setAsTable} icons={[LayoutGrid, Table2]} />
+            </div>
+          </div>
 
-                  <h3 className="text-base font-bold text-slate-900 dark:text-white group-hover:text-emerald-600 dark:group-hover:text-[#00C471] transition">
-                    {employee.name || 'New Employee'}
-                  </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    {employee.designation?.title || 'Team Member'} • {employee.department?.name || 'General'}
-                  </p>
-
-                  {/* Progress Bar */}
-                  <div className="mt-4 space-y-1.5">
-                    <div className="flex justify-between text-xs font-semibold text-slate-600 dark:text-slate-400">
-                      <span>Overall Progress</span>
-                      <span className="font-mono text-emerald-600 dark:text-[#00C471]">{pct}%</span>
-                    </div>
-                    <div className="w-full h-2 bg-slate-100 dark:bg-[#162820] rounded-full overflow-hidden border border-slate-200/60 dark:border-[#1A3125]">
-                      <div
-                        className="h-full bg-emerald-500 rounded-full transition-all duration-300"
-                        style={{ width: `${pct}%` }}
-                      />
-                    </div>
-                  </div>
-
-                  {/* Tasks preview */}
-                  <div className="mt-4 pt-3 border-t border-slate-100 dark:border-[#1A3125] space-y-1.5">
-                    {chk.tasks?.slice(0, 3).map((task, idx) => (
-                      <div
-                        key={idx}
-                        className={`text-xs flex items-center justify-between gap-1.5 ${
-                          task.completed
-                            ? 'text-slate-400 line-through'
-                            : 'text-slate-700 dark:text-slate-300'
-                        }`}
-                      >
-                        <div className="flex items-center gap-1.5 truncate">
-                          <CheckCircle2
-                            className={`w-3.5 h-3.5 shrink-0 ${
-                              task.completed ? 'text-emerald-600 dark:text-[#00C471]' : 'text-slate-300 dark:text-slate-600'
-                            }`}
-                          />
-                          <span className="truncate">{task.title}</span>
-                        </div>
-                        <span className="text-[10px] text-slate-400 uppercase font-mono shrink-0">
-                          {task.roleAssignee}
-                        </span>
-                      </div>
+          {visible.length === 0 ? (
+            rows.length === 0 ? (
+              <EmptyState
+                icon={UserCheck}
+                title="No onboardings yet"
+                description="A checklist opens automatically when a candidate is hired or a new employee is added. It will show up here."
+              />
+            ) : (
+              <EmptyState icon={Search} title="Nothing matches these filters" description="Try another status tab, department or search term." compact />
+            )
+          ) : asTable ? (
+            <div className={`${cardCls} overflow-x-auto`}>
+              <table className="w-full min-w-[860px] text-left text-sm">
+                <thead className="border-b border-slate-200 text-xs text-slate-500 dark:border-[#1A3125] dark:text-slate-400">
+                  <tr>
+                    {['New hire', 'Joining date', 'Progress', 'Tasks', 'Next due', 'Status', 'Template'].map((h) => (
+                      <th key={h} scope="col" className="px-4 py-3 font-medium">
+                        {h}
+                      </th>
                     ))}
-                    {chk.tasks?.length > 3 && (
-                      <p className="text-[10px] text-slate-400 italic">
-                        +{chk.tasks.length - 3} more items...
-                      </p>
-                    )}
-                  </div>
-                </div>
-
-                {/* Footer Actions */}
-                <div className="mt-5 pt-3 border-t border-slate-100 dark:border-[#1A3125] flex items-center justify-between">
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-[#1A3125]">
+                  {visible.map((c) => {
+                    const next = dueInfo(c.nextDueDate);
+                    return (
+                      <tr
+                        key={c._id}
+                        tabIndex={0}
+                        onClick={() => setSelected(c)}
+                        onKeyDown={(e) => e.key === 'Enter' && setSelected(c)}
+                        className="cursor-pointer transition-colors hover:bg-slate-50 focus-visible:bg-slate-50 focus-visible:outline-none dark:hover:bg-[#13221B] dark:focus-visible:bg-[#13221B]"
+                      >
+                        <td className="px-4 py-3"><PersonCell employee={c.employeeId} size="sm" /></td>
+                        <td className="px-4 py-3 text-slate-700 dark:text-slate-300">{fmtDate(c.employeeId?.joiningDate || c.startDate)}</td>
+                        <td className="px-4 py-3">
+                          <div className="flex w-36 items-center gap-2">
+                            <Meter value={c.progressPercent || 0} label="Progress" />
+                            <span className="w-9 text-right text-xs tabular-nums text-slate-600 dark:text-slate-300">{fmtPct(c.progressPercent)}</span>
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 tabular-nums text-slate-700 dark:text-slate-300">
+                          {c.completedTasks ?? 0} / {c.totalTasks ?? 0}
+                          {c.overdueTasks > 0 && <Chip meta={{ label: `${c.overdueTasks} overdue`, tone: 'rose' }} className="ml-2" />}
+                        </td>
+                        <td className="px-4 py-3">{c.nextDueDate ? <Chip meta={next} /> : <span className="text-slate-400">—</span>}</td>
+                        <td className="px-4 py-3"><ChecklistStatusChip status={c.status} /></td>
+                        <td className="px-4 py-3 text-slate-600 dark:text-slate-300">{c.templateId?.name || 'Built-in defaults'}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <StaggerList className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+              {visible.map((c) => (
+                <StaggerItem key={c._id} className={`${cardCls} flex flex-col transition-shadow hover:shadow-md`}>
                   <button
                     type="button"
-                    onClick={() => handleOpenDetail(chk)}
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:text-emerald-600 dark:text-[#00C471] transition cursor-pointer"
+                    onClick={() => setSelected(c)}
+                    className="flex flex-1 flex-col gap-4 rounded-t-xl p-5 text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#00C471]/50"
                   >
-                    <Eye className="w-3.5 h-3.5" />
-                    Inspect Details
+                    <div className="flex w-full items-start justify-between gap-3">
+                      <PersonCell employee={c.employeeId} />
+                      <ProgressRing value={c.progressPercent} />
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <ChecklistStatusChip status={c.status} />
+                      {c.overdueTasks > 0 && OPEN.includes(c.status) && <Chip meta={{ label: `${c.overdueTasks} overdue`, tone: 'rose' }} />}
+                      {c.nextDueDate && OPEN.includes(c.status) && <Chip meta={{ ...dueInfo(c.nextDueDate), label: `Next: ${dueInfo(c.nextDueDate).label.toLowerCase()}` }} />}
+                    </div>
+                    <div className="w-full space-y-1.5">
+                      <div className="flex justify-between text-xs text-slate-500 dark:text-slate-400">
+                        <span>Tasks done</span>
+                        <span className="font-semibold tabular-nums text-slate-900 dark:text-white">
+                          {c.completedTasks ?? 0} of {c.totalTasks ?? 0}
+                        </span>
+                      </div>
+                      <Meter value={c.progressPercent || 0} label={`${empInfo(c.employeeId).name} onboarding progress`} />
+                    </div>
+                    <dl className="grid w-full grid-cols-2 gap-3 text-xs">
+                      <div>
+                        <dt className="flex items-center gap-1 text-slate-500 dark:text-slate-400"><CalendarDays className="h-3.5 w-3.5" aria-hidden="true" /> Joining</dt>
+                        <dd className="mt-0.5 font-medium text-slate-800 dark:text-slate-200">{fmtDate(c.employeeId?.joiningDate || c.startDate)}</dd>
+                      </div>
+                      <div className="min-w-0">
+                        <dt className="flex items-center gap-1 text-slate-500 dark:text-slate-400"><FileText className="h-3.5 w-3.5" aria-hidden="true" /> Template</dt>
+                        <dd className="mt-0.5 truncate font-medium text-slate-800 dark:text-slate-200">{c.templateId?.name || 'Built-in defaults'}</dd>
+                      </div>
+                    </dl>
                   </button>
-
                   <Can perform="onboard.manage">
-                    <button
-                      onClick={() => handleResendWelcome(chk._id, employee.name)}
-                      disabled={isResending}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-[#162820] hover:bg-slate-200 dark:hover:bg-[#1A3125] rounded-lg border border-slate-200 dark:border-[#1A3125] transition cursor-pointer"
-                      title="Resend Welcome Email"
-                    >
-                      <Mail className="w-3 h-3 text-emerald-600 dark:text-[#00C471]" />
-                      Welcome Email
-                    </button>
+                    <div className="flex justify-end border-t border-slate-100 px-5 py-3 dark:border-[#1A3125]">
+                      <button type="button" className={tintBtn.violet} disabled={resending || c.status === 'cancelled'} onClick={() => handleResend(c)}>
+                        <Mail className="h-3.5 w-3.5" aria-hidden="true" /> Resend welcome email
+                      </button>
+                    </div>
                   </Can>
-                </div>
-              </div>
-            );
-          })}
-        </div>
+                </StaggerItem>
+              ))}
+            </StaggerList>
+          )}
+
+          <Explainer title="How onboarding works">
+            <p>When someone is hired, an onboarding checklist opens from the newest active template for their department, or the company-wide one, or the built-in defaults.</p>
+            <p>Each task has a due date counted from the joining date and goes to the new hire, their manager, HR or IT.</p>
+            <p>Progress is the share of tasks done. A task is overdue once its due date has passed and it is still open.</p>
+            <p>The checklist completes itself when the last task is done. HR can add tasks, remind owners or cancel a checklist from its detail view.</p>
+            <p>You only see the new hires you are allowed to: HR sees everyone, managers see their team.</p>
+          </Explainer>
+        </>
       )}
 
-      {/* Onboarding Detail Modal */}
-      {isDetailOpen && selectedChecklist && (
-        <OnboardingDetailModal
-          isOpen={isDetailOpen}
-          onClose={() => {
-            setIsDetailOpen(false);
-            setSelectedChecklist(null);
-          }}
-          checklistId={selectedChecklist._id}
-          initialChecklist={selectedChecklist}
-        />
-      )}
+      <OnboardingDetailModal isOpen={!!selected} onClose={() => setSelected(null)} checklistId={selected?._id} initialChecklist={selected} />
     </div>
   );
 };

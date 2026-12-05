@@ -56,6 +56,6 @@ export const getUpcomingDeadlines = async ({ team = null, days = 30, limit = 8 }
     ...jobs.map((j) => ({ _id: j._id, type: 'job', title: `Job closes: ${j.title}`, date: j.closingDate, link: '/recruitment/jobs' })),
     ...projects.map((p) => ({ _id: p._id, type: 'project', title: `Project ends: ${p.name}`, date: p.endDate, link: '/projects' })),
     ...cycles.map((c) => ({ _id: c._id, type: 'review', title: `Self-review due: ${c.title}`, date: c.selfReviewDeadline, link: '/performance/my-review' })),
-    ...checklists.map((t) => ({ _id: t._id, type: 'checklist', title: `Task due: ${t.title}`, date: t.dueDate, link: '/onboarding' })),
+    ...checklists.map((t) => ({ _id: t._id, type: 'checklist', title: `Task due: ${t.title}`, date: t.dueDate, link: '/onboarding/my-tasks' })),
   ].sort((a, b) => a.date - b.date).slice(0, limit);
 };

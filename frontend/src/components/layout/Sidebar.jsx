@@ -215,10 +215,11 @@ export function Sidebar({ isOpen = false, onClose }) {
       name: 'Lifecycle',
       icon: ListChecks,
       children: [
-        { name: 'Onboarding', path: '/onboarding', permission: 'onboard.view', hrOnly: true },
+        { name: 'Lifecycle Overview', path: '/lifecycle', permission: 'onboard.view', managerOnly: true },
+        { name: 'Onboarding', path: '/onboarding', permission: 'onboard.view', managerOnly: true },
         { name: 'My Lifecycle Tasks', path: '/onboarding/my-tasks', permission: 'onboard.view', excludeSuperAdmin: true },
         { name: 'Resignation', path: '/resignations', permission: 'resignation.submit' },
-        { name: 'Exit Clearance', path: '/offboarding', permission: 'offboard.view', hrOnly: true },
+        { name: 'Exit Clearance', path: '/offboarding', permission: 'offboard.view', managerOnly: true },
         { name: 'Checklist Templates', path: '/onboarding/templates', permission: 'onboard.manage' }
       ]
     },

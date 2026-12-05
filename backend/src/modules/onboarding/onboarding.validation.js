@@ -113,6 +113,7 @@ export const decideResignationSchema = z.object({
     officialLastWorkingDay: z.string().datetime().or(z.string().regex(/^\d{4}-\d{2}-\d{2}/)).optional(),
     rejectionReason: z.string().trim().max(500).optional(),
     handoverEmployeeId: objectIdSchema.nullable().optional(),
+    noticePeriodDays: z.number().int().min(0).max(180).optional(),
     comments: z.string().trim().max(1000).optional()
   }).refine((data) => {
     if (data.status === 'accepted' && !data.officialLastWorkingDay) {
@@ -173,3 +174,21 @@ export const streamServiceLetterSchema = z.object({
     type: z.enum(['experience', 'relieving'])
   })
 });
+
+export const addChecklistTaskSchema = z.object({
+  params: z.object({ id: objectIdSchema }),
+  body: z.object({
+    title: z.string().trim().min(2, 'Task title must be at least 2 characters').max(150),
+    description: z.string().trim().max(1000).optional().default(''),
+    category: taskCategoryEnum,
+    roleAssignee: roleAssigneeEnum,
+    dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}/, 'Invalid date').optional()
+  })
+});
+
+export const cancelChecklistSchema = z.object({
+  params: z.object({ id: objectIdSchema }),
+  body: z.object({ reason: z.string().trim().min(3, 'Give a reason of at least 3 characters').max(500) })
+});
+
+export const taskIdSchema = z.object({ params: z.object({ taskId: objectIdSchema }) });

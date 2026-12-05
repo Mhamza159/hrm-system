@@ -53,7 +53,7 @@ describe('Dashboard upcoming deadlines', () => {
     expect(items.map((i) => i.type)).toEqual(['probation', 'job', 'project', 'review', 'checklist']);
     expect(items.every((i) => dayjs(i.date).diff(dayjs(), 'day') <= 30)).toBe(true);
     expect(items[0]).toMatchObject({ _id: ids.probation, title: 'Probation ends: P', link: `/employees/${ids.probation}` });
-    expect(items.map((i) => i.link).slice(1)).toEqual(['/recruitment/jobs', '/projects', '/performance/cycles', '/onboarding']);
+    expect(items.map((i) => i.link).slice(1)).toEqual(['/recruitment/jobs', '/projects', '/performance/my-review', '/onboarding/my-tasks']);
   });
 
   it('manager sees only team probation/checklists, own-dept jobs, own/member projects', async () => {

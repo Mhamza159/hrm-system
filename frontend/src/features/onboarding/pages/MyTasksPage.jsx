@@ -1,215 +1,216 @@
 /**
  * @file MyTasksPage.jsx
- * @description Assigned Lifecycle Tasks Self-Service Queue.
- * 
- * SPECIFICATION:
- * - Module: M18 Onboarding & Offboarding (BUILD-GUIDE Section 21 · Row 18.3)
- * - Design System: Forest & Emerald (#111D17 dark surface, #1A3125 dark border, #00C471 emerald accent).
+ * @description Everyone's own queue of lifecycle tasks: tasks they own on onboarding and exit
+ * clearance checklists, plus their own new-hire tasks. Grouped by urgency; complete or undo inline.
  */
 
-import React, { useState } from 'react';
-import {
-  CheckSquare,
-  Clock,
-  AlertTriangle,
-  CheckCircle2,
-  Calendar,
-  Check,
-  User
-} from 'lucide-react';
-import { useGetMyTasksQuery, useCompleteTaskMutation } from '../onboardingApi.js';
-import { toast } from 'sonner';
+import React, { useMemo, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { ListChecks, AlarmClock, CalendarDays, CheckCircle2, Hourglass, ChevronDown, PartyPopper } from 'lucide-react';
+import { useGetMyTasksQuery } from '../onboardingApi.js';
+import { CategoryChip, PersonCell, dueInfo, daysUntil, fmtDate } from '../components/lifecycleKit.jsx';
+import { TaskActions } from '../components/onboardingParts.jsx';
+import { KpiTile, KpiGrid, Explainer } from '../../projects/components/reportKit.jsx';
+import { tabBarCls, tabCls, Chip } from '../../projects/components/projectParts.jsx';
+import { cardCls, StaggerList, StaggerItem } from '../../../components/common/kit.jsx';
 import { ScreenSkeleton } from '../../../components/common/ScreenSkeleton.jsx';
 import { RefreshButton } from '../../../components/common/RefreshButton.jsx';
+import { EmptyState } from '../../../components/common/EmptyState.jsx';
+import { ErrorState } from '../../../components/common/ErrorState.jsx';
+import { motionTokens, springs } from '../../../lib/motion.js';
 
-const categoryColors = {
-  hr: 'bg-emerald-50 dark:bg-[#162820] text-emerald-700 dark:text-[#00C471] border-emerald-200 dark:border-emerald-900/60',
-  it: 'bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-900/40',
-  department: 'bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 border-purple-200 dark:border-purple-900/40',
-  finance: 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-900/40'
+const TYPES = [
+  ['all', 'All'],
+  ['onboarding', 'Onboarding'],
+  ['offboarding', 'Exit clearance']
+];
+const TYPE_META = {
+  onboarding: { label: 'Onboarding', tone: 'emerald' },
+  offboarding: { label: 'Exit clearance', tone: 'violet' }
+};
+const SECTIONS = [
+  ['overdue', 'Overdue', 'Past their due date and still open.'],
+  ['today', 'Due today', 'Finish these before the end of the day.'],
+  ['upcoming', 'Upcoming', 'Open tasks due later, or with no due date.'],
+  ['done', 'Done', 'Completed tasks. Undo one if it was marked by mistake.']
+];
+
+const bucketOf = (t) => {
+  if (t.completed) return 'done';
+  const n = daysUntil(t.dueDate);
+  if (n == null) return 'upcoming';
+  return n < 0 ? 'overdue' : n === 0 ? 'today' : 'upcoming';
 };
 
 export const MyTasksPage = () => {
-  const [statusFilter, setStatusFilter] = useState('pending');
-  const { data: tasksRes, isLoading, isFetching, refetch } = useGetMyTasksQuery();
-  const tasks = tasksRes?.data || [];
+  const [type, setType] = useState('all');
+  const [collapsed, setCollapsed] = useState({ done: true });
+  const { data: res, isLoading, isFetching, error, refetch } = useGetMyTasksQuery();
+  const tasks = useMemo(() => res?.data || [], [res]);
 
-  const [completeTask, { isLoading: isCompleting }] = useCompleteTaskMutation();
+  const kpi = useMemo(() => {
+    const open = tasks.filter((t) => !t.completed);
+    return {
+      open: open.length,
+      overdue: open.filter((t) => bucketOf(t) === 'overdue').length,
+      week: open.filter((t) => {
+        const n = daysUntil(t.dueDate);
+        return n != null && n >= 0 && n <= 7;
+      }).length,
+      done: tasks.length - open.length
+    };
+  }, [tasks]);
 
-  if (isLoading && !tasksRes) {
-    return (
-      <div className="p-6 max-w-5xl mx-auto space-y-6">
-        <ScreenSkeleton variant="table" />
-      </div>
-    );
-  }
-
-  const handleMarkComplete = async (taskId, title) => {
-    try {
-      await completeTask({ taskId }).unwrap();
-      toast.success(`Completed: "${title}"`);
-    } catch (err) {
-      toast.error(err?.data?.message || 'Failed to complete task');
-    }
-  };
-
-  const pendingCount = tasks.filter((t) => !t.completed).length;
-  const completedCount = tasks.filter((t) => t.completed).length;
-
-  const filteredTasks = tasks.filter((t) => {
-    if (statusFilter === 'pending') return !t.completed;
-    if (statusFilter === 'completed') return t.completed;
-    return true;
-  });
+  const grouped = useMemo(() => {
+    const g = { overdue: [], today: [], upcoming: [], done: [] };
+    tasks
+      .filter((t) => type === 'all' || t.checklistType === type)
+      .sort((a, b) => (a.dueDate ? new Date(a.dueDate) : Infinity) - (b.dueDate ? new Date(b.dueDate) : Infinity))
+      .forEach((t) => g[bucketOf(t)].push(t));
+    g.done.reverse();
+    return g;
+  }, [tasks, type]);
+  const shown = Object.values(grouped).reduce((s, l) => s + l.length, 0);
 
   return (
-    <div className="p-6 max-w-5xl mx-auto space-y-6 animate-in fade-in duration-150">
-      {/* Top Banner */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="w-12 h-12 rounded-2xl bg-emerald-50 dark:bg-[#162820] text-emerald-700 dark:text-[#00C471] flex items-center justify-center border border-emerald-200 dark:border-emerald-900/60 shadow-xs">
-            <CheckSquare className="w-6 h-6" />
-          </div>
-          <div>
-            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white">
-              My Lifecycle Tasks
-            </h1>
-            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-              Tasks assigned to you across new-hire onboarding checklists and departure offboardings.
-            </p>
-          </div>
+    <div className="mx-auto max-w-5xl space-y-6 p-4 sm:p-6">
+      <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <h1 className="flex items-center gap-2 text-xl font-bold tracking-tight text-slate-900 dark:text-white">
+            <ListChecks className="h-5 w-5 text-[#00C471]" aria-hidden="true" /> My tasks
+          </h1>
+          <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">Onboarding and exit clearance tasks that are yours to do.</p>
         </div>
+        <RefreshButton onRefresh={refetch} isFetching={isFetching} />
+      </header>
 
-        <div className="flex items-center gap-2">
-          <RefreshButton onRefresh={refetch} isFetching={isFetching} />
-          <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-[#162820]/60 border border-slate-200 dark:border-[#1A3125]">
-            <button
-              onClick={() => setStatusFilter('pending')}
-              className={`px-3 py-1.5 text-xs font-bold rounded-lg transition cursor-pointer ${
-                statusFilter === 'pending'
-                  ? 'bg-white dark:bg-[#111D17] text-emerald-700 dark:text-[#00C471] shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              Pending ({pendingCount})
-            </button>
-            <button
-              onClick={() => setStatusFilter('completed')}
-              className={`px-3 py-1.5 text-xs font-bold rounded-lg transition cursor-pointer ${
-                statusFilter === 'completed'
-                  ? 'bg-white dark:bg-[#111D17] text-emerald-700 dark:text-[#00C471] shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              Completed ({completedCount})
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Task Queue */}
-      {isLoading ? (
-        <div className="py-12 text-center text-xs text-slate-400">Loading assigned tasks...</div>
-      ) : filteredTasks.length === 0 ? (
-        <div className="py-16 text-center rounded-2xl border border-dashed border-slate-200 dark:border-[#1A3125] bg-white/50 dark:bg-[#111D17]/50">
-          <CheckCircle2 className="w-12 h-12 mx-auto text-emerald-600 dark:text-[#00C471] mb-3" />
-          <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-            All caught up!
-          </h3>
-          <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto mt-1">
-            You have no pending lifecycle tasks requiring your sign-off or action.
-          </p>
-        </div>
+      {isLoading && !res ? (
+        <ScreenSkeleton variant="table" />
+      ) : error && !res ? (
+        <ErrorState error={error} onRetry={refetch} isRetrying={isFetching} title="Could not load your tasks" />
       ) : (
-        <div className="space-y-3">
-          {filteredTasks.map((task) => {
-            const isOverdue =
-              task.dueDate && !task.completed && new Date(task.dueDate) < new Date();
-            const catBadge = categoryColors[task.category] || categoryColors.hr;
+        <>
+          <KpiGrid>
+            <KpiTile icon={Hourglass} tone="blue" label="Open" value={kpi.open} hint="Tasks waiting for you, across all checklists." />
+            <KpiTile
+              icon={AlarmClock}
+              tone={kpi.overdue ? 'rose' : 'slate'}
+              label="Overdue"
+              value={kpi.overdue}
+              status={kpi.overdue ? 'critical' : 'good'}
+              statusText={kpi.overdue ? 'Needs attention' : 'Nothing overdue'}
+              hint="Open tasks whose due date has passed."
+            />
+            <KpiTile icon={CalendarDays} tone="amber" label="Due this week" value={kpi.week} hint="Open tasks due today or in the next 7 days." />
+            <KpiTile icon={CheckCircle2} label="Done" value={kpi.done} hint="Tasks you have completed; cancelled checklists are left out." />
+          </KpiGrid>
 
-            return (
-              <div
-                key={task._id}
-                className="p-4 rounded-2xl border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#111D17] shadow-xs hover:border-emerald-300 dark:hover:border-emerald-800/80 transition flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4"
-              >
-                <div className="flex items-start gap-3 flex-1">
-                  <div
-                    className={`p-2 rounded-xl mt-0.5 border ${
-                      task.completed
-                        ? 'bg-emerald-50 text-emerald-700 dark:bg-[#162820] dark:text-[#00C471] border-emerald-200 dark:border-emerald-900/60'
-                        : isOverdue
-                        ? 'bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-400 border-rose-200 dark:border-rose-900/40'
-                        : 'bg-emerald-50 text-emerald-700 dark:bg-[#162820] dark:text-[#00C471] border-emerald-200 dark:border-emerald-900/60'
-                    }`}
-                  >
-                    {task.completed ? (
-                      <CheckCircle2 className="w-5 h-5" />
-                    ) : isOverdue ? (
-                      <AlertTriangle className="w-5 h-5" />
-                    ) : (
-                      <Clock className="w-5 h-5" />
-                    )}
-                  </div>
+          <div className={tabBarCls} role="tablist" aria-label="Filter by checklist type">
+            {TYPES.map(([k, l]) => (
+              <button key={k} type="button" role="tab" aria-selected={type === k} className={tabCls(type === k)} onClick={() => setType(k)}>
+                {l} <span className="tabular-nums opacity-80">{k === 'all' ? tasks.length : tasks.filter((t) => t.checklistType === k).length}</span>
+              </button>
+            ))}
+          </div>
 
-                  <div>
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <h4
-                        className={`text-xs sm:text-sm font-bold ${
-                          task.completed
-                            ? 'text-slate-400 line-through'
-                            : 'text-slate-900 dark:text-white'
-                        }`}
-                      >
-                        {task.title}
-                      </h4>
-                      <span className={`text-[9px] font-bold uppercase px-2 py-0.5 rounded-md border ${catBadge}`}>
-                        {task.category}
-                      </span>
-                    </div>
+          {shown === 0 ? (
+            <EmptyState
+              icon={PartyPopper}
+              title={tasks.length ? 'Nothing of this type' : 'You are all caught up'}
+              description={
+                tasks.length
+                  ? 'Switch the filter to see your other tasks.'
+                  : 'No onboarding or exit clearance tasks are waiting for you. New ones appear here when a checklist assigns you.'
+              }
+            />
+          ) : (
+            SECTIONS.map(([key, title, sub]) =>
+              grouped[key].length ? (
+                <TaskSection
+                  key={key}
+                  title={title}
+                  subtitle={sub}
+                  tasks={grouped[key]}
+                  tone={key === 'overdue' ? 'rose' : key === 'today' ? 'amber' : key === 'done' ? 'emerald' : 'slate'}
+                  open={!collapsed[key]}
+                  onToggle={() => setCollapsed((c) => ({ ...c, [key]: !c[key] }))}
+                />
+              ) : null
+            )
+          )}
 
-                    {task.description && (
-                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                        {task.description}
-                      </p>
-                    )}
-
-                    <div className="flex items-center gap-4 mt-2 text-xs text-slate-500 dark:text-slate-400">
-                      {task.dueDate && (
-                        <span
-                          className={`flex items-center gap-1 font-mono ${
-                            isOverdue ? 'text-rose-600 dark:text-rose-400 font-bold' : ''
-                          }`}
-                        >
-                          <Calendar className="w-3.5 h-3.5" />
-                          Due: {new Date(task.dueDate).toLocaleDateString()}
-                          {isOverdue && ' (Overdue)'}
-                        </span>
-                      )}
-                      {task.employeeName && (
-                        <span className="flex items-center gap-1 text-slate-700 dark:text-slate-300 font-semibold">
-                          <User className="w-3.5 h-3.5 text-slate-400" />
-                          {task.employeeName}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                {!task.completed && (
-                  <button
-                    onClick={() => handleMarkComplete(task._id, task.title)}
-                    disabled={isCompleting}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white shadow-xs transition disabled:opacity-50 shrink-0 cursor-pointer"
-                  >
-                    <Check className="w-3.5 h-3.5" />
-                    Mark Completed
-                  </button>
-                )}
-              </div>
-            );
-          })}
-        </div>
+          <Explainer title="How my tasks work">
+            <p>This list holds every onboarding or exit clearance task you own, plus the new-hire tasks on your own onboarding.</p>
+            <p>Tasks are grouped by urgency: overdue first, then due today, then everything later. Cancelled checklists drop off the list.</p>
+            <p>Mark a task done and add a note if the next person needs context. Use Undo if you marked one by mistake.</p>
+            <p>Some tasks have rules: an IT exit task cannot be completed while the leaver still holds company assets. If that happens, the message tells you which ones.</p>
+          </Explainer>
+        </>
       )}
     </div>
   );
 };
+
+function TaskSection({ title, subtitle, tasks, tone, open, onToggle }) {
+  const reduce = useReducedMotion();
+  const id = `section-${title.replace(/\s+/g, '-').toLowerCase()}`;
+  return (
+    <section className="space-y-3">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={id}
+        onClick={onToggle}
+        className="flex w-full items-center gap-3 rounded-lg text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00C471]/40"
+      >
+        <ChevronDown className={`h-4 w-4 text-slate-500 transition-transform ${open ? '' : '-rotate-90'}`} aria-hidden="true" />
+        <h2 className="text-base font-semibold text-slate-900 dark:text-white">{title}</h2>
+        <Chip meta={{ label: String(tasks.length), tone }} />
+        <span className="hidden text-sm text-slate-500 dark:text-slate-400 sm:inline">{subtitle}</span>
+      </button>
+      <AnimatePresence initial={false}>
+        {open && (
+          <motion.div
+            id={id}
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: 'auto' }}
+            exit={{ opacity: 0, height: 0 }}
+            transition={reduce ? { duration: motionTokens.duration.instant } : springs.gentle}
+            className="overflow-hidden"
+          >
+            <StaggerList className="space-y-3">
+              {tasks.map((t) => (
+                <StaggerItem key={t._id}>
+                  <TaskCard task={t} />
+                </StaggerItem>
+              ))}
+            </StaggerList>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </section>
+  );
+}
+
+function TaskCard({ task: t }) {
+  return (
+    <article className={`${cardCls} flex flex-col gap-4 p-4 transition-shadow hover:shadow-md sm:flex-row sm:items-start`}>
+      <div className="min-w-0 flex-1 space-y-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Chip meta={TYPE_META[t.checklistType] || { label: t.checklistType, tone: 'slate' }} />
+          <CategoryChip category={t.category} />
+          <Chip meta={t.completed ? { label: `Done ${fmtDate(t.completedAt)}`, tone: 'emerald' } : dueInfo(t.dueDate)} />
+        </div>
+        <p className={`text-sm font-semibold ${t.completed ? 'text-slate-500 line-through dark:text-slate-400' : 'text-slate-900 dark:text-white'}`}>{t.title}</p>
+        {t.description && <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">{t.description}</p>}
+        <PersonCell
+          size="sm"
+          employee={{ name: t.employeeName, employeeCode: t.employeeCode, avatar: t.employeeAvatar }}
+          sub={t.isSelf ? 'Your own task' : `${t.checklistType === 'offboarding' ? 'Leaving' : 'Joining'}${t.employeeCode ? ` · ${t.employeeCode}` : ''}`}
+        />
+        {t.notes && <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-700 dark:bg-[#0A110D] dark:text-slate-300">{t.notes}</p>}
+      </div>
+      <TaskActions task={t} />
+    </article>
+  );
+}

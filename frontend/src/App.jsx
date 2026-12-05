@@ -50,6 +50,7 @@ import { OnboardingPage } from './features/onboarding/pages/OnboardingPage.jsx';
 import { MyTasksPage } from './features/onboarding/pages/MyTasksPage.jsx';
 import { ResignationPage } from './features/onboarding/pages/ResignationPage.jsx';
 import { OffboardingPage } from './features/onboarding/pages/OffboardingPage.jsx';
+import { LifecycleDashboardPage } from './features/onboarding/pages/LifecycleDashboardPage.jsx';
 import { KpiTemplatesPage } from './features/performance/pages/KpiTemplatesPage.jsx';
 import { ReviewCyclesPage } from './features/performance/pages/ReviewCyclesPage.jsx';
 import { CycleProgressPage } from './features/performance/pages/CycleProgressPage.jsx';
@@ -728,6 +729,14 @@ export default function App() {
           />
           {/* Module M18: Onboarding & Offboarding Lifecycle */}
           <Route
+            path="lifecycle"
+            element={
+              <ProtectedRoute requiredPermission="onboard.view" managerOnly={true}>
+                <LifecycleDashboardPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
             path="onboarding/templates"
             element={
               <ProtectedRoute requiredPermission="onboard.manage">
@@ -738,7 +747,7 @@ export default function App() {
           <Route
             path="onboarding"
             element={
-              <ProtectedRoute requiredPermission="onboard.view" hrOnly={true}>
+              <ProtectedRoute requiredPermission="onboard.view" managerOnly={true}>
                 <OnboardingPage />
               </ProtectedRoute>
             }
@@ -762,7 +771,7 @@ export default function App() {
           <Route
             path="offboarding"
             element={
-              <ProtectedRoute requiredPermission="offboard.view" hrOnly={true}>
+              <ProtectedRoute requiredPermission="offboard.view" managerOnly={true}>
                 <OffboardingPage />
               </ProtectedRoute>
             }
