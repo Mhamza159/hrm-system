@@ -1,202 +1,260 @@
 /**
  * @file UnansweredQuestionsPage.jsx
- * @description Escalated Chatbot Questions Queue for HR Managers (Module M16 / Row 16.6).
- * 
- * SPECIFICATION:
- * - Module: M16 HR Chatbot (BUILD-GUIDE Section 25 · Row 16.6)
- * - Design System: Forest & Emerald (#111D17 dark surface, #1A3125 dark border, #00C471 emerald accent).
+ * @description Employee questions: what employees sent to HR from the assistant. HR answers
+ * (the answer goes into the employee's chat), edits an answer, or dismisses a pending question.
  */
 
-import React, { useState } from 'react';
-import {
-  HelpCircle,
-  Search,
-  Filter,
-  CheckCircle2,
-  Clock,
-  MessageSquare,
-  User,
-  ChevronRight
-} from 'lucide-react';
-import { useGetUnansweredQuestionsQuery } from '../chatbotApi.js';
+import React, { useEffect, useState } from 'react';
+import { Ban, CheckCircle2, Clock, Inbox, Languages, MessageSquareReply, Pencil, Percent, Search, Share2 } from 'lucide-react';
+import { toast } from 'sonner';
+import { useDismissUnansweredQuestionMutation, useGetUnansweredQuestionsQuery } from '../chatbotApi.js';
 import { UnansweredAnswerModal } from '../components/UnansweredAnswerModal.jsx';
-import { Can } from '../../../components/common/Can.jsx';
+import { Avatar, StaggerItem, StaggerList, btn, cardCls, inputCls, textareaCls } from '../../../components/common/kit.jsx';
+import { KpiGrid, KpiTile, StatusPill, fmtPct, timeAgo } from '../../projects/components/reportKit.jsx';
+import { Chip, tabBarCls, tabCls, tintBtn } from '../../projects/components/projectParts.jsx';
+import { ConfirmDialog } from '../../../components/common/ConfirmDialog.jsx';
+import { EmptyState } from '../../../components/common/EmptyState.jsx';
+import { ErrorState } from '../../../components/common/ErrorState.jsx';
+import { ScreenSkeleton } from '../../../components/common/ScreenSkeleton.jsx';
+import { RefreshButton } from '../../../components/common/RefreshButton.jsx';
+import { usePermission } from '../../../hooks/usePermission.js';
+
+const LIMIT = 10;
+const TABS = ['Pending', 'Answered', 'Dismissed', 'All'];
+const PILL = {
+  Pending: { status: 'warning', icon: Clock },
+  Answered: { status: 'good', icon: CheckCircle2 },
+  Dismissed: { status: 'neutral', icon: Ban }
+};
+const EMPTY = {
+  Pending: ['Nothing waiting', 'Every question sent to HR has been handled.'],
+  Answered: ['No answers yet', 'Answered questions show up here.'],
+  Dismissed: ['Nothing dismissed', 'Questions you dismiss show up here.'],
+  All: ['No questions yet', 'When the assistant cannot answer, employees can send their question to HR. It lands here.']
+};
 
 export const UnansweredQuestionsPage = () => {
-  const [page, setPage] = useState(1);
+  const { can } = usePermission();
+  const canManage = can('chatbot.unanswered.manage');
   const [status, setStatus] = useState('Pending');
-  const [selectedQuestion, setSelectedQuestion] = useState(null);
+  const [page, setPage] = useState(1);
+  const [searchInput, setSearchInput] = useState('');
+  const [search, setSearch] = useState('');
+  const [answering, setAnswering] = useState(null);
+  const [dismissing, setDismissing] = useState(null);
+  const [reason, setReason] = useState('');
 
-  const { data: res, isLoading } = useGetUnansweredQuestionsQuery({
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setSearch(searchInput.trim());
+      setPage(1);
+    }, 300);
+    return () => clearTimeout(t);
+  }, [searchInput]);
+
+  const { data: res, isLoading, isFetching, error, refetch } = useGetUnansweredQuestionsQuery({
     page,
-    limit: 15,
-    status: status !== 'All' ? status : undefined
+    limit: LIMIT,
+    status: status === 'All' ? undefined : status,
+    search: search || undefined
   });
+  const [dismiss, { isLoading: dismissingBusy }] = useDismissUnansweredQuestionMutation();
 
-  const questions = res?.data?.items || [];
+  const items = res?.data?.items || [];
   const total = res?.data?.total || 0;
   const totalPages = res?.data?.totalPages || 1;
+  const counts = res?.data?.counts || {};
+  const pending = counts.Pending || 0;
+  const answered = counts.Answered || 0;
+  const dismissed = counts.Dismissed || 0;
+  const all = pending + answered + dismissed;
+  const answerRate = all ? (answered / all) * 100 : null;
+  const tabCount = { Pending: pending, Answered: answered, Dismissed: dismissed, All: all };
+
+  const confirmDismiss = async () => {
+    try {
+      await dismiss({ id: dismissing._id, reason: reason.trim() || undefined }).unwrap();
+      toast.success('Question dismissed.');
+      setDismissing(null);
+      setReason('');
+    } catch (err) {
+      toast.error(err?.data?.message || 'Could not dismiss the question.');
+    }
+  };
+
+  if (isLoading && !res) return <ScreenSkeleton variant="cards" title="Loading employee questions" />;
 
   return (
-    <div className="p-6 max-w-7xl mx-auto space-y-6">
-      {/* Header */}
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-white flex items-center gap-2">
-          <HelpCircle className="w-6 h-6 text-[#00C471]" />
-          Unanswered Chatbot Questions
-        </h1>
-        <p className="text-sm text-gray-400 mt-1">
-          Review employee inquiries escalated from the HR Chatbot Assistant and provide verified answers.
-        </p>
+    <div className="space-y-6">
+      <header className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+        <div className="min-w-0">
+          <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-white">Employee questions</h1>
+          <p className="mt-0.5 max-w-2xl text-sm text-slate-500 dark:text-slate-400">
+            Questions the assistant could not answer, sent to HR by employees. Your answer goes straight into their chat.
+          </p>
+        </div>
+        <RefreshButton onRefresh={refetch} isFetching={isFetching} />
+      </header>
+
+      <KpiGrid cols="grid-cols-2 xl:grid-cols-4">
+        <KpiTile
+          icon={Clock}
+          tone="amber"
+          label="Pending"
+          value={pending}
+          status={pending ? 'warning' : 'good'}
+          statusText={pending ? 'Waiting for HR' : 'All caught up'}
+          hint="Sent by employees and not yet handled."
+        />
+        <KpiTile icon={CheckCircle2} label="Answered" value={answered} hint="Answers posted in the employee's chat." />
+        <KpiTile icon={Ban} tone="slate" label="Dismissed" value={dismissed} hint="Closed without an answer." />
+        <KpiTile icon={Percent} tone="blue" label="Answer rate" value={answerRate == null ? '—' : answerRate} format={fmtPct} hint="Answered out of every question received." />
+      </KpiGrid>
+
+      <div className={`${cardCls} flex flex-col gap-3 p-3 md:flex-row md:items-center`}>
+        <div className={tabBarCls} role="tablist" aria-label="Status">
+          {TABS.map((t) => (
+            <button
+              key={t}
+              type="button"
+              role="tab"
+              aria-selected={status === t}
+              className={tabCls(status === t)}
+              onClick={() => {
+                setStatus(t);
+                setPage(1);
+              }}
+            >
+              {t}
+              <span className="tabular-nums opacity-80">{tabCount[t]}</span>
+            </button>
+          ))}
+        </div>
+        <div className="relative flex-1">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden="true" />
+          <input
+            type="search"
+            aria-label="Search questions"
+            placeholder="Search questions"
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+            className={`${inputCls} pl-9`}
+          />
+        </div>
       </div>
 
-      {/* Filter Tabs */}
-      <div className="flex items-center gap-2 border-b border-[#1A3125] pb-3">
-        {['Pending', 'Answered', 'All'].map((s) => (
-          <button
-            key={s}
-            onClick={() => {
-              setStatus(s);
-              setPage(1);
-            }}
-            className={`px-4 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
-              status === s
-                ? 'bg-[#00C471] text-black'
-                : 'text-gray-400 hover:text-white bg-[#1A3125]/40 hover:bg-[#1A3125]'
-            }`}
-          >
-            {s} Queries
-          </button>
-        ))}
-      </div>
-
-      {/* Questions Table */}
-      <div className="bg-[#111D17] border border-[#1A3125] rounded-xl overflow-hidden shadow-sm">
-        {isLoading ? (
-          <div className="p-8 text-center text-gray-400 space-y-2">
-            <div className="w-8 h-8 border-2 border-[#00C471] border-t-transparent rounded-full animate-spin mx-auto" />
-            <p className="text-sm">Loading escalated questions...</p>
-          </div>
-        ) : questions.length === 0 ? (
-          <div className="p-12 text-center text-gray-400 space-y-3">
-            <CheckCircle2 className="w-12 h-12 text-emerald-500/50 mx-auto" />
-            <h3 className="font-semibold text-white">No {status.toLowerCase()} questions</h3>
-            <p className="text-sm text-gray-500 max-w-md mx-auto">
-              All chatbot escalation requests have been reviewed and resolved.
-            </p>
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm text-gray-300">
-              <thead className="bg-[#0E1713] text-xs uppercase text-gray-400 border-b border-[#1A3125]">
-                <tr>
-                  <th className="px-6 py-3 font-semibold">Employee</th>
-                  <th className="px-6 py-3 font-semibold">Question</th>
-                  <th className="px-6 py-3 font-semibold">Language</th>
-                  <th className="px-6 py-3 font-semibold">Date Submitted</th>
-                  <th className="px-6 py-3 font-semibold">Status</th>
-                  <th className="px-6 py-3 font-semibold text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#1A3125]">
-                {questions.map((q) => (
-                  <tr key={q._id} className="hover:bg-[#1A3125]/20 transition-colors">
-                    <td className="px-6 py-4">
-                      <div className="font-semibold text-white">
-                        {q.userId?.name || 'Employee'}
+      {error && !res ? (
+        <ErrorState error={error} onRetry={refetch} isRetrying={isFetching} />
+      ) : items.length === 0 ? (
+        <EmptyState icon={search ? Search : Inbox} title={search ? 'No questions match' : EMPTY[status][0]} description={search ? 'Try a different search.' : EMPTY[status][1]} />
+      ) : (
+        <>
+          <StaggerList className="space-y-3">
+            {items.map((q) => {
+              const who = q.employeeId?.name || q.userId?.name || 'Employee';
+              const pill = PILL[q.status] || PILL.Pending;
+              return (
+                <StaggerItem key={q._id} className={`${cardCls} p-4`}>
+                  <div className="flex flex-wrap items-start gap-3">
+                    <Avatar name={who} src={q.employeeId?.avatar} size="sm" />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <span className="text-sm font-semibold text-slate-900 dark:text-white">{who}</span>
+                        {q.employeeId?.employeeCode && <span className="text-xs text-slate-500 dark:text-slate-400">{q.employeeId.employeeCode}</span>}
+                        <span className="text-xs text-slate-400 dark:text-slate-500">· {timeAgo(q.createdAt)}</span>
                       </div>
-                      <div className="text-xs text-gray-400">
-                        {q.userId?.email || ''}
-                      </div>
-                    </td>
-                    <td className="px-6 py-4 max-w-md">
-                      <p className="text-emerald-200 font-medium italic line-clamp-2">
-                        "{q.question}"
-                      </p>
-                      {q.answer && (
-                        <div className="text-xs text-gray-400 mt-1 line-clamp-1 border-t border-[#1A3125] pt-1">
-                          <span className="text-[#00C471] font-semibold">HR Answer:</span> {q.answer}
-                        </div>
+                      <p className="mt-1.5 whitespace-pre-wrap text-sm leading-relaxed text-slate-800 dark:text-slate-100">{q.question}</p>
+                      {q.userLanguage === 'ur-roman' && (
+                        <Chip meta={{ label: 'Roman Urdu', tone: 'violet' }} className="mt-2 gap-1">
+                          <Languages className="h-3 w-3" aria-hidden="true" /> Roman Urdu
+                        </Chip>
                       )}
-                    </td>
-                    <td className="px-6 py-4">
-                      <span className="text-xs px-2 py-0.5 rounded bg-black/40 text-gray-300 uppercase font-mono">
-                        {q.userLanguage || 'en'}
-                      </span>
-                    </td>
-                    <td className="px-6 py-4 text-xs text-gray-400">
-                      {new Date(q.createdAt).toLocaleDateString()}
-                    </td>
-                    <td className="px-6 py-4">
-                      <span
-                        className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${
-                          q.status === 'Answered'
-                            ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30'
-                            : 'bg-amber-500/10 text-amber-400 border border-amber-500/30'
-                        }`}
-                      >
-                        {q.status}
-                      </span>
-                    </td>
-                    <td className="px-6 py-4 text-right">
-                      <Can I="chatbot.unanswered.manage">
-                        <button
-                          onClick={() => setSelectedQuestion(q)}
-                          className={`px-3 py-1 text-xs font-semibold rounded-lg transition-colors ${
-                            q.status === 'Answered'
-                              ? 'bg-[#1A3125] text-gray-300 hover:text-white hover:bg-[#1A3125]/80'
-                              : 'bg-[#00C471] text-black hover:bg-[#00C471]/90'
-                          }`}
-                        >
-                          {q.status === 'Answered' ? 'Edit Answer' : 'Answer'}
+                    </div>
+                    <StatusPill status={pill.status} icon={pill.icon}>{q.status}</StatusPill>
+                  </div>
+
+                  {q.status === 'Answered' && q.answer && (
+                    <div className="mt-3 rounded-lg border-l-2 border-[#00C471] bg-emerald-50/60 px-3 py-2 dark:bg-[#00C471]/5 sm:ml-11">
+                      <p className="whitespace-pre-wrap text-sm text-slate-700 dark:text-slate-200">{q.answer}</p>
+                      <p className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                        <span>
+                          {q.answeredBy?.name ? `Answered by ${q.answeredBy.name}` : 'Answered'}
+                          {q.answeredAt && ` · ${timeAgo(q.answeredAt)}`}
+                        </span>
+                        {q.shareAsFaq && (
+                          <Chip meta={{ tone: 'blue' }} className="gap-1">
+                            <Share2 className="h-3 w-3" aria-hidden="true" /> Shared as FAQ
+                          </Chip>
+                        )}
+                      </p>
+                    </div>
+                  )}
+
+                  {canManage && q.status !== 'Dismissed' && (
+                    <div className="mt-3 flex flex-wrap justify-end gap-2">
+                      {q.status === 'Pending' ? (
+                        <>
+                          <button type="button" className={tintBtn.slate} onClick={() => setDismissing(q)} aria-label={`Dismiss question from ${who}`}>
+                            <Ban className="h-3.5 w-3.5" aria-hidden="true" /> Dismiss
+                          </button>
+                          <button type="button" className={btn.primary} onClick={() => setAnswering(q)} aria-label={`Answer question from ${who}`}>
+                            <MessageSquareReply className="h-3.5 w-3.5" aria-hidden="true" /> Answer
+                          </button>
+                        </>
+                      ) : (
+                        <button type="button" className={tintBtn.emerald} onClick={() => setAnswering(q)} aria-label={`Edit answer to ${who}`}>
+                          <Pencil className="h-3.5 w-3.5" aria-hidden="true" /> Edit answer
                         </button>
-                      </Can>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+                      )}
+                    </div>
+                  )}
+                </StaggerItem>
+              );
+            })}
+          </StaggerList>
 
-        {/* Pagination */}
-        {totalPages > 1 && (
-          <div className="flex items-center justify-between px-6 py-3 border-t border-[#1A3125] bg-[#0E1713] text-xs text-gray-400">
-            <div>
-              Showing {questions.length} of {total} queries
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                disabled={page <= 1}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-                className="px-3 py-1 bg-[#1A3125] hover:bg-[#1A3125]/80 rounded disabled:opacity-50 text-white"
-              >
-                Previous
-              </button>
+          {totalPages > 1 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
               <span>
-                Page {page} of {totalPages}
+                {(page - 1) * LIMIT + 1}–{Math.min(page * LIMIT, total)} of {total}
               </span>
-              <button
-                disabled={page >= totalPages}
-                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                className="px-3 py-1 bg-[#1A3125] hover:bg-[#1A3125]/80 rounded disabled:opacity-50 text-white"
-              >
-                Next
-              </button>
+              <div className="flex items-center gap-2">
+                <button type="button" className={btn.quiet} disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>Previous</button>
+                <span>Page {page} of {totalPages}</span>
+                <button type="button" className={btn.quiet} disabled={page >= totalPages} onClick={() => setPage((p) => p + 1)}>Next</button>
+              </div>
             </div>
-          </div>
-        )}
-      </div>
+          )}
+        </>
+      )}
 
-      {/* Answer Modal */}
-      <UnansweredAnswerModal
-        isOpen={Boolean(selectedQuestion)}
-        questionItem={selectedQuestion}
-        onClose={() => setSelectedQuestion(null)}
+      <UnansweredAnswerModal isOpen={Boolean(answering)} questionItem={answering} onClose={() => setAnswering(null)} />
+      <ConfirmDialog
+        isOpen={Boolean(dismissing)}
+        title="Dismiss this question?"
+        message="It moves out of the pending list without an answer. Use this for duplicates or questions that need no reply."
+        confirmText="Dismiss"
+        confirmVariant="warning"
+        isLoading={dismissingBusy}
+        details={
+          dismissing && (
+            <div className="space-y-2">
+              <p className="line-clamp-3 text-sm text-slate-800 dark:text-slate-100">{dismissing.question}</p>
+              <label htmlFor="uq-reason" className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                Reason <span className="font-normal text-slate-400">(optional)</span>
+              </label>
+              <textarea id="uq-reason" rows={2} maxLength={500} className={textareaCls} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Already answered in another question" />
+            </div>
+          )
+        }
+        onConfirm={confirmDismiss}
+        onCancel={() => {
+          setDismissing(null);
+          setReason('');
+        }}
       />
     </div>
   );
 };
 
 export default UnansweredQuestionsPage;
-

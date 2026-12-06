@@ -225,11 +225,13 @@ export function Sidebar({ isOpen = false, onClose }) {
     },
     {
       type: 'group',
-      name: 'AI Chatbot',
+      name: 'AI Assistant',
       icon: Bot,
       children: [
-        { name: 'Policy Handbooks', path: '/chatbot/policies', permission: 'chatbot.policy.manage' },
-        { name: 'Unanswered Questions', path: '/chatbot/unanswered', permission: 'chatbot.unanswered.manage' }
+        { name: 'Ask the assistant', path: '/assistant', permission: 'chatbot.use' },
+        { name: 'Knowledge base', path: '/chatbot/policies', permission: 'chatbot.policy.manage' },
+        { name: 'Employee questions', path: '/chatbot/unanswered', permission: 'chatbot.unanswered.manage' },
+        { name: 'Assistant insights', path: '/chatbot/insights', permission: 'chatbot.unanswered.manage' }
       ]
     },
     {
@@ -285,7 +287,7 @@ export function Sidebar({ isOpen = false, onClose }) {
     Assets: false,
     'Projects & Timesheets': false,
     'Recruitment & ATS': false,
-    'AI Chatbot': false,
+    'AI Assistant': false,
     'Rewards & Engagement': false,
     'Feedback & Grievance': false
   });

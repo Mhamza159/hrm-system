@@ -190,6 +190,7 @@ export const CORE_ROLES_DEFINITIONS = [
       { action: 'leave.apply', subject: 'Leave', scope: 'own' },
       { action: 'leave.view', subject: 'Leave', scope: 'team' },
       { action: 'leave.approve', subject: 'Leave', scope: 'team', limit: 3 },
+      { action: 'chatbot.use', subject: 'Chatbot', scope: 'own' },
       { action: 'leave.encash', subject: 'Leave', scope: 'own' },
       { action: 'payroll.view', subject: 'Payroll', scope: 'own' },
       { action: 'loan.view', subject: 'Loan', scope: 'team' },

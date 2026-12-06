@@ -384,6 +384,59 @@ export const callLlmWithFailover = async ({
   return { data: null, providerUsed: 'Heuristic', failure };
 };
 
+/**
+ * One chat-completions turn with tool calling, failing over across providers like callLlmWithFailover.
+ * Pass `providers` to pin a provider (tool-call ids from one provider mean nothing to another).
+ * @returns {Promise<{ message: Object|null, provider: Object|null, failure?: string }>}
+ */
+export const chatWithTools = async ({ messages, tools = [], providers = getAvailableProviders(), temperature = 0.3 }) => {
+  if (providers.length === 0) return { message: null, provider: null, failure: 'not_configured' };
+
+  let failure = 'unavailable';
+  for (const provider of providers) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const response = await fetch(provider.apiUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${provider.apiKey}` },
+          body: JSON.stringify({
+            model: provider.model,
+            messages,
+            ...(tools.length ? { tools, tool_choice: 'auto' } : {}),
+            temperature
+          }),
+          signal: AbortSignal.timeout(LLM_TIMEOUT_MS)
+        });
+
+        if (response.ok) {
+          const body = await response.json();
+          const message = body?.choices?.[0]?.message;
+          if (message && (message.content || message.tool_calls?.length)) return { message, provider };
+          failure = 'empty_response';
+          break;
+        }
+
+        const errBody = await response.text();
+        logger.warn(`[AI Service] ${provider.name} chat responded with HTTP ${response.status}: ${errBody.slice(0, 180)}`);
+        failure = response.status === 429 ? 'rate_limited' : `http_${response.status}`;
+        const wait = response.status === 429
+          ? retryDelayMs(response, errBody)
+          : response.status >= 500 && providers.length === 1 ? 1500 : null;
+        if (attempt === 0 && wait !== null && wait <= MAX_RETRY_WAIT_MS) {
+          await sleep(wait + 250);
+          continue;
+        }
+        break;
+      } catch (err) {
+        failure = err?.name === 'TimeoutError' ? 'timeout' : 'error';
+        logger.error(`[AI Service] Chat error from ${provider.name}:`, err.message);
+        break;
+      }
+    }
+  }
+  return { message: null, provider: null, failure };
+};
+
 const strings = (v, max = 15) =>
   Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim().slice(0, 120)).slice(0, max) : null;
 

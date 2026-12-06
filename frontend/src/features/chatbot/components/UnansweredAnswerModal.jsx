@@ -1,124 +1,129 @@
 /**
  * @file UnansweredAnswerModal.jsx
- * @description Dialog for HR Managers to resolve escalated chatbot queries (Module M16 / Row 16.6).
- * 
- * SPECIFICATION:
- * - Module: M16 HR Chatbot (BUILD-GUIDE Section 25 · Row 16.6)
- * - Design System: Forest & Emerald (#111D17 dark surface, #1A3125 dark border, #00C471 emerald accent).
+ * @description HR answers (or re-answers) a question an employee sent from the assistant.
+ * The answer lands in the employee's chat; sharing it as an FAQ is opt-in because answers can be personal.
  */
 
-import React, { useState } from 'react';
-import { X, MessageSquare, AlertCircle } from 'lucide-react';
-import { useAnswerUnansweredQuestionMutation } from '../chatbotApi.js';
+import React, { useEffect, useState } from 'react';
+import { Bell, MessageSquareReply } from 'lucide-react';
 import { toast } from 'sonner';
+import { useAnswerUnansweredQuestionMutation } from '../chatbotApi.js';
+import { Avatar, Dialog, Field, btn, textareaCls } from '../../../components/common/kit.jsx';
+import { timeAgo } from '../../projects/components/reportKit.jsx';
+
+const MIN = 2;
+const MAX = 2000;
 
 export const UnansweredAnswerModal = ({ isOpen, questionItem, onClose }) => {
   const [answer, setAnswer] = useState('');
-  const [errorMsg, setErrorMsg] = useState('');
+  const [shareAsFaq, setShareAsFaq] = useState(false);
+  const [error, setError] = useState('');
+  const [send, { isLoading }] = useAnswerUnansweredQuestionMutation();
 
-  const [answerUnansweredQuestion, { isLoading }] = useAnswerUnansweredQuestionMutation();
+  useEffect(() => {
+    if (!questionItem) return;
+    setAnswer(questionItem.answer || '');
+    setShareAsFaq(Boolean(questionItem.shareAsFaq));
+    setError('');
+  }, [questionItem]);
 
-  if (!isOpen || !questionItem) return null;
+  const q = questionItem;
+  const who = q?.employeeId?.name || q?.userId?.name || 'Employee';
+  const editing = q?.status === 'Answered';
+  const len = answer.trim().length;
 
-  const handleSubmit = async (e) => {
+  const submit = async (e) => {
     e.preventDefault();
-    setErrorMsg('');
-
-    if (!answer.trim()) {
-      setErrorMsg('Answer cannot be empty.');
-      return;
-    }
-
+    if (len < MIN) return setError('Write an answer first.');
     try {
-      await answerUnansweredQuestion({
-        id: questionItem._id,
-        answer: answer.trim()
-      }).unwrap();
-
-      toast.success('Answer recorded and notification sent to employee!');
-      setAnswer('');
+      await send({ id: q._id, answer: answer.trim(), shareAsFaq }).unwrap();
+      toast.success(editing ? 'Answer updated. The employee was notified.' : `Answer sent to ${who}.`);
       onClose();
     } catch (err) {
-      setErrorMsg(err?.data?.message || err?.message || 'Failed to submit answer.');
+      setError(err?.data?.message || err?.message || 'Could not send the answer.');
     }
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/15 backdrop-blur-xs animate-in fade-in duration-150">
-      <div className="bg-[#111D17] border border-[#1A3125] w-full max-w-lg rounded-xl shadow-2xl overflow-hidden flex flex-col text-white">
-        {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-[#1A3125] bg-[#0E1713]">
-          <div className="flex items-center gap-3">
-            <div className="p-2 rounded-lg bg-[#00C471]/10 text-[#00C471]">
-              <MessageSquare className="w-5 h-5" />
-            </div>
-            <div>
-              <h3 className="font-semibold text-white">Answer Employee Query</h3>
-              <p className="text-xs text-gray-400">Provide verified HR response to unresolved question</p>
-            </div>
-          </div>
-          <button
-            onClick={onClose}
-            className="text-gray-400 hover:text-white transition-colors p-1 rounded-lg hover:bg-[#1A3125]"
-          >
-            <X className="w-5 h-5" />
+    <Dialog
+      open={Boolean(isOpen && q)}
+      onClose={onClose}
+      busy={isLoading}
+      title={editing ? 'Edit answer' : 'Answer question'}
+      subtitle={`Question from ${who}`}
+      icon={MessageSquareReply}
+      width="max-w-4xl"
+      height="h-[85vh]"
+      footer={
+        <>
+          <button type="button" className={btn.quiet} onClick={onClose} disabled={isLoading}>Cancel</button>
+          <button type="submit" form="answer-question-form" className={btn.primary} disabled={isLoading || len < MIN || answer.length > MAX}>
+            {isLoading ? 'Sending…' : editing ? 'Update answer' : 'Send answer'}
           </button>
-        </div>
-
-        {/* Content */}
-        <form onSubmit={handleSubmit} className="p-6 space-y-4">
-          {errorMsg && (
-            <div className="flex items-start gap-2 p-3 text-sm text-rose-400 bg-rose-500/10 border border-rose-500/20 rounded-lg">
-              <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
-              <span>{errorMsg}</span>
+        </>
+      }
+    >
+      {q && (
+        <form id="answer-question-form" onSubmit={submit} className="mx-auto max-w-3xl space-y-5">
+          <section className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-[#1A3125] dark:bg-[#0A110D]">
+            <div className="flex items-center gap-3">
+              <Avatar name={who} src={q.employeeId?.avatar} size="sm" />
+              <div className="min-w-0">
+                <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">{who}</p>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {[q.employeeId?.employeeCode, `asked ${timeAgo(q.createdAt)}`].filter(Boolean).join(' · ')}
+                  {q.userLanguage === 'ur-roman' && ' · Roman Urdu'}
+                </p>
+              </div>
             </div>
-          )}
+            <p className="mt-3 whitespace-pre-wrap text-sm leading-relaxed text-slate-800 dark:text-slate-100">{q.question}</p>
+          </section>
 
-          {/* Question Callout */}
-          <div className="p-3 bg-[#0E1713] border border-[#1A3125] rounded-lg">
-            <div className="text-[11px] font-semibold uppercase text-gray-400 mb-1">
-              Employee Question ({questionItem.userId?.name || 'Staff Member'}):
-            </div>
-            <p className="text-sm text-emerald-300 font-medium italic">
-              "{questionItem.question}"
-            </p>
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-gray-300 mb-1">
-              HR Official Answer <span className="text-[#00C471]">*</span>
-            </label>
+          <Field
+            label="Your answer"
+            htmlFor="uq-answer"
+            error={error || null}
+            hint={q.userLanguage === 'ur-roman' ? 'They asked in Roman Urdu. Answer in whichever language reads best for them.' : null}
+          >
             <textarea
-              rows={4}
-              required
+              id="uq-answer"
+              rows={8}
+              maxLength={MAX}
+              className={textareaCls}
               value={answer}
-              onChange={(e) => setAnswer(e.target.value)}
-              placeholder="Write the official answer to be sent to the employee..."
-              className="w-full px-3 py-2 text-sm bg-[#1A3125]/40 border border-[#1A3125] rounded-lg text-white focus:outline-none focus:border-[#00C471] transition-colors resize-none"
+              onChange={(e) => {
+                setAnswer(e.target.value);
+                if (error) setError('');
+              }}
+              placeholder="Write a clear, complete answer."
+              aria-describedby="uq-count"
             />
-          </div>
+          </Field>
+          <p id="uq-count" className="-mt-3 text-right text-xs tabular-nums text-slate-500 dark:text-slate-400">
+            {answer.length.toLocaleString()} / {MAX.toLocaleString()}
+          </p>
 
-          {/* Actions */}
-          <div className="flex items-center justify-end gap-3 pt-3 border-t border-[#1A3125]">
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={isLoading}
-              className="px-4 py-2 text-xs font-medium text-gray-300 hover:text-white bg-[#1A3125]/40 hover:bg-[#1A3125] rounded-lg transition-colors"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={isLoading}
-              className="px-5 py-2 text-xs font-medium text-black bg-[#00C471] hover:bg-[#00C471]/90 font-semibold rounded-lg transition-colors disabled:opacity-50"
-            >
-              {isLoading ? 'Saving...' : 'Send Answer to Employee'}
-            </button>
-          </div>
+          <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-slate-200 p-3 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-[#00C471]/40 dark:border-[#1A3125]">
+            <input
+              type="checkbox"
+              checked={shareAsFaq}
+              onChange={(e) => setShareAsFaq(e.target.checked)}
+              className="mt-0.5 h-4 w-4 accent-[#00C471]"
+            />
+            <span>
+              <span className="block text-sm font-semibold text-slate-800 dark:text-slate-100">Let the assistant reuse this answer for everyone</span>
+              <span className="block text-xs text-slate-500 dark:text-slate-400">Leave off for personal answers.</span>
+            </span>
+          </label>
+
+          <p className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+            <Bell className="h-3.5 w-3.5" aria-hidden="true" />
+            Your answer is posted in the employee's chat and they get a notification.
+          </p>
         </form>
-      </div>
-    </div>
+      )}
+    </Dialog>
   );
 };
 
+export default UnansweredAnswerModal;

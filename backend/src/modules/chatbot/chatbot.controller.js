@@ -1,109 +1,50 @@
 /**
  * @file chatbot.controller.js
- * @description HTTP Controllers for Module M16 HR Chatbot.
- * 
- * SPECIFICATION:
- * - Module: M16 HR Chatbot (BUILD-GUIDE Section 25 · Rows 16.1 to 16.9)
- * - Layer: Controller (HTTP parameter parsing, response normalization)
+ * @description HTTP layer for the HR assistant (M16). Every handler is a thin call into the service.
  */
 
 import { asyncHandler } from '../../utils/asyncHandler.js';
-import * as chatbotService from './chatbot.service.js';
+import * as s from './chatbot.service.js';
 
-// 16.1: Policy Documents Ingestion
+const ok = (status, pick) =>
+  asyncHandler(async (req, res) => {
+    const data = await pick(req);
+    res.status(status).json({ success: true, ...(data?.message && Object.keys(data).length === 1 ? { message: data.message } : { data }) });
+  });
+
+// Knowledge base
 export const uploadPolicy = asyncHandler(async (req, res) => {
-  const result = await chatbotService.uploadPolicyDoc(req.file, req.body, req.user);
-  res.status(201).json({
-    success: true,
-    message: 'Policy document uploaded and indexed successfully.',
-    data: result
-  });
+  const data = await s.uploadPolicyDoc(req.file, req.body, req.user);
+  res.status(201).json({ success: true, message: 'Policy document uploaded and indexed successfully.', data });
 });
+export const getPolicies = ok(200, (req) => s.getPolicyDocs(req.query));
+export const updatePolicy = ok(200, (req) => s.updatePolicyDoc(req.params.id, req.body));
+export const deletePolicy = ok(200, (req) => s.deletePolicyDoc(req.params.id));
 
-export const getPolicies = asyncHandler(async (req, res) => {
-  const result = await chatbotService.getPolicyDocs(req.query);
-  res.status(200).json({
-    success: true,
-    data: result
-  });
-});
+// Conversations
+export const ask = ok(200, (req) => s.askChatbot(req.body, req.user));
+export const getCapabilities = ok(200, (req) => s.getCapabilities(req.user));
+export const listThreads = ok(200, async (req) => ({ items: await s.listThreads(req.user, req.query) }));
+export const createThread = ok(201, (req) => s.createThread(req.user, req.body));
+export const renameThread = ok(200, (req) => s.renameThread(req.params.id, req.body, req.user));
+export const deleteThread = ok(200, (req) => s.deleteThread(req.params.id, req.user));
+export const getThreadMessages = ok(200, (req) => s.getThreadMessages(req.params.id, req.user));
+export const setFeedback = ok(200, (req) => s.setFeedback(req.params.id, req.body, req.user));
+export const confirmLeave = ok(200, (req) => s.confirmLeaveAction(req.params.id, req.body, req.user));
+export const getHistory = ok(200, async (req) => ({ items: await s.getChatHistory(req.user) }));
+export const clearHistory = ok(200, (req) => s.clearChatHistory(req.user));
 
-export const deletePolicy = asyncHandler(async (req, res) => {
-  const result = await chatbotService.deletePolicyDoc(req.params.id);
-  res.status(200).json({
-    success: true,
-    message: result.message
-  });
-});
-
-// 16.2 & 16.3 & 16.4 & 16.5 & 16.7: Ask Chatbot
-export const ask = asyncHandler(async (req, res) => {
-  const result = await chatbotService.askChatbot(req.body, req.user);
-  res.status(200).json({
-    success: true,
-    data: result
-  });
-});
-
-// 16.8: Chat History & Clear
-export const getHistory = asyncHandler(async (req, res) => {
-  const result = await chatbotService.getChatHistory(req.user);
-  res.status(200).json({
-    success: true,
-    data: { items: result }
-  });
-});
-
-export const clearHistory = asyncHandler(async (req, res) => {
-  const result = await chatbotService.clearChatHistory(req.user);
-  res.status(200).json({
-    success: true,
-    message: result.message
-  });
-});
-
-// 16.6: Escalation & HR Queue
+// Escalations
 export const escalate = asyncHandler(async (req, res) => {
-  const result = await chatbotService.escalateQuestion(req.body, req.user);
-  res.status(201).json({
-    success: true,
-    message: 'Question escalated to HR team successfully.',
-    data: result
-  });
+  const data = await s.escalateQuestion(req.body, req.user);
+  res.status(201).json({ success: true, message: 'Question sent to HR.', data });
 });
+export const getMyEscalations = ok(200, async (req) => ({ items: await s.getMyEscalations(req.user) }));
+export const getUnanswered = ok(200, (req) => s.getUnansweredQuestions(req.query));
+export const answerUnanswered = ok(200, (req) => s.answerUnansweredQuestion(req.params.id, req.body, req.user));
+export const dismissUnanswered = ok(200, (req) => s.dismissUnansweredQuestion(req.params.id, req.body, req.user));
 
-export const getUnanswered = asyncHandler(async (req, res) => {
-  const result = await chatbotService.getUnansweredQuestions(req.query);
-  res.status(200).json({
-    success: true,
-    data: result
-  });
-});
-
-export const answerUnanswered = asyncHandler(async (req, res) => {
-  const result = await chatbotService.answerUnansweredQuestion(req.params.id, req.body, req.user);
-  res.status(200).json({
-    success: true,
-    message: 'Answer recorded and employee notified successfully.',
-    data: result
-  });
-});
-
-// 16.9: Chatbot Settings
-export const getSettings = asyncHandler(async (req, res) => {
-  const result = await chatbotService.getChatbotSettings();
-  res.status(200).json({
-    success: true,
-    data: result
-  });
-});
-
-export const updateSettings = asyncHandler(async (req, res) => {
-  const result = await chatbotService.updateChatbotSettings(req.body, req.user);
-  res.status(200).json({
-    success: true,
-    message: 'Chatbot settings updated successfully.',
-    data: result
-  });
-});
-
+// Settings and insights
+export const getSettings = ok(200, () => s.getChatbotSettings());
+export const updateSettings = ok(200, (req) => s.updateChatbotSettings(req.body, req.user));
+export const getInsights = ok(200, (req) => s.getInsights(req.query));

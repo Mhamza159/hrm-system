@@ -49,6 +49,17 @@ const unansweredQuestionSchema = new mongoose.Schema(
     },
     answeredAt: {
       type: Date
+    },
+    // HR opted to let the assistant reuse this answer for everyone (answers can be personal, so off by default)
+    shareAsFaq: {
+      type: Boolean,
+      default: false
+    },
+    // Conversation the question came from, so HR's answer lands back in it
+    threadId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'ChatThread',
+      default: null
     }
   },
   {

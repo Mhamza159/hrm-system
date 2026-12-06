@@ -255,6 +255,8 @@ export const baseApi = createApi({
     'Chatbot',
     'PolicyDoc',
     'UnansweredQuestion',
+    'ChatThreads',
+    'ChatMessages',
     'AttritionScore',
     'AttritionAnalytics',
     'Awards',

@@ -1,201 +1,190 @@
 /**
  * @file PolicyUploadModal.jsx
- * @description Policy Document & Handbook Ingestion Modal for HR Managers (Module M16 / Row 16.1).
- * 
- * SPECIFICATION:
- * - Module: M16 HR Chatbot (BUILD-GUIDE Section 25 · Row 16.1)
- * - Design System: Forest & Emerald (#111D17 dark surface, #1A3125 dark border, #00C471 emerald accent).
+ * @description Upload a file to the assistant's knowledge base: drag and drop or browse, client-side
+ * type and size checks, title prefilled from the file name. When the server could not read any text
+ * (scanned or image-only file) the modal stays open with an amber notice instead of a plain success.
  */
 
 import React, { useState } from 'react';
-import { X, Upload, FileText, AlertCircle, CheckCircle2 } from 'lucide-react';
-import { useUploadPolicyDocMutation } from '../chatbotApi.js';
+import { AlertTriangle, CheckCircle2, FileText, UploadCloud, X } from 'lucide-react';
 import { toast } from 'sonner';
+import { useUploadPolicyDocMutation } from '../chatbotApi.js';
+import { Dialog, Field, btn, inputCls, textareaCls } from '../../../components/common/kit.jsx';
+
+export const POLICY_CATEGORIES = ['General', 'Leave', 'Attendance', 'Conduct', 'Benefits', 'Travel', 'Security', 'Probation'];
+const ACCEPTED = ['pdf', 'docx', 'doc', 'txt'];
+const MAX_BYTES = 10 * 1024 * 1024;
+
+export const fmtBytes = (b) => {
+  const n = Number(b) || 0;
+  if (n >= 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`;
+  if (n >= 1024) return `${Math.round(n / 1024)} KB`;
+  return `${n} B`;
+};
+
+const titleFromName = (name) => name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim();
 
 export const PolicyUploadModal = ({ isOpen, onClose }) => {
+  const [file, setFile] = useState(null);
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState('General');
   const [description, setDescription] = useState('');
-  const [selectedFile, setSelectedFile] = useState(null);
-  const [errorMsg, setErrorMsg] = useState('');
+  const [error, setError] = useState('');
+  const [dragging, setDragging] = useState(false);
+  const [noText, setNoText] = useState(null); // title of an upload whose text could not be read
+  const [upload, { isLoading }] = useUploadPolicyDocMutation();
 
-  const [uploadPolicyDoc, { isLoading }] = useUploadPolicyDocMutation();
+  const close = () => {
+    setFile(null);
+    setTitle('');
+    setCategory('General');
+    setDescription('');
+    setError('');
+    setNoText(null);
+    onClose();
+  };
 
-  if (!isOpen) return null;
+  const pick = (f) => {
+    if (!f) return;
+    const ext = f.name.split('.').pop().toLowerCase();
+    if (!ACCEPTED.includes(ext)) return setError('Only PDF, DOCX, DOC or TXT files can be uploaded.');
+    if (f.size > MAX_BYTES) return setError(`This file is ${fmtBytes(f.size)}. The limit is 10 MB.`);
+    setError('');
+    setFile(f);
+    if (!title.trim()) setTitle(titleFromName(f.name));
+  };
 
-  const handleFileChange = (e) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      if (file.size > 10 * 1024 * 1024) {
-        setErrorMsg('File size must not exceed 10MB.');
+  const submit = async (e) => {
+    e.preventDefault();
+    if (!file) return setError('Choose a file to upload.');
+    if (title.trim().length < 2) return setError('Give the document a title.');
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('title', title.trim());
+    fd.append('category', category);
+    fd.append('description', description.trim());
+    try {
+      const res = await upload(fd).unwrap();
+      if (res?.data?.textExtracted === false) {
+        toast.warning('Uploaded, but no readable text was found.');
+        setNoText(title.trim());
         return;
       }
-      setSelectedFile(file);
-      setErrorMsg('');
-      if (!title) {
-        // Auto-fill title from filename
-        const nameWithoutExt = file.name.substring(0, file.name.lastIndexOf('.')) || file.name;
-        setTitle(nameWithoutExt.replace(/[-_]/g, ' '));
-      }
-    }
-  };
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    setErrorMsg('');
-
-    if (!title.trim()) {
-      setErrorMsg('Policy document title is required.');
-      return;
-    }
-    if (!selectedFile) {
-      setErrorMsg('Please select a document file (.pdf, .doc, .docx, or .txt).');
-      return;
-    }
-
-    try {
-      const formData = new FormData();
-      formData.append('title', title.trim());
-      formData.append('category', category);
-      formData.append('description', description.trim());
-      formData.append('file', selectedFile);
-
-      await uploadPolicyDoc(formData).unwrap();
-      toast.success('Policy document uploaded and indexed successfully!');
-      onClose();
+      toast.success('Document added. The assistant can use it now.');
+      close();
     } catch (err) {
-      setErrorMsg(err?.data?.message || err?.message || 'Failed to upload policy document.');
+      setError(err?.data?.message || err?.message || 'Upload failed. Try again.');
     }
   };
+
+  const footer = noText ? (
+    <button type="button" className={btn.primary} onClick={close}>Done</button>
+  ) : (
+    <>
+      <button type="button" className={btn.quiet} onClick={close} disabled={isLoading}>Cancel</button>
+      <button type="submit" form="policy-upload-form" className={btn.primary} disabled={isLoading}>
+        <UploadCloud className="h-4 w-4" aria-hidden="true" />
+        {isLoading ? 'Uploading…' : 'Upload'}
+      </button>
+    </>
+  );
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/15 backdrop-blur-xs animate-in fade-in duration-150">
-      <div className="bg-[#111D17] border border-[#1A3125] w-full max-w-lg rounded-xl shadow-2xl overflow-hidden flex flex-col text-white">
-        {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-[#1A3125] bg-[#0E1713]">
-          <div className="flex items-center gap-3">
-            <div className="p-2 rounded-lg bg-[#00C471]/10 text-[#00C471]">
-              <Upload className="w-5 h-5" />
-            </div>
-            <div>
-              <h3 className="font-semibold text-white">Upload Policy Document</h3>
-              <p className="text-xs text-gray-400">Ingest handbook files for Chatbot AI grounding</p>
-            </div>
-          </div>
-          <button
-            onClick={onClose}
-            className="text-gray-400 hover:text-white transition-colors p-1 rounded-lg hover:bg-[#1A3125]"
-          >
-            <X className="w-5 h-5" />
-          </button>
+    <Dialog
+      open={isOpen}
+      onClose={close}
+      busy={isLoading}
+      title="Upload a document"
+      subtitle="PDF, DOCX, DOC or TXT, up to 10 MB."
+      icon={UploadCloud}
+      width="max-w-4xl"
+      height="h-[85vh]"
+      footer={footer}
+    >
+      {noText ? (
+        <div className="mx-auto max-w-xl space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+          <p className="flex items-center gap-2 font-semibold">
+            <AlertTriangle className="h-4 w-4" aria-hidden="true" /> “{noText}” was uploaded, but no readable text was found
+          </p>
+          <p>The file looks scanned or image-only. The assistant only knows its title and description, so it cannot answer questions from its contents.</p>
+          <p>To fix this, upload a text-based PDF or a Word file of the same policy.</p>
         </div>
-
-        {/* Form Body */}
-        <form onSubmit={handleSubmit} className="p-6 space-y-4">
-          {errorMsg && (
-            <div className="flex items-start gap-2 p-3 text-sm text-rose-400 bg-rose-500/10 border border-rose-500/20 rounded-lg">
-              <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
-              <span>{errorMsg}</span>
-            </div>
-          )}
-
-          <div>
-            <label className="block text-xs font-medium text-gray-300 mb-1">
-              Document Title <span className="text-[#00C471]">*</span>
-            </label>
-            <input
-              type="text"
-              required
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="e.g. Employee Leave Policy 2026"
-              className="w-full px-3 py-2 text-sm bg-[#1A3125]/40 border border-[#1A3125] rounded-lg text-white focus:outline-none focus:border-[#00C471] transition-colors"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-gray-300 mb-1">
-              Handbook Category <span className="text-[#00C471]">*</span>
-            </label>
-            <select
-              value={category}
-              onChange={(e) => setCategory(e.target.value)}
-              className="w-full px-3 py-2 text-sm bg-[#1A3125]/40 border border-[#1A3125] rounded-lg text-white focus:outline-none focus:border-[#00C471] transition-colors"
+      ) : (
+        <form id="policy-upload-form" onSubmit={submit} className="grid gap-6 md:grid-cols-2" noValidate>
+          <div className="space-y-3">
+            <label
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragging(true);
+              }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragging(false);
+                pick(e.dataTransfer.files?.[0]);
+              }}
+              className={`flex min-h-56 cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed p-6 text-center transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-[#00C471]/40 ${
+                dragging
+                  ? 'border-[#00C471] bg-emerald-50 dark:bg-[#00C471]/10'
+                  : 'border-slate-200 bg-slate-50 hover:border-[#00C471]/60 dark:border-[#1A3125] dark:bg-[#0A110D] dark:hover:border-[#00C471]/50'
+              }`}
             >
-              <option value="General" className="bg-[#111D17]">General</option>
-              <option value="Leave" className="bg-[#111D17]">Leave & Time-Off</option>
-              <option value="Attendance" className="bg-[#111D17]">Attendance & Timings</option>
-              <option value="Conduct" className="bg-[#111D17]">Code of Conduct</option>
-              <option value="Benefits" className="bg-[#111D17]">Employee Benefits</option>
-              <option value="Travel" className="bg-[#111D17]">Travel & Expense Policy</option>
-              <option value="Security" className="bg-[#111D17]">Security & Confidentiality</option>
-              <option value="Probation" className="bg-[#111D17]">Probation & Confirmation</option>
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-gray-300 mb-1">Brief Description</label>
-            <textarea
-              rows={2}
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Summary of contents covered in this document..."
-              className="w-full px-3 py-2 text-sm bg-[#1A3125]/40 border border-[#1A3125] rounded-lg text-white focus:outline-none focus:border-[#00C471] transition-colors resize-none"
-            />
-          </div>
-
-          {/* File Drag & Drop / Input */}
-          <div>
-            <label className="block text-xs font-medium text-gray-300 mb-1">
-              Document File (PDF, DOC, DOCX, TXT up to 10MB) <span className="text-[#00C471]">*</span>
-            </label>
-            <div className="relative border-2 border-dashed border-[#1A3125] hover:border-[#00C471]/60 rounded-xl p-4 text-center cursor-pointer transition-colors bg-[#0E1713]/40">
               <input
                 type="file"
-                accept=".pdf,.doc,.docx,.txt"
-                onChange={handleFileChange}
-                className="absolute inset-0 opacity-0 cursor-pointer"
+                accept=".pdf,.docx,.doc,.txt"
+                className="sr-only"
+                aria-label="Choose a document file"
+                onChange={(e) => {
+                  pick(e.target.files?.[0]);
+                  e.target.value = '';
+                }}
               />
-              <div className="flex flex-col items-center justify-center space-y-1.5 pointer-events-none">
-                <FileText className="w-8 h-8 text-[#00C471]/80" />
-                {selectedFile ? (
-                  <div className="flex items-center gap-1.5 text-xs text-[#00C471] font-medium">
-                    <CheckCircle2 className="w-4 h-4" />
-                    <span>{selectedFile.name} ({(selectedFile.size / 1024 / 1024).toFixed(2)} MB)</span>
-                  </div>
-                ) : (
-                  <>
-                    <p className="text-xs font-medium text-gray-200">
-                      Click to browse or drop handbook document here
-                    </p>
-                    <p className="text-[11px] text-gray-500">PDF, Word, or plain text</p>
-                  </>
-                )}
+              <span className="grid h-11 w-11 place-items-center rounded-xl bg-emerald-50 text-emerald-700 dark:bg-[#00C471]/15 dark:text-emerald-300">
+                <UploadCloud className="h-5 w-5" aria-hidden="true" />
+              </span>
+              <span className="text-sm font-semibold text-slate-800 dark:text-slate-100">Drop a file here or click to browse</span>
+              <span className="text-xs text-slate-500 dark:text-slate-400">PDF, DOCX, DOC or TXT · up to 10 MB</span>
+            </label>
+
+            {file && (
+              <div className="flex items-center gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2 dark:border-[#1A3125] dark:bg-[#111D17]">
+                <FileText className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-300" aria-hidden="true" />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium text-slate-800 dark:text-slate-100">{file.name}</p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">{fmtBytes(file.size)}</p>
+                </div>
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-300" aria-hidden="true" />
+                <button type="button" onClick={() => setFile(null)} aria-label="Remove file" className={btn.ghost}>
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
               </div>
-            </div>
+            )}
+
+            {error && (
+              <p role="alert" className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                {error}
+              </p>
+            )}
           </div>
 
-          {/* Actions */}
-          <div className="flex items-center justify-end gap-3 pt-3 border-t border-[#1A3125]">
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={isLoading}
-              className="px-4 py-2 text-xs font-medium text-gray-300 hover:text-white bg-[#1A3125]/40 hover:bg-[#1A3125] rounded-lg transition-colors"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={isLoading}
-              className="px-5 py-2 text-xs font-medium text-black bg-[#00C471] hover:bg-[#00C471]/90 font-semibold rounded-lg transition-colors flex items-center gap-1.5 disabled:opacity-50"
-            >
-              {isLoading ? 'Ingesting Document...' : 'Upload & Index'}
-            </button>
+          <div className="space-y-4">
+            <Field label="Title" htmlFor="pd-title">
+              <input id="pd-title" className={inputCls} value={title} maxLength={200} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Leave policy 2026" />
+            </Field>
+            <Field label="Category" htmlFor="pd-category">
+              <select id="pd-category" className={inputCls} value={category} onChange={(e) => setCategory(e.target.value)}>
+                {POLICY_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+              </select>
+            </Field>
+            <Field label="Description" htmlFor="pd-desc" optional hint="A line on what the document covers. The assistant reads this too.">
+              <textarea id="pd-desc" rows={4} maxLength={1000} className={textareaCls} value={description} onChange={(e) => setDescription(e.target.value)} />
+            </Field>
           </div>
         </form>
-      </div>
-    </div>
+      )}
+    </Dialog>
   );
 };
 
+export default PolicyUploadModal;

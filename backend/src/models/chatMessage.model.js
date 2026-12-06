@@ -21,6 +21,11 @@ const chatMessageSchema = new mongoose.Schema(
       ref: 'Employee',
       index: true
     },
+    threadId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'ChatThread',
+      index: true
+    },
     role: {
       type: String,
       enum: ['user', 'assistant', 'system', 'tool'],
@@ -46,19 +51,27 @@ const chatMessageSchema = new mongoose.Schema(
     ],
     actions: [
       {
-        type: { type: String }, // 'apply_leave', 'download_payslip', 'escalate_hr'
+        type: { type: String }, // 'confirm_leave', 'download_payslip', 'open_page', 'escalate_hr'
         label: { type: String },
-        payload: mongoose.Schema.Types.Mixed
+        payload: mongoose.Schema.Types.Mixed,
+        // confirm_leave only: pending until the user confirms or cancels the card
+        status: { type: String, enum: ['pending', 'done', 'cancelled', null], default: null }
       }
     ],
     sources: [
       {
         policyDocId: { type: mongoose.Schema.Types.ObjectId, ref: 'PolicyDoc' },
+        kind: String, // 'policy' (Company Policies), 'document' (knowledge base upload), 'faq' (answered question)
+        refId: mongoose.Schema.Types.ObjectId,
         title: String,
         category: String,
-        snippet: String
+        snippet: String,
+        link: String
       }
     ],
+    // 'Gemini' / 'OpenAI' when a model wrote the reply, 'offline' for the built-in engine, 'hr' for an HR answer
+    provider: { type: String, default: null },
+    feedback: { type: String, enum: ['up', 'down', null], default: null },
     isCleared: {
       type: Boolean,
       default: false,
@@ -71,6 +84,7 @@ const chatMessageSchema = new mongoose.Schema(
 );
 
 chatMessageSchema.index({ userId: 1, createdAt: 1 });
+chatMessageSchema.index({ threadId: 1, createdAt: 1 });
 
 export const ChatMessage = mongoose.models.ChatMessage || mongoose.model('ChatMessage', chatMessageSchema);
 

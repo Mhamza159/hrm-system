@@ -46,7 +46,7 @@ export const normalizeDocumentText = (raw = '', maxChars = 15000) => {
  * @param {Buffer} buffer - Binary PDF buffer
  * @returns {Promise<string>} Extracted text
  */
-export const extractTextFromPdf = async (buffer) => {
+export const extractTextFromPdf = async (buffer, maxChars = 15000) => {
   if (!buffer || !Buffer.isBuffer(buffer)) {
     throw new Error('Invalid PDF buffer provided.');
   }
@@ -57,7 +57,7 @@ export const extractTextFromPdf = async (buffer) => {
     try {
       const res = await parser.getText();
       const text = typeof res === 'string' ? res : (res?.text || '');
-      return normalizeDocumentText(text);
+      return normalizeDocumentText(text, maxChars);
     } finally {
       if (typeof parser.destroy === 'function') {
         try {
@@ -69,7 +69,7 @@ export const extractTextFromPdf = async (buffer) => {
     }
   } else if (typeof pdfParseModule === 'function') {
     const data = await pdfParseModule(buffer);
-    return normalizeDocumentText(data?.text || '');
+    return normalizeDocumentText(data?.text || '', maxChars);
   }
 
   throw new Error('pdf-parse module exports could not be resolved.');
@@ -80,13 +80,13 @@ export const extractTextFromPdf = async (buffer) => {
  * @param {Buffer} buffer - Binary DOCX buffer
  * @returns {Promise<string>} Extracted text
  */
-export const extractTextFromDocx = async (buffer) => {
+export const extractTextFromDocx = async (buffer, maxChars = 15000) => {
   if (!buffer || !Buffer.isBuffer(buffer)) {
     throw new Error('Invalid DOCX buffer provided.');
   }
 
   const result = await mammoth.extractRawText({ buffer });
-  return normalizeDocumentText(result?.value || '');
+  return normalizeDocumentText(result?.value || '', maxChars);
 };
 
 /**
@@ -101,7 +101,8 @@ export const extractTextFromBuffer = async (
   buffer,
   mimeType = '',
   originalname = '',
-  fallbackMetadata = null
+  fallbackMetadata = null,
+  maxChars = 15000
 ) => {
   if (!buffer || !Buffer.isBuffer(buffer) || buffer.length === 0) {
     return {
@@ -124,13 +125,13 @@ export const extractTextFromBuffer = async (
   try {
     if (isPdf) {
       format = 'pdf';
-      extractedText = await extractTextFromPdf(buffer);
+      extractedText = await extractTextFromPdf(buffer, maxChars);
     } else if (isDocx) {
       format = 'docx';
-      extractedText = await extractTextFromDocx(buffer);
+      extractedText = await extractTextFromDocx(buffer, maxChars);
     } else if (isText) {
       format = 'txt';
-      extractedText = normalizeDocumentText(buffer.toString('utf8'));
+      extractedText = normalizeDocumentText(buffer.toString('utf8'), maxChars);
     } else {
       // Legacy .doc or unknown binary: only kept below if it turns out to be readable text
       format = ext ? ext.replace('.', '') : 'binary';

@@ -97,6 +97,8 @@ import { ApplyPage } from './features/recruitment/pages/ApplyPage.jsx';
 import { InternalJobsPage } from './features/recruitment/pages/InternalJobsPage.jsx';
 import { PolicyDocsPage } from './features/chatbot/pages/PolicyDocsPage.jsx';
 import { UnansweredQuestionsPage } from './features/chatbot/pages/UnansweredQuestionsPage.jsx';
+import { AssistantPage } from './features/chatbot/pages/AssistantPage.jsx';
+import { AssistantInsightsPage } from './features/chatbot/pages/AssistantInsightsPage.jsx';
 import { AttritionDashboardPage } from './features/attrition/pages/AttritionDashboardPage.jsx';
 import { AwardsPage } from './features/rewards/pages/AwardsPage.jsx';
 import { AppreciationWallPage } from './features/rewards/pages/AppreciationWallPage.jsx';
@@ -954,6 +956,22 @@ export default function App() {
           />
 
           {/* Module M16: HR Chatbot */}
+          <Route
+            path="assistant"
+            element={
+              <ProtectedRoute requiredPermission="chatbot.use">
+                <AssistantPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="chatbot/insights"
+            element={
+              <ProtectedRoute requiredPermission="chatbot.unanswered.manage">
+                <AssistantInsightsPage />
+              </ProtectedRoute>
+            }
+          />
           <Route
             path="chatbot/policies"
             element={

@@ -157,6 +157,7 @@ describe('Module M16 — HR Chatbot Test Suite (Rows 16.1 to 16.9)', () => {
     annualLeaveType = await LeaveType.create({
       name: 'Annual Leave',
       code: 'AL',
+      daysPerYear: 14,
       daysAllowed: 14,
       isActive: true
     });
@@ -164,6 +165,7 @@ describe('Module M16 — HR Chatbot Test Suite (Rows 16.1 to 16.9)', () => {
     casualLeaveType = await LeaveType.create({
       name: 'Casual Leave',
       code: 'CL',
+      daysPerYear: 10,
       daysAllowed: 10,
       isActive: true
     });
@@ -348,9 +350,10 @@ describe('Module M16 — HR Chatbot Test Suite (Rows 16.1 to 16.9)', () => {
       expect(res.status).toBe(200);
       expect(res.body.success).toBe(true);
       expect(res.body.data.reply).toContain('Annual Leave');
-      expect(res.body.data.reply).toContain('10 din baqi') || expect(res.body.data.reply).toContain('10');
+      // Table row: type | available | used | pending | total
+      expect(res.body.data.reply).toContain('| Annual Leave | 10 | 4 | 0 | 14 |');
       expect(res.body.data.reply).toContain('Casual Leave');
-      expect(res.body.data.reply).toContain('7 din baqi') || expect(res.body.data.reply).toContain('7');
+      expect(res.body.data.reply).toContain('| Casual Leave | 7 | 3 | 0 | 10 |');
     });
 
     it('should return latest payslip details and PDF download link', async () => {

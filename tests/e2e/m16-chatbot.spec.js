@@ -40,7 +40,7 @@ test.describe('Module M16 — HR Chatbot E2E (All 4 Roles & Responsive)', () => 
   test('HR Manager accesses /chatbot/policies and inspects document repository', async ({ page }) => {
     await page.goto('/chatbot/policies');
 
-    const header = page.locator('h1').filter({ hasText: /Policy Documents|Handbooks/i });
+    const header = page.locator('h1').filter({ hasText: /Knowledge base|Policy Documents|Handbooks/i });
     if (await header.isVisible({ timeout: 5000 })) {
       await expect(header).toBeVisible();
 
@@ -61,7 +61,7 @@ test.describe('Module M16 — HR Chatbot E2E (All 4 Roles & Responsive)', () => 
   test('HR Manager accesses /chatbot/unanswered and reviews pending queries', async ({ page }) => {
     await page.goto('/chatbot/unanswered');
 
-    const header = page.locator('h1').filter({ hasText: /Unanswered Chatbot Questions/i });
+    const header = page.locator('h1').filter({ hasText: /Employee questions|Unanswered Chatbot Questions/i });
     if (await header.isVisible({ timeout: 5000 })) {
       await expect(header).toBeVisible();
 
