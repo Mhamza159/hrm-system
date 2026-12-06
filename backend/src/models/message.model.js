@@ -65,9 +65,37 @@ const messageSchema = new Schema(
     },
     attachments: [attachmentSchema],
     readBy: [readReceiptSchema],
+    // Quoted message (reply); must belong to the same conversation
+    replyTo: {
+      type: Schema.Types.ObjectId,
+      ref: 'Message',
+      default: null
+    },
+    reactions: [
+      {
+        _id: false,
+        emoji: { type: String, required: true, maxlength: 16 },
+        userId: { type: Schema.Types.ObjectId, ref: 'User', required: true }
+      }
+    ],
+    // Client-generated id so the sender can swap its optimistic bubble for the saved one
+    clientId: {
+      type: String,
+      default: null,
+      maxlength: 64
+    },
+    editedAt: {
+      type: Date,
+      default: null
+    },
+    // Deleted messages stay as tombstones so the stream keeps its shape
     isDeleted: {
       type: Boolean,
       default: false
+    },
+    deletedAt: {
+      type: Date,
+      default: null
     }
   },
   {

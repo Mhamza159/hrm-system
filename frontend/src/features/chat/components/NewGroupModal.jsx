@@ -1,225 +1,169 @@
 /**
  * @file NewGroupModal.jsx
- * @description Modal dialog to create custom multi-user group chat channels.
- * Styled in Forest & Emerald Enterprise design with colleague multi-selection.
+ * @description Two-step group creation: name and description, then members.
  */
 
 import React, { useState } from 'react';
-import { Users, X, Loader2, Check, UserPlus } from 'lucide-react';
-import { useGetDirectoryUsersQuery, useCreateConversationMutation } from '../chatApi.js';
+import { Users, X } from 'lucide-react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { toast } from 'sonner';
+import { useCreateConversationMutation } from '../chatApi.js';
+import { Dialog, Field, btn, inputCls, textareaCls } from '../../../components/common/kit.jsx';
+import { ChatAvatar, springs } from './chatParts.jsx';
+import { PeoplePicker } from './PeoplePicker.jsx';
 
-export const NewGroupModal = ({ isOpen, onClose, onConversationSelected, currentUserId }) => {
+const nameError = (name) => {
+  const n = name.trim();
+  if (!n) return 'Give the group a name.';
+  if (n.length < 2) return 'Use at least 2 characters.';
+  if (n.length > 100) return 'Keep it under 100 characters.';
+  return '';
+};
+
+export function NewGroupModal({ isOpen, onClose, onSelect }) {
+  const [step, setStep] = useState(1);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
-  const [selectedUserIds, setSelectedUserIds] = useState([]);
-  const [searchTerm, setSearchTerm] = useState('');
+  const [members, setMembers] = useState([]);
+  const [touched, setTouched] = useState(false);
+  const [memberError, setMemberError] = useState('');
+  const [createConversation, { isLoading }] = useCreateConversationMutation();
+  const reduce = useReducedMotion();
 
-  const { data: usersData, isLoading: isLoadingUsers } = useGetDirectoryUsersQuery(undefined, { skip: !isOpen });
-  const [createConversation, { isLoading: isCreating }] = useCreateConversationMutation();
-
-  if (!isOpen) return null;
-
-  const users = usersData?.data || [];
-  const filteredUsers = users.filter((u) => {
-    if (u._id === currentUserId) return false;
-    const userName = u.employeeId?.name || u.email || '';
-    const term = searchTerm.toLowerCase();
-    return userName.toLowerCase().includes(term) || u.email.toLowerCase().includes(term);
-  });
-
-  const toggleUser = (userId) => {
-    setSelectedUserIds((prev) =>
-      prev.includes(userId) ? prev.filter((id) => id !== userId) : [...prev, userId]
-    );
+  const close = () => {
+    onClose();
+    setStep(1);
+    setName('');
+    setDescription('');
+    setMembers([]);
+    setTouched(false);
+    setMemberError('');
   };
 
-  const handleCreateGroup = async (e) => {
-    e.preventDefault();
-    if (!name.trim()) {
-      toast.error('Group name is required');
-      return;
-    }
-    if (selectedUserIds.length < 1) {
-      toast.error('Please select at least 1 other colleague to create a group');
-      return;
-    }
+  const error = touched ? nameError(name) : '';
+  const selectedIds = new Set(members.map((m) => String(m._id)));
 
+  const next = (e) => {
+    e?.preventDefault();
+    setTouched(true);
+    if (!nameError(name)) setStep(2);
+  };
+
+  const toggle = (p) => {
+    setMemberError('');
+    setMembers((list) => (list.some((m) => m._id === p._id) ? list.filter((m) => m._id !== p._id) : [...list, p]));
+  };
+
+  const create = async () => {
+    if (!members.length) return setMemberError('Add at least one member.');
     try {
       const res = await createConversation({
         type: 'group',
         name: name.trim(),
         description: description.trim(),
-        participants: selectedUserIds
+        participants: members.map((m) => m._id)
       }).unwrap();
-
-      if (res?.data?._id) {
-        toast.success(`Group "${name}" created successfully`);
-        onConversationSelected(res.data._id);
-        onClose();
-        setName('');
-        setDescription('');
-        setSelectedUserIds([]);
-      }
+      toast.success(`Created "${name.trim()}"`);
+      onSelect(res.data._id);
+      close();
     } catch (err) {
-      toast.error(err?.data?.message || 'Failed to create group conversation');
+      toast.error(err?.data?.message || "Couldn't create the group");
     }
   };
 
+  const footer =
+    step === 1 ? (
+      <>
+        <button type="button" className={btn.quiet} onClick={close}>Cancel</button>
+        <button type="submit" form="new-group-form" className={btn.primary}>Next: add members</button>
+      </>
+    ) : (
+      <>
+        <button type="button" className={btn.quiet} onClick={() => setStep(1)} disabled={isLoading}>Back</button>
+        <button type="button" className={btn.primary} onClick={create} disabled={isLoading}>
+          {isLoading ? 'Creating…' : `Create group${members.length ? ` (${members.length + 1})` : ''}`}
+        </button>
+      </>
+    );
+
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/15 backdrop-blur-xs p-4 animate-in fade-in duration-150">
-      <div className="bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] rounded-2xl shadow-2xl w-full max-w-md overflow-hidden animate-in zoom-in-95 duration-150 flex flex-col">
-        {/* Header */}
-        <div className="p-4 border-b border-slate-100 dark:border-[#1A3125] flex items-center justify-between bg-slate-50/50 dark:bg-[#061A14]/30">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-[#00C471]">
-              <Users className="w-4 h-4" />
-            </div>
-            <div>
-              <h3 className="font-bold text-sm text-slate-900 dark:text-white">Create Group Channel</h3>
-              <p className="text-[11px] text-slate-500 dark:text-[#7E9E8F]">Collaborate with multiple team members</p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1A3125] transition"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
-        <form onSubmit={handleCreateGroup} className="flex flex-col">
-          <div className="p-4 space-y-3.5">
-            {/* Group Name Input */}
-            <div>
-              <label className="text-[11px] font-semibold text-slate-700 dark:text-[#7E9E8F] uppercase tracking-wider block mb-1">
-                Group Name *
-              </label>
-              <input
-                type="text"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="e.g. Sprint Alpha, UI/UX Chapter, Operations"
-                className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-[#061A14] border border-slate-200 dark:border-[#1A3125] rounded-xl text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-[#00C471] focus:ring-1 focus:ring-[#00C471] transition"
-                required
-              />
-            </div>
-
-            {/* Description Input */}
-            <div>
-              <label className="text-[11px] font-semibold text-slate-700 dark:text-[#7E9E8F] uppercase tracking-wider block mb-1">
-                Description (optional)
-              </label>
-              <input
-                type="text"
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="Brief group objective or purpose..."
-                className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-[#061A14] border border-slate-200 dark:border-[#1A3125] rounded-xl text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-[#00C471] focus:ring-1 focus:ring-[#00C471] transition"
-              />
-            </div>
-
-            {/* Member Selection Section */}
-            <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <label className="text-[11px] font-semibold text-slate-700 dark:text-[#7E9E8F] uppercase tracking-wider">
-                  Select Members
-                </label>
-                <span className="text-[11px] font-bold text-[#00C471] bg-emerald-500/10 px-2 py-0.5 rounded-md border border-emerald-500/20">
-                  {selectedUserIds.length} selected
-                </span>
-              </div>
-
-              <input
-                type="text"
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Filter coworkers by name or email..."
-                className="w-full mb-2 px-3 py-1.5 text-xs bg-slate-50 dark:bg-[#061A14] border border-slate-200 dark:border-[#1A3125] rounded-lg text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-[#00C471] focus:ring-1 focus:ring-[#00C471] transition"
-              />
-
-              <div className="max-h-44 overflow-y-auto border border-slate-200 dark:border-[#1A3125] rounded-xl divide-y divide-slate-100 dark:divide-[#1A3125]/40 custom-scrollbar">
-                {isLoadingUsers ? (
-                  <div className="p-4 text-center text-xs text-slate-400 dark:text-[#7E9E8F] flex items-center justify-center gap-2">
-                    <Loader2 className="w-4 h-4 animate-spin text-[#00C471]" />
-                    <span>Loading directory...</span>
-                  </div>
-                ) : filteredUsers.length === 0 ? (
-                  <div className="p-4 text-center text-xs text-slate-400 dark:text-[#7E9E8F]">
-                    No coworkers found
-                  </div>
-                ) : (
-                  filteredUsers.map((u) => {
-                    const isSelected = selectedUserIds.includes(u._id);
-                    const userName = u.employeeId?.name || u.email?.split('@')[0] || 'User';
-                    const avatar = u.employeeId?.avatar || '';
-
-                    return (
-                      <div
-                        key={u._id}
-                        onClick={() => toggleUser(u._id)}
-                        className={`p-2.5 flex items-center justify-between cursor-pointer transition text-xs ${
-                          isSelected
-                            ? 'bg-emerald-500/10 dark:bg-emerald-500/15'
-                            : 'hover:bg-slate-50 dark:hover:bg-[#162820]/60'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <div className="w-7 h-7 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-[#00C471] flex items-center justify-center font-bold text-[10px] shrink-0">
-                            {avatar ? (
-                              <img src={avatar} alt={userName} className="w-7 h-7 rounded-full object-cover" />
-                            ) : (
-                              userName.slice(0, 2).toUpperCase()
-                            )}
-                          </div>
-                          <div className="truncate">
-                            <p className="font-semibold text-xs text-slate-900 dark:text-[#F8FAFC] truncate">
-                              {userName}
-                            </p>
-                            <p className="text-[10px] text-slate-400 dark:text-[#7E9E8F] truncate">{u.email}</p>
-                          </div>
-                        </div>
-
-                        <div
-                          className={`w-4 h-4 rounded-md border flex items-center justify-center transition shrink-0 ml-2 ${
-                            isSelected
-                              ? 'bg-[#00C471] border-[#00C471] text-white shadow-xs'
-                              : 'border-slate-300 dark:border-[#1A3125] bg-white dark:bg-[#061A14]'
-                          }`}
-                        >
-                          {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
-                        </div>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* Action Footer */}
-          <div className="p-4 bg-slate-50/50 dark:bg-[#061A14]/30 border-t border-slate-100 dark:border-[#1A3125] flex justify-end gap-2.5">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 text-xs font-semibold rounded-xl border border-slate-200 dark:border-[#1A3125] text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#162820] transition"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={isCreating || !name.trim() || selectedUserIds.length < 1}
-              className="px-4 py-2 text-xs font-bold rounded-xl bg-[#00C471] hover:bg-[#00B064] text-white transition flex items-center gap-1.5 shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {isCreating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <UserPlus className="w-3.5 h-3.5" />}
-              <span>Create Channel</span>
-            </button>
-          </div>
+    <Dialog
+      open={isOpen}
+      onClose={close}
+      busy={isLoading}
+      title="New group"
+      subtitle={step === 1 ? 'Step 1 of 2 · Name your group' : `Step 2 of 2 · Add members to ${name.trim()}`}
+      icon={Users}
+      width="max-w-md"
+      footer={footer}
+    >
+      {step === 1 ? (
+        <form id="new-group-form" onSubmit={next} className="space-y-4" noValidate>
+          <Field label="Group name" htmlFor="group-name" error={error} hint={`${name.trim().length}/100`}>
+            <input
+              id="group-name"
+              autoFocus
+              value={name}
+              maxLength={120}
+              onChange={(e) => setName(e.target.value)}
+              onBlur={() => setTouched(true)}
+              placeholder="e.g. Payroll team"
+              aria-invalid={Boolean(error)}
+              className={inputCls}
+            />
+          </Field>
+          <Field label="Description" htmlFor="group-desc" optional>
+            <textarea
+              id="group-desc"
+              rows={3}
+              maxLength={500}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="What is this group for?"
+              className={textareaCls}
+            />
+          </Field>
         </form>
-      </div>
-    </div>
+      ) : (
+        <div className="space-y-3">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-semibold text-slate-700 dark:text-[#CBD5E1]">
+              {members.length ? `${members.length} selected` : 'No one selected yet'}
+            </span>
+            {memberError && <span role="alert" className="text-rose-600 dark:text-rose-400">{memberError}</span>}
+          </div>
+          {members.length > 0 && (
+            <ul className="flex flex-wrap gap-1.5" aria-label="Selected members">
+              <AnimatePresence initial={false}>
+                {members.map((m) => (
+                  <motion.li
+                    key={m._id}
+                    initial={reduce ? { opacity: 0 } : { opacity: 0, scale: 0.85 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={reduce ? { opacity: 0 } : { opacity: 0, scale: 0.85 }}
+                    transition={springs.snappy}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 py-0.5 pl-0.5 pr-1.5 text-xs font-medium text-slate-700 dark:border-[#1A3125] dark:bg-[#13221B] dark:text-[#CBD5E1]"
+                  >
+                    <ChatAvatar user={m} size="xs" showPresence={false} />
+                    {m.name}
+                    <button
+                      type="button"
+                      onClick={() => toggle(m)}
+                      aria-label={`Remove ${m.name}`}
+                      className="grid h-4 w-4 place-items-center rounded-full text-slate-400 hover:bg-slate-200 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00C471]/50 dark:hover:bg-[#1A3125] dark:hover:text-white cursor-pointer"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </motion.li>
+                ))}
+              </AnimatePresence>
+            </ul>
+          )}
+          <PeoplePicker onPick={toggle} selectedIds={selectedIds} label="Search people to add" />
+        </div>
+      )}
+    </Dialog>
   );
-};
+}
 
 export default NewGroupModal;

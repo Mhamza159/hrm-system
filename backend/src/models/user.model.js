@@ -185,6 +185,12 @@ const userSchema = new mongoose.Schema(
       default: null
     },
 
+    // Set when the user's last socket disconnects (chat "last seen")
+    lastSeenAt: {
+      type: Date,
+      default: null
+    },
+
     // Soft delete indicator
     isDeleted: {
       type: Boolean,

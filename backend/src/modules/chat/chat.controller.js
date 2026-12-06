@@ -1,182 +1,133 @@
 /**
  * @file chat.controller.js
- * @description Controller for Module M24: Internal Chat.
+ * @description HTTP handlers for Internal Chat (M24). Thin: services do the access checks.
  */
 
+import fs from 'fs';
+import path from 'path';
+import crypto from 'crypto';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import { ApiResponse } from '../../utils/apiResponse.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { isCloudinaryConfigured, uploadBufferToCloudinary } from '../../config/cloudinary.js';
-import fs from 'fs';
-import path from 'path';
-import crypto from 'crypto';
 import * as chatService from './chat.service.js';
 
-export const getConversations = asyncHandler(async (req, res) => {
-  const conversations = await chatService.getConversations(req.user._id);
-  return res
-    .status(200)
-    .json(new ApiResponse(200, conversations, 'Conversations retrieved successfully'));
-});
+const ok = (res, data, message, status = 200, meta) =>
+  res.status(status).json(new ApiResponse(status, data, message, meta));
+
+export const getConversations = asyncHandler(async (req, res) =>
+  ok(res, await chatService.getConversations(req.user), 'Conversations retrieved'));
+
+export const getUnreadTotal = asyncHandler(async (req, res) =>
+  ok(res, await chatService.getUnreadTotal(req.user), 'Unread count retrieved'));
 
 export const createConversation = asyncHandler(async (req, res) => {
   const { type = 'direct', participantId, name, description, participants } = req.body;
-  let result;
-
-  if (type === 'direct') {
-    result = await chatService.getOrCreateDirectConversation(req.user._id, participantId);
-  } else {
-    result = await chatService.createGroupConversation(req.user._id, {
-      name,
-      description,
-      participants
-    });
-  }
-
-  return res
-    .status(201)
-    .json(new ApiResponse(201, result, 'Conversation initiated successfully'));
+  const result =
+    type === 'direct'
+      ? await chatService.getOrCreateDirectConversation(req.user, participantId)
+      : await chatService.createGroupConversation(req.user, { name, description, participants });
+  return ok(res, result, 'Conversation ready', 201);
 });
 
-export const getConversation = asyncHandler(async (req, res) => {
-  const conversation = await chatService.getConversationById(
-    req.params.id,
-    req.user._id,
-    req.user.roles
-  );
-  return res
-    .status(200)
-    .json(new ApiResponse(200, conversation, 'Conversation details retrieved'));
-});
+export const getConversation = asyncHandler(async (req, res) =>
+  ok(res, await chatService.getConversationById(req.user, req.params.id), 'Conversation retrieved'));
 
-export const syncDepartmentChannel = asyncHandler(async (req, res) => {
-  const channel = await chatService.syncDepartmentChannels(req.user._id);
-  return res
-    .status(200)
-    .json(new ApiResponse(200, channel, 'Department channel synchronized'));
-});
+export const syncDepartmentChannel = asyncHandler(async (req, res) =>
+  ok(res, await chatService.syncDepartmentChannels(req.user._id), 'Department channel synchronized'));
 
-export const modifyParticipants = asyncHandler(async (req, res) => {
-  const result = await chatService.modifyParticipants(
-    req.params.id,
-    req.user._id,
-    req.user.roles,
-    req.body
-  );
-  return res
-    .status(200)
-    .json(new ApiResponse(200, result, 'Group participants updated successfully'));
-});
+export const updateGroup = asyncHandler(async (req, res) =>
+  ok(res, await chatService.updateGroup(req.user, req.params.id, req.body), 'Group updated'));
+
+export const modifyParticipants = asyncHandler(async (req, res) =>
+  ok(res, await chatService.modifyParticipants(req.user, req.params.id, req.body), 'Group members updated'));
+
+export const leaveConversation = asyncHandler(async (req, res) =>
+  ok(res, await chatService.leaveConversation(req.user, req.params.id), 'You left the group'));
 
 export const archiveConversation = asyncHandler(async (req, res) => {
-  const result = await chatService.archiveConversation(req.params.id, req.user._id);
-  return res
-    .status(200)
-    .json(new ApiResponse(200, result, 'Conversation archived successfully'));
+  const archived = req.body?.archived !== false;
+  const result = await chatService.setArchived(req.user, req.params.id, archived);
+  return ok(res, result, archived ? 'Conversation archived' : 'Conversation restored');
 });
 
 export const getMessages = asyncHandler(async (req, res) => {
-  const { messages, meta } = await chatService.getMessages(
-    req.params.id,
-    req.user._id,
-    req.user.roles,
-    req.query
-  );
-  return res
-    .status(200)
-    .json(new ApiResponse(200, messages, 'Messages retrieved', meta));
+  const { messages, meta } = await chatService.getMessages(req.user, req.params.id, req.query);
+  return ok(res, messages, 'Messages retrieved', 200, meta);
 });
 
-export const sendMessage = asyncHandler(async (req, res) => {
-  const message = await chatService.sendMessage(
-    req.params.id,
-    req.user._id,
-    req.body
-  );
-  return res
-    .status(201)
-    .json(new ApiResponse(201, message, 'Message sent successfully'));
-});
+export const sendMessage = asyncHandler(async (req, res) =>
+  ok(res, await chatService.sendMessage(req.user, req.params.id, req.body), 'Message sent', 201));
 
-export const markConversationAsRead = asyncHandler(async (req, res) => {
-  const result = await chatService.markConversationAsRead(req.params.id, req.user._id);
-  return res
-    .status(200)
-    .json(new ApiResponse(200, result, 'Conversation marked as read'));
-});
+export const editMessage = asyncHandler(async (req, res) =>
+  ok(res, await chatService.editMessage(req.user, req.params.id, req.body), 'Message edited'));
+
+export const deleteMessage = asyncHandler(async (req, res) =>
+  ok(res, await chatService.deleteMessage(req.user, req.params.id), 'Message deleted'));
+
+export const toggleReaction = asyncHandler(async (req, res) =>
+  ok(res, await chatService.toggleReaction(req.user, req.params.id, req.body.emoji), 'Reaction updated'));
+
+export const markConversationAsRead = asyncHandler(async (req, res) =>
+  ok(res, await chatService.markConversationAsRead(req.user, req.params.id), 'Conversation marked as read'));
 
 export const searchMessages = asyncHandler(async (req, res) => {
-  const { messages, meta } = await chatService.searchMessages(
-    req.user._id,
-    req.query.q,
-    req.query
-  );
-  return res
-    .status(200)
-    .json(new ApiResponse(200, messages, 'Message search completed', meta));
+  const { messages, meta } = await chatService.searchMessages(req.user, req.query.q, req.query);
+  return ok(res, messages, 'Message search completed', 200, meta);
 });
 
+export const getDirectory = asyncHandler(async (req, res) =>
+  ok(res, await chatService.getDirectory(req.user, req.query || {}), 'Directory retrieved'));
+
+export const getUserProfile = asyncHandler(async (req, res) =>
+  ok(res, await chatService.getUserProfile(req.user, req.params.id), 'Profile retrieved'));
+
+// The stored extension comes from the verified mime type, never from the uploaded file name,
+// so a file named "x.html" sent as image/png can't be served back as HTML from /uploads.
+const MIME_EXT = {
+  'image/jpeg': '.jpg',
+  'image/png': '.png',
+  'image/gif': '.gif',
+  'image/webp': '.webp',
+  'application/pdf': '.pdf',
+  'application/msword': '.doc',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': '.docx',
+  'application/vnd.ms-excel': '.xls',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': '.xlsx',
+  'application/vnd.ms-powerpoint': '.ppt',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation': '.pptx',
+  'text/plain': '.txt',
+  'text/csv': '.csv',
+  'application/zip': '.zip',
+  'audio/mpeg': '.mp3',
+  'audio/wav': '.wav',
+  'audio/ogg': '.ogg',
+  'audio/webm': '.weba',
+  'video/mp4': '.mp4'
+};
+
 export const uploadAttachment = asyncHandler(async (req, res) => {
-  if (!req.file) {
-    throw new ApiError(400, 'No file uploaded');
-  }
-
+  if (!req.file) throw new ApiError(400, 'No file uploaded');
   const { originalname, mimetype, size, buffer } = req.file;
+  const ext = MIME_EXT[mimetype];
+  if (!ext) throw new ApiError(400, 'Unsupported file type. Allowed: images, PDF, Office documents, text, zip, audio, mp4.');
 
-  // Validate allowed extensions and mime types
-  const allowedMimes = [
-    'image/jpeg',
-    'image/png',
-    'image/gif',
-    'image/webp',
-    'application/pdf',
-    'application/msword',
-    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    'application/vnd.ms-excel',
-    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-    'text/plain',
-    'audio/mpeg',
-    'audio/wav',
-    'audio/ogg'
-  ];
-
-  if (!allowedMimes.includes(mimetype)) {
-    throw new ApiError(400, 'Unsupported file type. Allowed: images, PDF, documents, audio.');
-  }
-
-  let fileUrl = '';
-
+  let url;
   if (isCloudinaryConfigured()) {
-    const result = await uploadBufferToCloudinary(buffer, {
-      folder: 'hrm_chat_attachments',
-      resource_type: 'auto'
-    });
-    fileUrl = result.secure_url;
+    const result = await uploadBufferToCloudinary(buffer, { folder: 'hrm_chat_attachments', resource_type: 'auto' });
+    url = result.secure_url;
   } else {
-    // Local storage fallback
-    const uploadsDir = path.resolve(process.cwd(), 'uploads', 'chat');
-    if (!fs.existsSync(uploadsDir)) {
-      fs.mkdirSync(uploadsDir, { recursive: true });
-    }
-
-    const ext = path.extname(originalname);
-    const safeName = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}${ext}`;
-    const targetPath = path.join(uploadsDir, safeName);
-    fs.writeFileSync(targetPath, buffer);
-
-    fileUrl = `/uploads/chat/${safeName}`;
+    const dir = path.resolve(process.cwd(), 'uploads', 'chat');
+    await fs.promises.mkdir(dir, { recursive: true });
+    const safeName = `${Date.now()}-${crypto.randomBytes(8).toString('hex')}${ext}`;
+    await fs.promises.writeFile(path.join(dir, safeName), buffer);
+    url = `/uploads/chat/${safeName}`;
   }
 
-  return res.status(200).json(
-    new ApiResponse(
-      200,
-      {
-        url: fileUrl.startsWith('http') ? fileUrl : `https://${req.get('host') || 'localhost'}${fileUrl}`,
-        fileName: originalname,
-        fileType: mimetype,
-        fileSize: size
-      },
-      'Attachment uploaded successfully'
-    )
-  );
+  return ok(res, {
+    url,
+    fileName: path.basename(originalname).slice(0, 255),
+    fileType: mimetype,
+    fileSize: size
+  }, 'Attachment uploaded');
 });

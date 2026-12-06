@@ -266,6 +266,8 @@ export const baseApi = createApi({
     'Feedback',
     'Conversation',
     'Message',
+    'ChatUnread',
+    'ChatDirectory',
     'AuditLog',
     'Report',
     'Activities',

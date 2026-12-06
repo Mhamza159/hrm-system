@@ -60,6 +60,7 @@ import { logout } from '../../features/auth/authSlice.js';
 import { useLogoutMutation } from '../../features/auth/authApi.js';
 import { useModuleNotificationCounts } from '../../features/notifications/hooks/useModuleNotificationCounts.js';
 import { useGetPublicPoliciesQuery } from '../../features/settings/settingsApi.js';
+import { useChatNotifier } from '../../features/chat/hooks/useChatRealtime.js';
 import { RoleBadge } from '../common/RoleBadge.jsx';
 import { getUserDisplayName } from '../../lib/formatters.js';
 import { cn } from '../../lib/utils.js';
@@ -78,6 +79,8 @@ export function Sidebar({ isOpen = false, onClose }) {
 
   const { totalUnread, groupCounts, moduleCounts = {}, getRouteCount } = useModuleNotificationCounts();
   const unreadCount = totalUnread;
+  // Live unread chat messages (and a toast when a message lands while you're on another page)
+  const chatUnread = useChatNotifier(can('chat.access'));
 
   const userName = getUserDisplayName(user);
   const primaryRole = user?.roles?.[0] || 'Employee';
@@ -256,7 +259,7 @@ export function Sidebar({ isOpen = false, onClose }) {
         { name: 'Inquiry Committee', path: '/feedback/committee', permission: 'grievance.committee' }
       ]
     },
-        { type: 'link', name: 'Internal Chat', path: '/chat', icon: MessageSquare, permission: 'chat.access', badge: (moduleCounts.chat || 0) > 0 ? moduleCounts.chat : undefined },
+        { type: 'link', name: 'Internal Chat', path: '/chat', icon: MessageSquare, permission: 'chat.access', badge: chatUnread > 0 ? chatUnread : undefined },
     { type: 'link', name: 'Attrition Prediction', path: '/attrition', icon: TrendingDown, permission: 'attrition.view', badge: (moduleCounts.attrition || 0) > 0 ? moduleCounts.attrition : undefined },
     { type: 'link', name: 'Reports', path: '/reports', icon: BarChart3, permission: 'report.view', managerOnly: true, badge: (moduleCounts.reports || 0) > 0 ? moduleCounts.reports : undefined },
     { type: 'link', name: 'Company Policies', path: '/policies', icon: BookOpen, permission: 'policy.view', badge: (moduleCounts.policies || 0) > 0 ? moduleCounts.policies : undefined },

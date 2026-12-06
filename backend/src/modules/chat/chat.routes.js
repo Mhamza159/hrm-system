@@ -1,6 +1,7 @@
 /**
  * @file chat.routes.js
- * @description Express Router for Module M24: Internal Chat (BUILD-GUIDE Section 29).
+ * @description Internal Chat (M24) routes. Every route needs chat.access; group management needs
+ * chat.create_group; archiving needs chat.archive. Participant checks live in the service.
  */
 
 import { Router } from 'express';
@@ -8,102 +9,45 @@ import multer from 'multer';
 import { authenticate } from '../../middlewares/authenticate.js';
 import { checkPermission } from '../../middlewares/checkPermission.js';
 import { validate } from '../../middlewares/validate.js';
-import * as chatController from './chat.controller.js';
+import * as c from './chat.controller.js';
 import * as v from './chat.validation.js';
 
-const upload = multer({
-  storage: multer.memoryStorage(),
-  limits: {
-    fileSize: 10 * 1024 * 1024 // 10MB limit
-  }
-});
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024, files: 1 } });
 
 const router = Router();
+const access = checkPermission('chat.access', 'Chat');
 
-// All chat endpoints require JWT authentication
-// Also mounted at /api/v1: scope auth to own prefixes so later public routes (e.g. /files/download) stay reachable
 router.use(['/chat', '/messages', '/conversations'], authenticate);
 
-// 0. Attachment upload endpoint
-router.post(
-  '/chat/upload',
-  checkPermission('chat.access', 'Chat'),
-  upload.single('file'),
-  chatController.uploadAttachment
-);
+router.post('/chat/upload', access, upload.single('file'), c.uploadAttachment);
+router.get('/chat/directory', access, validate(v.directorySchema), c.getDirectory);
+router.get('/chat/users/:id', access, validate(v.userIdParamSchema), c.getUserProfile);
+router.get('/chat/unread', access, c.getUnreadTotal);
 
-// 1. Search messages across accessible conversations
-router.get(
-  '/messages/search',
-  checkPermission('chat.access', 'Chat'),
-  validate(v.searchMessagesSchema),
-  chatController.searchMessages
-);
+router.get('/messages/search', access, validate(v.searchMessagesSchema), c.searchMessages);
+router.patch('/messages/:id', access, validate(v.editMessageSchema), c.editMessage);
+router.delete('/messages/:id', access, validate(v.messageIdSchema), c.deleteMessage);
+router.post('/messages/:id/reactions', access, validate(v.reactionSchema), c.toggleReaction);
 
-// 2. Department channel auto-sync
-router.get(
-  '/conversations/sync-department',
-  checkPermission('chat.access', 'Chat'),
-  chatController.syncDepartmentChannel
-);
+router.get('/conversations/sync-department', access, c.syncDepartmentChannel);
+router.route('/conversations')
+  .get(access, c.getConversations)
+  .post(access, validate(v.createConversationSchema), (req, res, next) =>
+    // Creating a group is its own permission; direct chats only need chat.access
+    req.body?.type === 'group' ? checkPermission('chat.create_group', 'Chat')(req, res, next) : next(),
+  c.createConversation);
 
-// 3. Conversation listing & creation
-router
-  .route('/conversations')
-  .get(
-    checkPermission('chat.access', 'Chat'),
-    chatController.getConversations
-  )
-  .post(
-    checkPermission('chat.access', 'Chat'),
-    validate(v.createConversationSchema),
-    chatController.createConversation
-  );
+router.route('/conversations/:id')
+  .get(access, validate(v.idParamSchema), c.getConversation)
+  .patch(access, validate(v.updateGroupSchema), c.updateGroup);
 
-// 4. Single conversation details
-router.get(
-  '/conversations/:id',
-  checkPermission('chat.access', 'Chat'),
-  validate(v.idParamSchema),
-  chatController.getConversation
-);
+router.patch('/conversations/:id/participants', checkPermission('chat.create_group', 'Chat'), validate(v.modifyParticipantsSchema), c.modifyParticipants);
+router.post('/conversations/:id/leave', access, validate(v.idParamSchema), c.leaveConversation);
+router.patch('/conversations/:id/archive', checkPermission('chat.archive', 'Chat'), validate(v.archiveSchema), c.archiveConversation);
+router.patch('/conversations/:id/read', access, validate(v.idParamSchema), c.markConversationAsRead);
 
-// 5. Group participant management
-router.patch(
-  '/conversations/:id/participants',
-  checkPermission('chat.create_group', 'Chat'),
-  validate(v.modifyParticipantsSchema),
-  chatController.modifyParticipants
-);
-
-// 6. Super Admin channel archival
-router.patch(
-  '/conversations/:id/archive',
-  checkPermission('chat.archive', 'Chat'),
-  validate(v.idParamSchema),
-  chatController.archiveConversation
-);
-
-// 7. Message stream & message dispatch
-router
-  .route('/conversations/:id/messages')
-  .get(
-    checkPermission('chat.access', 'Chat'),
-    validate(v.listMessagesSchema),
-    chatController.getMessages
-  )
-  .post(
-    checkPermission('chat.access', 'Chat'),
-    validate(v.sendMessageSchema),
-    chatController.sendMessage
-  );
-
-// 8. Read receipt acknowledgment
-router.patch(
-  '/conversations/:id/read',
-  checkPermission('chat.access', 'Chat'),
-  validate(v.idParamSchema),
-  chatController.markConversationAsRead
-);
+router.route('/conversations/:id/messages')
+  .get(access, validate(v.listMessagesSchema), c.getMessages)
+  .post(access, validate(v.sendMessageSchema), c.sendMessage);
 
 export default router;

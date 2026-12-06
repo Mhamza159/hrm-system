@@ -1,8 +1,14 @@
 /**
  * @file chat.service.js
- * @description Core business logic for Internal Chat (M24).
- * Handles direct messaging, custom groups, automated department channels,
- * full-text search, online presence, and channel archival.
+ * @description Internal Chat (M24): direct chats, groups, department channels,
+ * messages (reply, edit, delete, reactions), read receipts, presence and search.
+ *
+ * Access rules:
+ * - Only participants can read, post, react or mark read. No role bypass: other people's chats are private.
+ * - Group settings and members: the group admin, or chat.create_group with scope 'all'.
+ * - Deleting someone else's message and archiving: chat.archive (moderators).
+ * Real-time: message events go to every participant's personal room (`user:<id>`), so every
+ * open tab updates without having to join the conversation room first. Typing uses the room.
  */
 
 import mongoose from 'mongoose';
@@ -11,86 +17,118 @@ import { Message } from '../../models/message.model.js';
 import { User } from '../../models/user.model.js';
 import { Employee } from '../../models/employee.model.js';
 import { Department } from '../../models/department.model.js';
-import { Role } from '../../models/role.model.js';
+import { Notification } from '../../models/notification.model.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { notify } from '../../services/notify.service.js';
-import {
-  emitToConversation,
-  emitToUser,
-  isUserOnline
-} from '../../services/socket.service.js';
+import { emitToUser, isUserOnline } from '../../services/socket.service.js';
+import { userHasPermission } from '../leaves/leave.service.js';
 
-/**
- * Escapes characters with special meaning in RegExp to prevent ReDoS / injection
- * @param {string} str
- * @returns {string}
- */
-const escapeRegex = (str) => {
-  return typeof str === 'string' ? str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : '';
+const escapeRegex = (str) => (typeof str === 'string' ? str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : '');
+const idStr = (v) => String(v?._id || v);
+const oid = (v) => new mongoose.Types.ObjectId(idStr(v));
+
+const PARTICIPANT_POPULATE = {
+  path: 'participants',
+  select: 'email employeeId lastSeenAt',
+  populate: {
+    path: 'employeeId',
+    select: 'name avatar departmentId designationId',
+    populate: [
+      { path: 'departmentId', select: 'name' },
+      { path: 'designationId', select: 'title' }
+    ]
+  }
 };
 
-/**
- * Helper to format participant objects uniformly with display name and avatar
- * @param {Object} userDoc
- * @returns {Object}
- */
+const SENDER_POPULATE = {
+  path: 'senderId',
+  select: 'email employeeId',
+  populate: { path: 'employeeId', select: 'name avatar' }
+};
+
+const REPLY_POPULATE = {
+  path: 'replyTo',
+  select: 'content senderId isDeleted messageType attachments',
+  populate: SENDER_POPULATE
+};
+
+const displayName = (userDoc) =>
+  userDoc?.employeeId?.name || userDoc?.email?.split('@')[0] || 'Coworker';
+
 const formatParticipant = (userDoc) => {
-  if (!userDoc) return null;
+  if (!userDoc?._id) return null;
   const emp = userDoc.employeeId;
   return {
     _id: userDoc._id,
     email: userDoc.email,
-    name: emp?.name || userDoc.email?.split('@')[0] || 'Coworker',
+    name: displayName(userDoc),
     avatar: emp?.avatar || '',
-    isOnline: isUserOnline(userDoc._id)
+    designation: emp?.designationId?.title || '',
+    department: emp?.departmentId?.name || '',
+    isOnline: isUserOnline(userDoc._id),
+    lastSeenAt: userDoc.lastSeenAt || null
   };
 };
 
-/**
- * Helper to format conversation with unread counts and clean participant metadata
- * @param {Object} conv - Lean conversation document
- * @param {string|mongoose.Types.ObjectId} currentUserId
- * @returns {Object}
- */
-const formatConversation = async (conv, currentUserId) => {
-  const currentUserIdStr = currentUserId.toString();
-  
-  // Format participants
-  const formattedParticipants = (conv.participants || []).map(formatParticipant).filter(Boolean);
-  
-  // For direct chats, the display name and avatar are that of the other participant
-  let displayName = conv.name;
-  let displayAvatar = '';
+const formatMessage = (m) => {
+  const sender = m.senderId;
+  const reply = m.replyTo && m.replyTo._id ? m.replyTo : null;
+  return {
+    _id: m._id,
+    conversationId: m.conversationId,
+    clientId: m.clientId || null,
+    senderId: sender?._id || sender,
+    senderName: displayName(sender),
+    senderAvatar: sender?.employeeId?.avatar || '',
+    content: m.isDeleted ? '' : m.content,
+    messageType: m.messageType,
+    attachments: m.isDeleted ? [] : m.attachments || [],
+    readBy: m.readBy || [],
+    reactions: m.isDeleted ? [] : m.reactions || [],
+    replyTo: reply
+      ? {
+          _id: reply._id,
+          senderId: reply.senderId?._id || reply.senderId,
+          senderName: displayName(reply.senderId),
+          content: reply.isDeleted ? '' : (reply.content || '').slice(0, 200),
+          hasAttachment: !reply.isDeleted && (reply.attachments || []).length > 0,
+          isDeleted: Boolean(reply.isDeleted)
+        }
+      : null,
+    editedAt: m.editedAt || null,
+    isDeleted: Boolean(m.isDeleted),
+    createdAt: m.createdAt,
+    updatedAt: m.updatedAt
+  };
+};
+
+const loadMessage = async (messageId) => {
+  const m = await Message.findById(messageId).populate(SENDER_POPULATE).populate(REPLY_POPULATE).lean();
+  return m ? formatMessage(m) : null;
+};
+
+const formatConversation = (conv, currentUserId, unreadCount = 0) => {
+  const me = idStr(currentUserId);
+  const participants = (conv.participants || []).map(formatParticipant).filter(Boolean);
+  let name = conv.name;
   let otherParticipant = null;
-
   if (conv.type === 'direct') {
-    otherParticipant = formattedParticipants.find(
-      (p) => p._id.toString() !== currentUserIdStr
-    ) || formattedParticipants[0];
-    displayName = otherParticipant ? otherParticipant.name : 'Direct Chat';
-    displayAvatar = otherParticipant?.avatar || '';
+    otherParticipant = participants.find((p) => idStr(p._id) !== me) || participants[0] || null;
+    name = otherParticipant?.name || 'Direct chat';
   } else if (conv.type === 'department') {
-    displayName = conv.name || 'Department Channel';
+    name = conv.name || 'Department channel';
   }
-
-  // Calculate unread count for current user
-  const unreadCount = await Message.countDocuments({
-    conversationId: conv._id,
-    senderId: { $ne: currentUserId },
-    isDeleted: false,
-    'readBy.userId': { $ne: currentUserId }
-  });
-
   return {
     _id: conv._id,
     type: conv.type,
-    name: displayName,
+    name,
     rawName: conv.name,
     description: conv.description || '',
     departmentId: conv.departmentId,
-    participants: formattedParticipants,
+    participants,
     admin: conv.admin,
-    isArchived: conv.isArchived,
+    isAdmin: conv.admin ? idStr(conv.admin) === me : false,
+    isArchived: Boolean(conv.isArchived),
     archivedAt: conv.archivedAt,
     archivedBy: conv.archivedBy,
     lastMessage: conv.lastMessage,
@@ -102,647 +140,527 @@ const formatConversation = async (conv, currentUserId) => {
   };
 };
 
-/**
- * Retrieve list of active conversations for the authenticated user
- * @param {string|mongoose.Types.ObjectId} userId
- * @returns {Promise<Array>}
- */
-export const getConversations = async (userId) => {
-  const userObjectId = new mongoose.Types.ObjectId(userId);
+const unreadFilter = (userId, conversationIds) => ({
+  conversationId: Array.isArray(conversationIds) ? { $in: conversationIds } : conversationIds,
+  senderId: { $ne: oid(userId) },
+  isDeleted: false,
+  messageType: { $ne: 'system' },
+  'readBy.userId': { $ne: oid(userId) }
+});
 
-  const rawConversations = await Conversation.find({
-    participants: userObjectId
-  })
-    .sort({ lastMessageAt: -1 })
-    .populate({
-      path: 'participants',
-      select: 'email employeeId',
-      populate: {
-        path: 'employeeId',
-        select: 'name avatar departmentId'
-      }
-    })
-    .populate('departmentId', 'name code')
-    .lean();
+const unreadCountsFor = async (userId, conversationIds) => {
+  if (!conversationIds.length) return new Map();
+  const rows = await Message.aggregate([
+    { $match: unreadFilter(userId, conversationIds) },
+    { $group: { _id: '$conversationId', n: { $sum: 1 } } }
+  ]);
+  return new Map(rows.map((r) => [idStr(r._id), r.n]));
+};
 
-  const formatted = await Promise.all(
-    rawConversations.map((c) => formatConversation(c, userId))
+const loadFormattedConversation = async (conversationId, userId) => {
+  const conv = await Conversation.findById(conversationId).populate(PARTICIPANT_POPULATE).lean();
+  if (!conv) throw new ApiError(404, 'Conversation not found');
+  const counts = await unreadCountsFor(userId, [conv._id]);
+  return formatConversation(conv, userId, counts.get(idStr(conv._id)) || 0);
+};
+
+/** Loads a conversation and throws unless the user is a participant. */
+const requireParticipant = async (conversationId, userId) => {
+  const conv = await Conversation.findById(conversationId);
+  if (!conv) throw new ApiError(404, 'Conversation not found');
+  if (!conv.participants.some((p) => idStr(p) === idStr(userId))) {
+    throw new ApiError(403, 'You are not a participant in this conversation');
+  }
+  return conv;
+};
+
+const canManageGroup = (user, conv) =>
+  idStr(conv.admin) === idStr(user._id) || userHasPermission(user, 'chat.create_group', ['all']);
+
+const isModerator = (user) => userHasPermission(user, 'chat.archive', ['all']);
+
+const emitToParticipants = (participantIds, event, payload) => {
+  participantIds.forEach((p) => emitToUser(idStr(p), event, payload));
+};
+
+/** Writes a system line ("Ali added Sara") into a conversation and pushes it live. */
+const postSystemMessage = async (conv, actorId, content) => {
+  const now = new Date();
+  const msg = await Message.create({
+    conversationId: conv._id,
+    senderId: actorId,
+    content,
+    messageType: 'system',
+    readBy: [{ userId: actorId, readAt: now }]
+  });
+  await Conversation.updateOne(
+    { _id: conv._id },
+    { $set: { lastMessage: { content, senderId: actorId, sentAt: msg.createdAt, messageType: 'system' }, lastMessageAt: msg.createdAt } }
   );
-
+  const formatted = await loadMessage(msg._id);
+  emitToParticipants(conv.participants, 'chat:message', formatted);
   return formatted;
 };
 
-/**
- * Get or create a 1-to-1 direct conversation with deterministic deduplication
- * @param {string|mongoose.Types.ObjectId} currentUserId
- * @param {string|mongoose.Types.ObjectId} targetUserId
- * @returns {Promise<Object>}
- */
-export const getOrCreateDirectConversation = async (currentUserId, targetUserId) => {
-  if (currentUserId.toString() === targetUserId.toString()) {
-    throw new ApiError(400, 'Cannot initiate direct conversation with yourself');
-  }
-
-  const targetUser = await User.findById(targetUserId).lean();
-  if (!targetUser) {
-    throw new ApiError(404, 'Selected participant not found in employee directory');
-  }
-
-  // Deterministic direct key: [minId, maxId].join('_')
-  const directKey = [currentUserId.toString(), targetUserId.toString()].sort().join('_');
-
-  let conv = await Conversation.findOne({ directKey })
-    .populate({
-      path: 'participants',
-      select: 'email employeeId',
-      populate: {
-        path: 'employeeId',
-        select: 'name avatar departmentId'
-      }
-    })
-    .lean();
-
-  if (!conv) {
-    try {
-      const newConv = await Conversation.create({
-        type: 'direct',
-        directKey,
-        participants: [currentUserId, targetUserId],
-        lastMessageAt: new Date()
-      });
-
-      conv = await Conversation.findById(newConv._id)
-        .populate({
-          path: 'participants',
-          select: 'email employeeId',
-          populate: {
-            path: 'employeeId',
-            select: 'name avatar departmentId'
-          }
-        })
-        .lean();
-    } catch (err) {
-      // In concurrent race conditions / double-click, intercept duplicate key error and fetch winner
-      if (err.code === 11000) {
-        conv = await Conversation.findOne({ directKey })
-          .populate({
-            path: 'participants',
-            select: 'email employeeId',
-            populate: {
-              path: 'employeeId',
-              select: 'name avatar departmentId'
-            }
-          })
-          .lean();
-      } else {
-        throw err;
-      }
-    }
-  }
-
-  return formatConversation(conv, currentUserId);
+const nameOf = async (userId) => {
+  const u = await User.findById(userId).select('email employeeId').populate('employeeId', 'name').lean();
+  return displayName(u);
 };
 
-/**
- * Create a multi-user group conversation
- * @param {string|mongoose.Types.ObjectId} creatorId
- * @param {Object} data - { name, description, participants }
- * @returns {Promise<Object>}
- */
-export const createGroupConversation = async (creatorId, { name, description, participants = [] }) => {
-  const memberSet = new Set([creatorId.toString(), ...participants.map((p) => p.toString())]);
-  const allParticipantIds = Array.from(memberSet).map((id) => new mongoose.Types.ObjectId(id));
+const assertActiveUsers = async (ids) => {
+  const unique = [...new Set(ids.map(idStr))];
+  const count = await User.countDocuments({ _id: { $in: unique }, isActive: true, isDeleted: false });
+  if (count !== unique.length) throw new ApiError(404, 'One or more selected people are not active users');
+  return unique;
+};
 
-  if (allParticipantIds.length < 2) {
-    throw new ApiError(400, 'A group chat must include at least 2 participants');
+// ─── Directory and profiles ────────────────────────────────────────────────
+
+/** People the caller can start a chat with (any active user; chat.access is the gate). */
+export const getDirectory = async (user, { q = '', limit = 50 } = {}) => {
+  const filter = { _id: { $ne: user._id }, isActive: true, isDeleted: false };
+  const term = escapeRegex(String(q).trim());
+  if (term) {
+    const rx = new RegExp(term, 'i');
+    const emps = await Employee.find({ isDeleted: false, name: rx }).select('userId').limit(200).lean();
+    filter.$or = [{ email: rx }, { _id: { $in: emps.map((e) => e.userId).filter(Boolean) } }];
   }
+  const users = await User.find(filter)
+    .select('email employeeId lastSeenAt')
+    .populate(PARTICIPANT_POPULATE.populate)
+    .limit(Math.min(Math.max(Number(limit) || 50, 1), 100))
+    .lean();
+  return users.map(formatParticipant).sort((a, b) => a.name.localeCompare(b.name));
+};
 
-  const newConv = await Conversation.create({
+export const getUserProfile = async (user, targetUserId) => {
+  const u = await User.findOne({ _id: targetUserId, isDeleted: false })
+    .select('email employeeId lastSeenAt isActive')
+    .populate(PARTICIPANT_POPULATE.populate)
+    .lean();
+  if (!u) throw new ApiError(404, 'User not found');
+  // Chats the caller shares with this person, so the profile can show "groups in common"
+  const shared = await Conversation.find({
+    type: { $ne: 'direct' },
+    participants: { $all: [oid(user._id), oid(targetUserId)] }
+  })
+    .select('name type')
+    .limit(20)
+    .lean();
+  return { ...formatParticipant(u), isActive: u.isActive, sharedConversations: shared };
+};
+
+// ─── Conversations ─────────────────────────────────────────────────────────
+
+export const getConversations = async (user) => {
+  // Keep the caller's department channel membership current before listing
+  await syncDepartmentChannels(user._id).catch((err) =>
+    console.warn(`[chat.service] department sync skipped: ${err.message}`)
+  );
+  const convs = await Conversation.find({ participants: oid(user._id) })
+    .sort({ lastMessageAt: -1 })
+    .populate(PARTICIPANT_POPULATE)
+    .lean();
+  const counts = await unreadCountsFor(user._id, convs.map((c) => c._id));
+  return convs.map((c) => formatConversation(c, user._id, counts.get(idStr(c._id)) || 0));
+};
+
+export const getUnreadTotal = async (user) => {
+  const convs = await Conversation.find({ participants: oid(user._id) }).select('_id').lean();
+  if (!convs.length) return { total: 0 };
+  const total = await Message.countDocuments(unreadFilter(user._id, convs.map((c) => c._id)));
+  return { total };
+};
+
+export const getOrCreateDirectConversation = async (user, targetUserId) => {
+  if (idStr(user._id) === idStr(targetUserId)) {
+    throw new ApiError(400, 'You cannot start a chat with yourself');
+  }
+  await assertActiveUsers([targetUserId]);
+  const directKey = [idStr(user._id), idStr(targetUserId)].sort().join('_');
+  let conv = await Conversation.findOne({ directKey }).select('_id').lean();
+  if (!conv) {
+    try {
+      conv = await Conversation.create({
+        type: 'direct',
+        directKey,
+        participants: [user._id, targetUserId],
+        lastMessageAt: new Date()
+      });
+    } catch (err) {
+      // Double click / concurrent create: the unique directKey index picks a winner
+      if (err.code !== 11000) throw err;
+      conv = await Conversation.findOne({ directKey }).select('_id').lean();
+    }
+  }
+  return loadFormattedConversation(conv._id, user._id);
+};
+
+export const createGroupConversation = async (user, { name, description, participants = [] }) => {
+  const others = participants.map(idStr).filter((p) => p !== idStr(user._id));
+  if (!others.length) throw new ApiError(400, 'Add at least one other person to the group');
+  await assertActiveUsers(others);
+  const conv = await Conversation.create({
     type: 'group',
     name,
     description: description || '',
-    admin: creatorId,
-    participants: allParticipantIds,
+    admin: user._id,
+    participants: [user._id, ...new Set(others)].map(oid),
     lastMessageAt: new Date()
   });
-
-  const populated = await Conversation.findById(newConv._id)
-    .populate({
-      path: 'participants',
-      select: 'email employeeId',
-      populate: {
-        path: 'employeeId',
-        select: 'name avatar departmentId'
-      }
-    })
-    .lean();
-
-  const formatted = await formatConversation(populated, creatorId);
-
-  // Notify all added members via socket personal room
-  allParticipantIds.forEach((pId) => {
-    emitToUser(pId, 'chat:conversation_new', formatted);
-  });
-
-  return formatted;
+  await postSystemMessage(conv, user._id, `${await nameOf(user._id)} created the group "${name}"`);
+  emitToParticipants(conv.participants, 'chat:conversation_changed', { conversationId: conv._id });
+  return loadFormattedConversation(conv._id, user._id);
 };
 
 /**
- * Ensure automated department channels exist and synchronize caller membership
- * @param {string|mongoose.Types.ObjectId} userId
- * @returns {Promise<Object|null>}
+ * Keeps the caller's department channel in step with HR data: the channel holds every active
+ * user of the department, and the caller is dropped from channels of departments they left.
  */
 export const syncDepartmentChannels = async (userId) => {
-  const employee = await Employee.findOne({ userId, isDeleted: false })
-    .select('departmentId')
+  const employee = await Employee.findOne({ userId, isDeleted: false }).select('departmentId').lean();
+  const deptId = employee?.departmentId || null;
+
+  await Conversation.updateMany(
+    { type: 'department', participants: oid(userId), ...(deptId ? { departmentId: { $ne: deptId } } : {}) },
+    { $pull: { participants: oid(userId) } }
+  );
+  if (!deptId) return null;
+
+  const department = await Department.findById(deptId).select('name').lean();
+  if (!department) return null;
+
+  const deptEmployees = await Employee.find({ departmentId: deptId, isDeleted: false, userId: { $ne: null } })
+    .select('userId')
     .lean();
+  const activeUsers = await User.find({
+    _id: { $in: deptEmployees.map((e) => e.userId) },
+    isActive: true,
+    isDeleted: false
+  })
+    .select('_id')
+    .lean();
+  const memberIds = activeUsers.map((u) => u._id);
+  if (!memberIds.some((m) => idStr(m) === idStr(userId))) memberIds.push(oid(userId));
 
-  if (!employee?.departmentId) {
-    return null;
-  }
-
-  const department = await Department.findById(employee.departmentId).lean();
-  if (!department) {
-    return null;
-  }
-
-  // Find or create department channel
-  let deptConv = await Conversation.findOne({
-    type: 'department',
-    departmentId: department._id
-  });
-
+  let deptConv = await Conversation.findOne({ type: 'department', departmentId: deptId });
   if (!deptConv) {
     try {
       deptConv = await Conversation.create({
         type: 'department',
-        name: `${department.name} Channel`,
-        description: `Official collaboration channel for ${department.name}`,
-        departmentId: department._id,
-        participants: [userId],
+        name: `${department.name}`,
+        description: `Channel for everyone in ${department.name}`,
+        departmentId: deptId,
+        participants: memberIds,
         lastMessageAt: new Date()
       });
     } catch (err) {
-      if (err.code === 11000) {
-        deptConv = await Conversation.findOne({
-          type: 'department',
-          departmentId: department._id
-        });
-      } else {
-        throw err;
-      }
+      if (err.code !== 11000) throw err;
+      deptConv = await Conversation.findOne({ type: 'department', departmentId: deptId });
+    }
+  } else {
+    const before = new Set(deptConv.participants.map(idStr));
+    const after = new Set(memberIds.map(idStr));
+    const changed = before.size !== after.size || [...after].some((id) => !before.has(id));
+    if (changed) {
+      await Conversation.updateOne({ _id: deptConv._id }, { $set: { participants: memberIds } });
     }
   }
-
-  if (deptConv && !deptConv.participants.some((p) => p.toString() === userId.toString())) {
-    await Conversation.findByIdAndUpdate(deptConv._id, {
-      $addToSet: { participants: userId }
-    });
-  }
-
-  const populated = await Conversation.findById(deptConv._id)
-    .populate({
-      path: 'participants',
-      select: 'email employeeId',
-      populate: {
-        path: 'employeeId',
-        select: 'name avatar departmentId'
-      }
-    })
-    .populate('departmentId', 'name code')
-    .lean();
-
-  return formatConversation(populated, userId);
+  return loadFormattedConversation(deptConv._id, userId);
 };
 
-/**
- * Retrieve single conversation details
- * @param {string|mongoose.Types.ObjectId} conversationId
- * @param {string|mongoose.Types.ObjectId} userId
- * @param {Array} userRoles
- * @returns {Promise<Object>}
- */
-export const getConversationById = async (conversationId, userId, userRoles = []) => {
-  const conv = await Conversation.findById(conversationId)
-    .populate({
-      path: 'participants',
-      select: 'email employeeId',
-      populate: {
-        path: 'employeeId',
-        select: 'name avatar departmentId'
-      }
-    })
-    .populate('departmentId', 'name code')
-    .lean();
-
-  if (!conv) {
-    throw new ApiError(404, 'Conversation not found');
-  }
-
-  const isSuperAdmin = userRoles.some(
-    (r) => (r.name || r) === 'Super Admin'
-  );
-  const isParticipant = conv.participants.some(
-    (p) => p._id.toString() === userId.toString()
-  );
-
-  if (!isParticipant && !isSuperAdmin) {
-    throw new ApiError(403, 'You are not a participant in this conversation');
-  }
-
-  return formatConversation(conv, userId);
+export const getConversationById = async (user, conversationId) => {
+  await requireParticipant(conversationId, user._id);
+  return loadFormattedConversation(conversationId, user._id);
 };
 
-/**
- * Add or remove member from group conversation
- * @param {string|mongoose.Types.ObjectId} conversationId
- * @param {string|mongoose.Types.ObjectId} userId
- * @param {Array} userRoles
- * @param {Object} data - { action: 'add'|'remove', targetUserId }
- * @returns {Promise<Object>}
- */
-export const modifyParticipants = async (conversationId, userId, userRoles, { action, userId: targetUserId }) => {
+export const updateGroup = async (user, conversationId, { name, description }) => {
+  const conv = await requireParticipant(conversationId, user._id);
+  if (conv.type !== 'group') throw new ApiError(400, 'Only group chats can be renamed');
+  if (!canManageGroup(user, conv)) throw new ApiError(403, 'Only the group admin can change group details');
+  if (conv.isArchived) throw new ApiError(403, 'This conversation is archived and read-only');
+  const renamed = name !== undefined && name !== conv.name;
+  if (name !== undefined) conv.name = name;
+  if (description !== undefined) conv.description = description;
+  await conv.save();
+  if (renamed) await postSystemMessage(conv, user._id, `${await nameOf(user._id)} renamed the group to "${name}"`);
+  emitToParticipants(conv.participants, 'chat:conversation_changed', { conversationId: conv._id });
+  return loadFormattedConversation(conv._id, user._id);
+};
+
+export const modifyParticipants = async (user, conversationId, { action, userId: targetUserId }) => {
   const conv = await Conversation.findById(conversationId);
-  if (!conv) {
-    throw new ApiError(404, 'Conversation not found');
-  }
+  if (!conv) throw new ApiError(404, 'Conversation not found');
+  if (conv.type !== 'group') throw new ApiError(400, 'Members can only be changed in group chats');
+  if (!canManageGroup(user, conv)) throw new ApiError(403, 'Only the group admin can add or remove members');
+  if (conv.isArchived) throw new ApiError(403, 'This conversation is archived and read-only');
 
-  if (conv.type !== 'group') {
-    throw new ApiError(400, 'Participants can only be modified for group conversations');
-  }
-
-  const isSuperAdmin = userRoles.some((r) => (r.name || r) === 'Super Admin');
-  const isAdmin = conv.admin?.toString() === userId.toString();
-
-  if (!isAdmin && !isSuperAdmin) {
-    throw new ApiError(403, 'Only group admin or Super Admin can modify group participants');
-  }
+  const target = idStr(targetUserId);
+  const isMember = conv.participants.some((p) => idStr(p) === target);
+  const actorName = await nameOf(user._id);
+  const targetName = await nameOf(target);
+  const before = [...conv.participants];
 
   if (action === 'add') {
-    const targetUser = await User.findById(targetUserId);
-    if (!targetUser) throw new ApiError(404, 'Target user not found');
-    
-    if (!conv.participants.some((p) => p.toString() === targetUserId.toString())) {
-      conv.participants.push(targetUserId);
-    }
-  } else if (action === 'remove') {
-    conv.participants = conv.participants.filter(
-      (p) => p.toString() !== targetUserId.toString()
-    );
+    if (isMember) throw new ApiError(409, 'This person is already in the group');
+    await assertActiveUsers([target]);
+    conv.participants.push(oid(target));
+    await conv.save();
+    await postSystemMessage(conv, user._id, `${actorName} added ${targetName}`);
+  } else {
+    if (!isMember) throw new ApiError(404, 'This person is not in the group');
+    if (target === idStr(user._id)) throw new ApiError(400, 'Use "Leave group" to leave');
+    if (target === idStr(conv.admin)) throw new ApiError(400, 'The group admin cannot be removed');
+    conv.participants = conv.participants.filter((p) => idStr(p) !== target);
+    await conv.save();
+    await postSystemMessage(conv, user._id, `${actorName} removed ${targetName}`);
+    emitToUser(target, 'chat:conversation_removed', { conversationId: conv._id });
   }
+  emitToParticipants(action === 'add' ? conv.participants : before, 'chat:conversation_changed', {
+    conversationId: conv._id
+  });
+  return loadFormattedConversation(conv._id, user._id);
+};
 
+export const leaveConversation = async (user, conversationId) => {
+  const conv = await requireParticipant(conversationId, user._id);
+  if (conv.type !== 'group') throw new ApiError(400, 'You can only leave group chats');
+  const me = idStr(user._id);
+  conv.participants = conv.participants.filter((p) => idStr(p) !== me);
+  // Hand the admin role to the longest-standing remaining member
+  if (idStr(conv.admin) === me) conv.admin = conv.participants[0] || null;
   await conv.save();
-
-  const populated = await Conversation.findById(conv._id)
-    .populate({
-      path: 'participants',
-      select: 'email employeeId',
-      populate: {
-        path: 'employeeId',
-        select: 'name avatar departmentId'
-      }
-    })
-    .lean();
-
-  const formatted = await formatConversation(populated, userId);
-
-  // Emit real-time member update event to the room
-  emitToConversation(conversationId, 'chat:member_updated', {
-    conversationId,
-    action,
-    targetUserId,
-    participants: formatted.participants
-  });
-
-  return formatted;
+  if (conv.participants.length) {
+    await postSystemMessage(conv, user._id, `${await nameOf(user._id)} left the group`);
+    emitToParticipants(conv.participants, 'chat:conversation_changed', { conversationId: conv._id });
+  }
+  emitToUser(me, 'chat:conversation_removed', { conversationId: conv._id });
+  return { conversationId: conv._id, left: true };
 };
 
-/**
- * Archive or lock a conversation into read-only mode (Super Admin only)
- * @param {string|mongoose.Types.ObjectId} conversationId
- * @param {string|mongoose.Types.ObjectId} adminUserId
- * @returns {Promise<Object>}
- */
-export const archiveConversation = async (conversationId, adminUserId) => {
+/** Route is gated by chat.archive; archived chats are read-only for everyone. */
+export const setArchived = async (user, conversationId, archived = true) => {
   const conv = await Conversation.findById(conversationId);
-  if (!conv) {
-    throw new ApiError(404, 'Conversation not found');
-  }
-
-  conv.isArchived = true;
-  conv.archivedAt = new Date();
-  conv.archivedBy = adminUserId;
+  if (!conv) throw new ApiError(404, 'Conversation not found');
+  conv.isArchived = archived;
+  conv.archivedAt = archived ? new Date() : null;
+  conv.archivedBy = archived ? user._id : null;
   await conv.save();
-
-  const formatted = await formatConversation(conv.toObject(), adminUserId);
-
-  // Broadcast archival event to all participants
-  emitToConversation(conversationId, 'chat:conversation_archived', {
-    conversationId,
-    archivedAt: conv.archivedAt,
-    archivedBy: adminUserId
-  });
-
-  return formatted;
+  emitToParticipants(conv.participants, 'chat:conversation_changed', { conversationId: conv._id });
+  return loadFormattedConversation(conv._id, user._id);
 };
 
+// ─── Messages ──────────────────────────────────────────────────────────────
+
 /**
- * Retrieve paginated message stream for a conversation
- * @param {string|mongoose.Types.ObjectId} conversationId
- * @param {string|mongoose.Types.ObjectId} userId
- * @param {Array} userRoles
- * @param {Object} query - { page, limit }
- * @returns {Promise<Object>}
+ * Newest-first window, returned oldest-first. `before` (ISO date) loads older history;
+ * a cursor rather than page numbers so new messages arriving don't shift the window.
  */
-export const getMessages = async (conversationId, userId, userRoles = [], { page = 1, limit = 30 }) => {
-  const conv = await Conversation.findById(conversationId).lean();
-  if (!conv) {
-    throw new ApiError(404, 'Conversation not found');
+export const getMessages = async (user, conversationId, { before, limit = 40 } = {}) => {
+  await requireParticipant(conversationId, user._id);
+  const numLimit = Math.min(Math.max(parseInt(limit, 10) || 40, 1), 100);
+  const filter = { conversationId: oid(conversationId) };
+  if (before) {
+    const d = new Date(before);
+    if (Number.isNaN(d.getTime())) throw new ApiError(400, 'Invalid "before" cursor');
+    filter.createdAt = { $lt: d };
   }
-
-  const isSuperAdmin = userRoles.some((r) => (r.name || r) === 'Super Admin');
-  const isParticipant = conv.participants.some((p) => p.toString() === userId.toString());
-
-  if (!isParticipant && !isSuperAdmin) {
-    throw new ApiError(403, 'You are not a participant in this conversation');
-  }
-
-  const numLimit = Math.min(Math.max(parseInt(limit, 10) || 30, 1), 100);
-  const numPage = Math.max(parseInt(page, 10) || 1, 1);
-  const skip = (numPage - 1) * numLimit;
-
-  const total = await Message.countDocuments({
-    conversationId,
-    isDeleted: false
-  });
-
-  const rawMessages = await Message.find({
-    conversationId,
-    isDeleted: false
-  })
-    .sort({ createdAt: -1 })
-    .skip(skip)
-    .limit(numLimit)
-    .populate({
-      path: 'senderId',
-      select: 'email employeeId',
-      populate: {
-        path: 'employeeId',
-        select: 'name avatar'
-      }
-    })
+  const rows = await Message.find(filter)
+    .sort({ createdAt: -1, _id: -1 })
+    .limit(numLimit + 1)
+    .populate(SENDER_POPULATE)
+    .populate(REPLY_POPULATE)
     .lean();
-
-  // Reverse so the client receives chronological stream
-  const messages = rawMessages.reverse().map((msg) => {
-    const sender = msg.senderId;
-    const emp = sender?.employeeId;
-    return {
-      _id: msg._id,
-      conversationId: msg.conversationId,
-      senderId: sender?._id || msg.senderId,
-      senderName: emp?.name || sender?.email?.split('@')[0] || 'Coworker',
-      senderAvatar: emp?.avatar || '',
-      content: msg.content,
-      messageType: msg.messageType,
-      attachments: msg.attachments || [],
-      readBy: msg.readBy || [],
-      isMine: sender?._id?.toString() === userId.toString(),
-      createdAt: msg.createdAt,
-      updatedAt: msg.updatedAt
-    };
-  });
-
-  return {
-    messages,
-    meta: {
-      page: numPage,
-      limit: numLimit,
-      total,
-      pages: Math.ceil(total / numLimit) || 1
-    }
-  };
+  const hasMore = rows.length > numLimit;
+  const messages = rows.slice(0, numLimit).reverse().map(formatMessage);
+  return { messages, meta: { limit: numLimit, hasMore, nextBefore: hasMore ? messages[0]?.createdAt : null } };
 };
 
-/**
- * Send a new message to a conversation
- * @param {string|mongoose.Types.ObjectId} conversationId
- * @param {string|mongoose.Types.ObjectId} senderId
- * @param {Object} data - { content, messageType, attachments }
- * @returns {Promise<Object>}
- */
-export const sendMessage = async (conversationId, senderId, { content, messageType = 'text', attachments = [] }) => {
-  const conv = await Conversation.findById(conversationId);
-  if (!conv) {
-    throw new ApiError(404, 'Conversation not found');
+const notifyOfflineRecipients = async (conv, senderId, senderName, preview) => {
+  const link = `/chat?c=${conv._id}`;
+  const offline = conv.participants.map(idStr).filter((p) => p !== idStr(senderId) && !isUserOnline(p));
+  if (!offline.length) return;
+  // One unread notification per chat is enough; don't stack one per message
+  const already = await Notification.find({ userId: { $in: offline }, module: 'chat', link, isRead: false })
+    .select('userId')
+    .lean();
+  const has = new Set(already.map((n) => idStr(n.userId)));
+  const targets = offline.filter((p) => !has.has(p));
+  if (!targets.length) return;
+  const title = conv.type === 'direct' ? `New message from ${senderName}` : `New messages in ${conv.name}`;
+  await notify(targets, {
+    module: 'chat',
+    priority: 'normal',
+    title,
+    body: preview.slice(0, 100),
+    link,
+    channels: ['inApp']
+  });
+};
+
+export const sendMessage = async (
+  user,
+  conversationId,
+  { content = '', messageType = 'text', attachments = [], replyTo = null, clientId = null }
+) => {
+  const conv = await requireParticipant(conversationId, user._id);
+  if (conv.isArchived) throw new ApiError(403, 'This conversation is archived and read-only');
+
+  if (replyTo) {
+    const parent = await Message.findOne({ _id: replyTo, conversationId: conv._id }).select('_id').lean();
+    if (!parent) throw new ApiError(400, 'The message you are replying to is not in this conversation');
   }
 
-  if (conv.isArchived) {
-    throw new ApiError(403, 'This conversation has been archived and is read-only');
-  }
-
-  const isParticipant = conv.participants.some((p) => p.toString() === senderId.toString());
-  if (!isParticipant) {
-    throw new ApiError(403, 'You are not a participant in this conversation');
+  // Retried send with the same clientId: return the stored message instead of duplicating it
+  if (clientId) {
+    const existing = await Message.findOne({ conversationId: conv._id, senderId: user._id, clientId }).select('_id').lean();
+    if (existing) return loadMessage(existing._id);
   }
 
   const now = new Date();
-
-  // Create message record
-  const newMsg = await Message.create({
-    conversationId,
-    senderId,
-    content: content || '',
-    messageType,
-    attachments: attachments || [],
-    readBy: [{ userId: senderId, readAt: now }]
+  const type = messageType === 'system' ? 'text' : messageType; // clients cannot forge system lines
+  const msg = await Message.create({
+    conversationId: conv._id,
+    senderId: user._id,
+    content,
+    messageType: type,
+    attachments,
+    replyTo: replyTo || null,
+    clientId,
+    readBy: [{ userId: user._id, readAt: now }]
   });
 
-  // Update conversation's last message metadata
-  conv.lastMessage = {
-    content: content || (attachments.length ? `Shared ${attachments.length} attachment(s)` : ''),
-    senderId,
-    sentAt: now,
-    messageType
-  };
-  conv.lastMessageAt = now;
-  await conv.save();
-
-  const populated = await Message.findById(newMsg._id)
-    .populate({
-      path: 'senderId',
-      select: 'email employeeId',
-      populate: {
-        path: 'employeeId',
-        select: 'name avatar'
-      }
-    })
-    .lean();
-
-  const sender = populated.senderId;
-  const emp = sender?.employeeId;
-  const formattedMessage = {
-    _id: populated._id,
-    conversationId: populated.conversationId,
-    senderId: sender?._id || populated.senderId,
-    senderName: emp?.name || sender?.email?.split('@')[0] || 'Coworker',
-    senderAvatar: emp?.avatar || '',
-    content: populated.content,
-    messageType: populated.messageType,
-    attachments: populated.attachments || [],
-    readBy: populated.readBy || [],
-    createdAt: populated.createdAt,
-    updatedAt: populated.updatedAt
-  };
-
-  // 1. Dispatch real-time message event to conversation room
-  emitToConversation(conversationId, 'chat:message', formattedMessage);
-
-  // 2. Dispatch unobtrusive notification to all other participants' personal rooms
-  const otherParticipants = conv.participants.filter(
-    (pId) => pId.toString() !== senderId.toString()
+  const preview = content || (attachments.length ? `Sent ${attachments.length === 1 ? 'an attachment' : `${attachments.length} attachments`}` : '');
+  await Conversation.updateOne(
+    { _id: conv._id },
+    { $set: { lastMessage: { content: preview, senderId: user._id, sentAt: msg.createdAt, messageType: type }, lastMessageAt: msg.createdAt } }
   );
 
-  otherParticipants.forEach((pId) => {
-    emitToUser(pId, 'chat:notification', {
-      conversationId,
-      message: formattedMessage
-    });
-  });
+  const formatted = await loadMessage(msg._id);
+  emitToParticipants(conv.participants, 'chat:message', formatted);
 
-  if (otherParticipants.length > 0) {
-    try {
-      await notify(otherParticipants, {
-        module: 'chat',
-        priority: 'normal',
-        title: `Chat from ${formattedMessage.senderName}`,
-        body: (content || 'Sent an attachment').slice(0, 100),
-        link: '/chat',
-        channels: ['inApp']
-      });
-    } catch (notifErr) {
-      console.warn(`[chat.service] Failed to persist in-app chat notification: ${notifErr.message}`);
-    }
-  }
-
-  return formattedMessage;
+  notifyOfflineRecipients(conv, user._id, formatted.senderName, preview).catch((err) =>
+    console.warn(`[chat.service] chat notification skipped: ${err.message}`)
+  );
+  return formatted;
 };
 
-/**
- * Mark all unread messages in a conversation as read by caller
- * @param {string|mongoose.Types.ObjectId} conversationId
- * @param {string|mongoose.Types.ObjectId} userId
- * @returns {Promise<Object>}
- */
-export const markConversationAsRead = async (conversationId, userId) => {
-  const conv = await Conversation.findById(conversationId).lean();
-  if (!conv) {
-    throw new ApiError(404, 'Conversation not found');
+const loadOwnMessage = async (user, messageId) => {
+  const msg = await Message.findById(messageId);
+  if (!msg) throw new ApiError(404, 'Message not found');
+  const conv = await requireParticipant(msg.conversationId, user._id);
+  if (conv.isArchived) throw new ApiError(403, 'This conversation is archived and read-only');
+  if (msg.isDeleted) throw new ApiError(410, 'This message was deleted');
+  if (msg.messageType === 'system') throw new ApiError(400, 'System messages cannot be changed');
+  return { msg, conv };
+};
+
+const refreshLastMessageIfLatest = async (conv, msg, content) => {
+  if (conv.lastMessage?.sentAt && new Date(conv.lastMessage.sentAt).getTime() === msg.createdAt.getTime()) {
+    await Conversation.updateOne({ _id: conv._id }, { $set: { 'lastMessage.content': content } });
   }
+};
 
+export const editMessage = async (user, messageId, { content }) => {
+  const { msg, conv } = await loadOwnMessage(user, messageId);
+  if (idStr(msg.senderId) !== idStr(user._id)) throw new ApiError(403, 'You can only edit your own messages');
+  if (!content && !msg.attachments.length) throw new ApiError(400, 'Message cannot be empty');
+  msg.content = content;
+  msg.editedAt = new Date();
+  await msg.save();
+  await refreshLastMessageIfLatest(conv, msg, content || 'Sent an attachment');
+  const formatted = await loadMessage(msg._id);
+  emitToParticipants(conv.participants, 'chat:message_updated', formatted);
+  return formatted;
+};
+
+export const deleteMessage = async (user, messageId) => {
+  const { msg, conv } = await loadOwnMessage(user, messageId);
+  if (idStr(msg.senderId) !== idStr(user._id) && !isModerator(user)) {
+    throw new ApiError(403, 'You can only delete your own messages');
+  }
+  msg.isDeleted = true;
+  msg.deletedAt = new Date();
+  msg.content = '';
+  msg.attachments = [];
+  msg.reactions = [];
+  await msg.save();
+  await refreshLastMessageIfLatest(conv, msg, 'Message deleted');
+  const formatted = await loadMessage(msg._id);
+  emitToParticipants(conv.participants, 'chat:message_updated', formatted);
+  return formatted;
+};
+
+export const toggleReaction = async (user, messageId, emoji) => {
+  const { msg, conv } = await loadOwnMessage(user, messageId);
+  const me = idStr(user._id);
+  const has = msg.reactions.some((r) => r.emoji === emoji && idStr(r.userId) === me);
+  if (has) {
+    msg.reactions = msg.reactions.filter((r) => !(r.emoji === emoji && idStr(r.userId) === me));
+  } else {
+    if (new Set(msg.reactions.map((r) => r.emoji)).size >= 20) throw new ApiError(400, 'Too many different reactions');
+    msg.reactions.push({ emoji, userId: user._id });
+  }
+  await msg.save();
+  const formatted = await loadMessage(msg._id);
+  emitToParticipants(conv.participants, 'chat:message_updated', formatted);
+  return formatted;
+};
+
+export const markConversationAsRead = async (user, conversationId) => {
+  const conv = await requireParticipant(conversationId, user._id);
   const now = new Date();
-
   const result = await Message.updateMany(
-    {
-      conversationId,
-      senderId: { $ne: userId },
-      isDeleted: false,
-      'readBy.userId': { $ne: userId }
-    },
-    {
-      $addToSet: {
-        readBy: {
-          userId,
-          readAt: now
-        }
-      }
-    }
+    { conversationId: conv._id, senderId: { $ne: user._id }, 'readBy.userId': { $ne: user._id } },
+    { $push: { readBy: { userId: user._id, readAt: now } } }
   );
-
-  // Broadcast read acknowledgment to the conversation room
-  emitToConversation(conversationId, 'chat:read', {
-    conversationId,
-    readByUserId: userId,
-    readAt: now
-  });
-
+  // Clear the bell entry for this chat as well, so the sidebar badge drops with it
+  const cleared = await Notification.updateMany(
+    { userId: user._id, module: 'chat', link: `/chat?c=${conv._id}`, isRead: false },
+    { $set: { isRead: true, readAt: now } }
+  );
+  if (result.modifiedCount > 0) {
+    emitToParticipants(conv.participants, 'chat:read', { conversationId: conv._id, userId: user._id, readAt: now });
+  }
+  if (cleared.modifiedCount > 0) emitToUser(idStr(user._id), 'notification:read', {});
   return { updatedCount: result.modifiedCount };
 };
 
-/**
- * Search past messages across all conversations user participates in
- * @param {string|mongoose.Types.ObjectId} userId
- * @param {string} query
- * @param {Object} options - { page, limit }
- * @returns {Promise<Object>}
- */
-export const searchMessages = async (userId, query, { page = 1, limit = 20 }) => {
-  const safeQuery = escapeRegex(query.trim());
-  if (!safeQuery) {
-    return { messages: [], meta: { page: 1, limit: 20, total: 0, pages: 1 } };
-  }
-
-  // 1. Get all conversations the user is a participant of
-  const userConversations = await Conversation.find({
-    participants: userId
-  })
-    .select('_id name type')
-    .lean();
-
-  const userConvIds = userConversations.map((c) => c._id);
-  const convMap = new Map(userConversations.map((c) => [c._id.toString(), c]));
-
+export const searchMessages = async (user, query, { page = 1, limit = 20, conversationId } = {}) => {
+  const safeQuery = escapeRegex(String(query || '').trim());
   const numLimit = Math.min(Math.max(parseInt(limit, 10) || 20, 1), 100);
   const numPage = Math.max(parseInt(page, 10) || 1, 1);
-  const skip = (numPage - 1) * numLimit;
+  if (!safeQuery) return { messages: [], meta: { page: 1, limit: numLimit, total: 0, pages: 1 } };
+
+  const convs = await Conversation.find({ participants: oid(user._id) }).populate(PARTICIPANT_POPULATE).lean();
+  const convMap = new Map(convs.map((c) => [idStr(c._id), formatConversation(c, user._id)]));
+  let ids = convs.map((c) => c._id);
+  if (conversationId) {
+    if (!convMap.has(idStr(conversationId))) throw new ApiError(403, 'You are not a participant in this conversation');
+    ids = [oid(conversationId)];
+  }
 
   const filter = {
-    conversationId: { $in: userConvIds },
+    conversationId: { $in: ids },
     content: { $regex: safeQuery, $options: 'i' },
-    isDeleted: false
+    isDeleted: false,
+    messageType: { $ne: 'system' }
   };
-
   const total = await Message.countDocuments(filter);
-
-  const rawMessages = await Message.find(filter)
+  const rows = await Message.find(filter)
     .sort({ createdAt: -1 })
-    .skip(skip)
+    .skip((numPage - 1) * numLimit)
     .limit(numLimit)
-    .populate({
-      path: 'senderId',
-      select: 'email employeeId',
-      populate: {
-        path: 'employeeId',
-        select: 'name avatar'
-      }
-    })
+    .populate(SENDER_POPULATE)
     .lean();
 
-  const messages = rawMessages.map((msg) => {
-    const sender = msg.senderId;
-    const emp = sender?.employeeId;
-    const conv = convMap.get(msg.conversationId.toString());
+  const messages = rows.map((m) => {
+    const conv = convMap.get(idStr(m.conversationId));
     return {
-      _id: msg._id,
-      conversationId: msg.conversationId,
-      conversationName: conv?.name || (conv?.type === 'direct' ? 'Direct Chat' : 'Channel'),
-      conversationType: conv?.type,
-      senderId: sender?._id || msg.senderId,
-      senderName: emp?.name || sender?.email?.split('@')[0] || 'Coworker',
-      senderAvatar: emp?.avatar || '',
-      content: msg.content,
-      attachments: msg.attachments || [],
-      createdAt: msg.createdAt
+      ...formatMessage(m),
+      conversationName: conv?.name || 'Chat',
+      conversationType: conv?.type
     };
   });
-
-  return {
-    messages,
-    meta: {
-      page: numPage,
-      limit: numLimit,
-      total,
-      pages: Math.ceil(total / numLimit) || 1
-    }
-  };
+  return { messages, meta: { page: numPage, limit: numLimit, total, pages: Math.ceil(total / numLimit) || 1 } };
 };

@@ -18,6 +18,7 @@ import jwt from 'jsonwebtoken';
 import { env } from '../config/env.js';
 import { Employee } from '../models/employee.model.js';
 import { Conversation } from '../models/conversation.model.js';
+import { User } from '../models/user.model.js';
 
 let ioInstance = null;
 // Active online users tracking map: userId -> Set of socket IDs
@@ -119,28 +120,29 @@ export const initSocketIO = (httpServer) => {
       }
     }
 
-    // Chat room join event with PBAC verification
-    socket.on('chat:join', async (conversationId) => {
-      if (!conversationId || typeof conversationId !== 'string') return;
+    // Chat room join: participants only (the room carries typing events; messages go to user rooms)
+    socket.on('chat:join', async (conversationId, ack) => {
+      const reply = typeof ack === 'function' ? ack : () => {};
+      if (!conversationId || typeof conversationId !== 'string' || !/^[0-9a-fA-F]{24}$/.test(conversationId)) {
+        return reply({ ok: false });
+      }
       try {
-        const isSuperAdmin = socket.data.user?.roles?.some(
-          (r) => (r.name || r) === 'Super Admin'
-        );
         const conv = await Conversation.findById(conversationId).select('participants').lean();
-        if (!conv) return;
-
-        const isMember = conv.participants?.some(
+        const isMember = conv?.participants?.some(
           (p) => p.toString() === String(socket.data.user.userId)
         );
-
-        if (isMember || isSuperAdmin) {
-          socket.join(`conversation:${conversationId}`);
-        } else {
-          console.warn(`[Socket.io] Blocked unauthorized join to conversation:${conversationId} by user ${socket.data.user.userId}`);
-        }
+        if (!isMember) return reply({ ok: false });
+        socket.join(`conversation:${conversationId}`);
+        reply({ ok: true });
       } catch (err) {
         console.warn(`[Socket.io] chat:join validation error: ${err.message}`);
+        reply({ ok: false });
       }
+    });
+
+    // Presence snapshot so a freshly opened chat shows who is online right now
+    socket.on('chat:presence_request', (ack) => {
+      if (typeof ack === 'function') ack(getOnlineUserIds());
     });
 
     // Chat room leave event
@@ -194,12 +196,15 @@ export const initSocketIO = (httpServer) => {
           userSockets.delete(socket.id);
           if (userSockets.size === 0) {
             activeUserSockets.delete(userKey);
-            // Broadcast offline status with timestamp
+            const lastSeen = new Date();
             ioInstance?.emit('chat:presence', {
               userId: userKey,
               status: 'offline',
-              lastSeen: new Date()
+              lastSeen
             });
+            User.updateOne({ _id: userKey }, { $set: { lastSeenAt: lastSeen } }).catch((err) =>
+              console.warn(`[Socket.io] lastSeenAt update failed: ${err.message}`)
+            );
           }
         }
       }

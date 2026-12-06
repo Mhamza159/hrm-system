@@ -1,168 +1,201 @@
 /**
  * @file ChatPage.jsx
- * @description Primary workspace page for Module M24: Internal Chat.
- * Responsive split view with conversations pane, active message stream, and modals.
+ * @description Internal Chat (M24) workspace: conversations rail, message stream and a sliding
+ * details / profile / search panel. The open conversation lives in the URL (`/chat?c=<id>`), so
+ * deep links work and the address follows the selection.
  */
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSelector } from 'react-redux';
-import { MessageSquare, Loader2, Plus, Users } from 'lucide-react';
-import {
-  useGetConversationsQuery,
-  useSyncDepartmentChannelMutation
-} from '../chatApi.js';
-import { useChatSocket } from '../hooks/useChatSocket.js';
+import { useSearchParams } from 'react-router-dom';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { toast } from 'sonner';
+import { MessageSquare, MessageSquarePlus } from 'lucide-react';
+import { useGetConversationsQuery } from '../chatApi.js';
+import { seedPresence, useChatRealtime } from '../hooks/useChatRealtime.js';
+import { springs } from '../components/chatParts.jsx';
+import { usePermission } from '../../../hooks/usePermission.js';
 import { ConversationList } from '../components/ConversationList.jsx';
 import { ChatArea } from '../components/ChatArea.jsx';
 import { NewChatModal } from '../components/NewChatModal.jsx';
 import { NewGroupModal } from '../components/NewGroupModal.jsx';
-import { GroupInfoDrawer } from '../components/GroupInfoDrawer.jsx';
-import { toast } from 'sonner';
+import { DetailsPanel } from '../components/DetailsPanel.jsx';
+import { SearchPanel } from '../components/SearchPanel.jsx';
+
+const EMPTY = [];
+const isDesktop = () => window.matchMedia('(min-width: 768px)').matches;
+const isWide = () => window.matchMedia('(min-width: 1024px)').matches;
 
 export const ChatPage = () => {
-  const user = useSelector((state) => state.auth?.user);
-  const currentUserId = user?._id || user?.id;
-  const userRoles = user?.roles || [];
+  const user = useSelector((s) => s.auth?.user);
+  const me = useMemo(
+    () => ({ id: String(user?._id || user?.id || ''), name: user?.name || user?.email || 'You', avatar: user?.avatar || '' }),
+    [user?._id, user?.id, user?.name, user?.email, user?.avatar]
+  );
+  const { can } = usePermission();
+  const canCreateGroup = can('chat.create_group');
+  const canModerate = can('chat.archive');
+  const reduce = useReducedMotion();
 
-  const [activeConversationId, setActiveConversationId] = useState(null);
-  const [isNewChatOpen, setIsNewChatOpen] = useState(false);
-  const [isNewGroupOpen, setIsNewGroupOpen] = useState(false);
-  const [isInfoDrawerOpen, setIsInfoDrawerOpen] = useState(false);
+  const [params, setParams] = useSearchParams();
+  const activeId = params.get('c');
+  const select = useCallback(
+    (id) =>
+      setParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (id) next.set('c', id);
+          else next.delete('c');
+          return next;
+        },
+        { replace: true }
+      ),
+    [setParams]
+  );
 
-  const { data: convData, isLoading: isLoadingConversations } = useGetConversationsQuery();
-  const [syncDepartmentChannel, { isLoading: isSyncingDept }] = useSyncDepartmentChannelMutation();
+  const [panel, setPanel] = useState(null); // null | 'details' | 'search' | { profileUserId }
+  const [modal, setModal] = useState(null); // null | 'chat' | 'group'
+  const [jump, setJump] = useState(null); // { conversationId, messageId }
 
-  const conversations = useMemo(() => convData?.data || [], [convData?.data]);
+  const { data, isLoading } = useGetConversationsQuery();
+  const conversations = data?.data || EMPTY;
+  const activeConversation = conversations.find((c) => c._id === activeId) || null;
 
-  // Active conversation object
-  const activeConversation = conversations.find((c) => c._id === activeConversationId) || null;
+  useChatRealtime(activeId, {
+    onRemoved: () => {
+      toast.message("You're no longer in that conversation");
+      setPanel(null);
+      select(null);
+    }
+  });
 
-  // Real-time socket event hub
-  const { emitTyping, isUserOnline, hasTypingUsers } = useChatSocket(activeConversationId);
-
-  // Auto-select first conversation on desktop load if none selected
   useEffect(() => {
-    if (!activeConversationId && conversations.length > 0 && window.innerWidth >= 768) {
-      setActiveConversationId(conversations[0]._id);
-    }
-  }, [conversations, activeConversationId]);
+    if (conversations.length) seedPresence(conversations.flatMap((c) => c.participants || []));
+  }, [conversations]);
 
-  const handleSyncDepartment = async () => {
-    try {
-      const res = await syncDepartmentChannel().unwrap();
-      if (res?.data) {
-        toast.success(`Department channel "${res.data.name}" synchronized`);
-        setActiveConversationId(res.data._id);
-      } else {
-        toast.info('No department assignment linked to this account.');
-      }
-    } catch (err) {
-      toast.error(err?.data?.message || 'Department channel sync failed');
-    }
+  // Desktop opens the most recent conversation; mobile starts on the list
+  useEffect(() => {
+    if (!activeId && conversations.length && isDesktop()) select(conversations[0]._id);
+  }, [activeId, conversations, select]);
+
+  const togglePanel = useCallback(
+    (kind) => setPanel((p) => (p === kind || (kind === 'details' && p && typeof p === 'object') ? null : kind)),
+    []
+  );
+  const openProfile = useCallback((userId) => setPanel({ profileUserId: userId }), []);
+  const closePanel = useCallback(() => setPanel(null), []);
+  const back = useCallback(() => {
+    setPanel(null);
+    select(null);
+  }, [select]);
+
+  const openConversation = (id) => {
+    select(id);
+    setModal(null);
+    if (!isWide()) setPanel(null);
+  };
+  const onJump = (conversationId, messageId) => {
+    select(conversationId);
+    setJump({ conversationId, messageId });
+    if (!isWide()) setPanel(null);
   };
 
-  if (isLoadingConversations) {
-    return (
-      <div className="h-[calc(100vh-4rem)] flex items-center justify-center bg-white dark:bg-[#061A14]">
-        <div className="flex flex-col items-center gap-3 text-slate-500 dark:text-[#7E9E8F]">
-          <div className="w-12 h-12 rounded-2xl bg-[#00C471]/15 text-[#00C471] border border-[#00C471]/30 flex items-center justify-center">
-            <Loader2 className="w-6 h-6 animate-spin" />
-          </div>
-          <p className="text-xs sm:text-sm font-medium">Connecting to enterprise chat channels...</p>
-        </div>
-      </div>
-    );
-  }
+  const showPanel = panel === 'search' || (panel && activeConversation);
+  const profileUserId = panel && typeof panel === 'object' ? panel.profileUserId : null;
 
   return (
-    <div className="h-[calc(100vh-4rem)] flex bg-white dark:bg-[#061A14] overflow-hidden border border-slate-200 dark:border-[#1A3125] rounded-2xl shadow-xl">
-      {/* 1. Conversations List Sidebar (Hidden on mobile if conversation is selected) */}
-      <div className={`h-full ${activeConversationId ? 'hidden md:flex' : 'flex w-full md:w-auto'}`}>
+    <div className="relative flex h-[calc(100vh-4rem)] overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-[#1A3125] dark:bg-[#0A110D]">
+      <aside className={`h-full w-full shrink-0 border-r border-slate-200 md:w-[320px] dark:border-[#1A3125] ${activeId ? 'hidden md:flex' : 'flex'}`}>
         <ConversationList
           conversations={conversations}
-          activeConversationId={activeConversationId}
-          onSelectConversation={(id) => setActiveConversationId(id)}
-          onOpenNewChat={() => setIsNewChatOpen(true)}
-          onOpenNewGroup={() => setIsNewGroupOpen(true)}
-          onSyncDepartment={handleSyncDepartment}
-          isSyncing={isSyncingDept}
-          isUserOnline={isUserOnline}
+          isLoading={isLoading}
+          activeId={activeId}
+          me={me.id}
+          canCreateGroup={canCreateGroup}
+          onSelect={select}
+          onNewChat={() => setModal('chat')}
+          onNewGroup={() => setModal('group')}
         />
-      </div>
+      </aside>
 
-      {/* 2. Active Chat Feed Workspace */}
-      <div className={`flex-1 h-full ${!activeConversationId ? 'hidden md:flex' : 'flex'} bg-slate-50 dark:bg-[#0A110D]`}>
+      <main className={`h-full min-w-0 flex-1 ${activeId ? 'flex' : 'hidden md:flex'}`}>
         {activeConversation ? (
           <ChatArea
+            key={activeConversation._id}
             conversation={activeConversation}
-            currentUserId={currentUserId}
-            onBack={() => setActiveConversationId(null)}
-            onOpenInfo={() => setIsInfoDrawerOpen(true)}
-            onTyping={emitTyping}
-            hasTypingUsers={hasTypingUsers}
-            isUserOnline={isUserOnline}
+            me={me}
+            canModerate={canModerate}
+            panel={panel}
+            onBack={back}
+            onTogglePanel={togglePanel}
+            onOpenProfile={openProfile}
+            jumpTo={jump?.conversationId === activeConversation._id ? jump : null}
           />
         ) : (
-          <div className="flex-1 flex flex-col items-center justify-center p-8 text-center bg-slate-50 dark:bg-[#0A110D]">
-            <div className="w-16 h-16 rounded-2xl bg-[#00C471]/15 text-[#00C471] border border-[#00C471]/30 flex items-center justify-center mb-4 shadow-sm">
-              <MessageSquare className="w-8 h-8" />
-            </div>
-            <div className="flex items-center gap-2 mb-1">
-              <h3 className="font-bold text-lg text-slate-900 dark:text-[#F8FAFC]">
-                Enterprise Team Messaging
-              </h3>
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase bg-[#00C471]/15 text-[#00C471] border border-[#00C471]/30">
-                Encrypted
-              </span>
-            </div>
-            <p className="text-xs sm:text-sm max-w-md mb-6 text-slate-500 dark:text-[#7E9E8F] leading-relaxed">
-              Select a coworker or group channel from the left sidebar to resume messaging, or initiate a new secure chat with any colleague.
+          <div className="m-auto flex max-w-xs flex-col items-center gap-3 p-8 text-center">
+            <span className="grid h-14 w-14 place-items-center rounded-2xl bg-[#00C471]/10 text-[#049856] dark:text-[#3DDC97]">
+              <MessageSquare className="h-7 w-7" />
+            </span>
+            <p className="text-base font-semibold text-slate-900 dark:text-[#F8FAFC]">
+              {activeId && !isLoading ? 'Conversation not found' : 'Your messages'}
             </p>
-            <div className="flex flex-wrap items-center justify-center gap-3">
-              <button
-                type="button"
-                onClick={() => setIsNewChatOpen(true)}
-                className="px-4 py-2.5 rounded-xl bg-[#00C471] hover:bg-[#00B064] text-white text-xs font-semibold transition-all flex items-center gap-2 shadow-sm"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Start Direct Chat</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setIsNewGroupOpen(true)}
-                className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#111D17] text-slate-700 dark:text-[#CBD5E1] hover:bg-slate-100 dark:hover:bg-[#1A3125] text-xs font-semibold transition-all flex items-center gap-2"
-              >
-                <Users className="w-4 h-4 text-[#00C471]" />
-                <span>Create Group</span>
-              </button>
-            </div>
+            <p className="text-sm text-slate-500 dark:text-[#7E9E8F]">
+              {activeId && !isLoading
+                ? "It may have been removed, or you're no longer a member."
+                : 'Pick a conversation on the left, or start a new one.'}
+            </p>
+            <button
+              type="button"
+              onClick={() => setModal('chat')}
+              className="mt-1 inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#00C471] px-4 text-xs font-semibold text-white hover:bg-[#049856] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00C471]/50"
+            >
+              <MessageSquarePlus className="h-4 w-4" /> New chat
+            </button>
           </div>
         )}
-      </div>
+      </main>
 
-      {/* 3. Modals & Drawers */}
-      <NewChatModal
-        isOpen={isNewChatOpen}
-        onClose={() => setIsNewChatOpen(false)}
-        onConversationSelected={(id) => setActiveConversationId(id)}
-        currentUserId={currentUserId}
-      />
+      <AnimatePresence initial={false}>
+        {showPanel && (
+          <motion.div
+            key="scrim"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.15 }}
+            onClick={closePanel}
+            className="absolute inset-0 z-30 bg-slate-950/30 lg:hidden"
+            aria-hidden="true"
+          />
+        )}
+        {showPanel && (
+          <motion.aside
+            key="panel"
+            initial={reduce ? { opacity: 0 } : { x: '100%' }}
+            animate={reduce ? { opacity: 1 } : { x: 0 }}
+            exit={reduce ? { opacity: 0 } : { x: '100%' }}
+            transition={reduce ? { duration: 0.15 } : springs.panel}
+            aria-label={panel === 'search' ? 'Search messages' : 'Details'}
+            className="absolute inset-y-0 right-0 z-40 flex h-full w-full max-w-[340px] flex-col border-l border-slate-200 bg-white lg:static lg:z-auto lg:w-[340px] lg:shrink-0 dark:border-[#1A3125] dark:bg-[#111D17]"
+          >
+            {panel === 'search' ? (
+              <SearchPanel conversationId={activeId || undefined} onClose={closePanel} onJump={onJump} />
+            ) : (
+              <DetailsPanel
+                conversation={activeConversation}
+                profileUserId={profileUserId}
+                onClose={closePanel}
+                onOpenProfile={openProfile}
+                onOpenConversation={openConversation}
+                onLeft={back}
+              />
+            )}
+          </motion.aside>
+        )}
+      </AnimatePresence>
 
-      <NewGroupModal
-        isOpen={isNewGroupOpen}
-        onClose={() => setIsNewGroupOpen(false)}
-        onConversationSelected={(id) => setActiveConversationId(id)}
-        currentUserId={currentUserId}
-      />
-
-      <GroupInfoDrawer
-        isOpen={isInfoDrawerOpen}
-        onClose={() => setIsInfoDrawerOpen(false)}
-        conversation={activeConversation}
-        currentUserId={currentUserId}
-        userRoles={userRoles}
-        isUserOnline={isUserOnline}
-      />
+      <NewChatModal isOpen={modal === 'chat'} onClose={() => setModal(null)} onSelect={openConversation} />
+      <NewGroupModal isOpen={modal === 'group'} onClose={() => setModal(null)} onSelect={openConversation} />
     </div>
   );
 };
