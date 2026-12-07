@@ -10,7 +10,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { BackButton } from '../../../components/common/BackButton.jsx';
 import { motion } from 'motion/react';
-import { AlertCircle, Ban, CalendarDays, CheckCircle2, CircleDot, GanttChart, Kanban, ListChecks, Plus, ShieldCheck, Table, Trash2, Upload } from 'lucide-react';
+import { AlertCircle, Ban, CalendarDays, CheckCircle2, CircleDot, Command, GanttChart, Kanban, ListChecks, Plus, ShieldCheck, Table, Trash2, Upload } from 'lucide-react';
 import { toast } from 'sonner';
 import { useGetTasksQuery, useDeleteTaskMutation, useUpdateTaskMutation } from '../tasksApi.js';
 import { useGetProjectsQuery } from '../projectsApi.js';
@@ -219,37 +219,45 @@ export const TasksPage = () => {
         ))}
       </StaggerList>
 
-      <div className="flex flex-col gap-3 2xl:flex-row 2xl:items-center">
-        <div role="tablist" aria-label="View" className="inline-flex shrink-0 self-start rounded-lg border border-slate-200 bg-slate-50 p-0.5 dark:border-[#1A3125] dark:bg-[#0A110D]">
-          {VIEWS.map((v) => {
-            const on = view === v.value;
-            const Icon = v.icon;
-            return (
-              <button
-                key={v.value}
-                type="button"
-                role="tab"
-                aria-selected={on}
-                onClick={() => setView(v.value)}
-                className={`relative inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors cursor-pointer ${on ? 'text-slate-900 dark:text-white' : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'}`}
-              >
-                {on && <motion.span layoutId="tasks-view-pill" transition={springs.snappy} className="absolute inset-0 rounded-md bg-white shadow-sm dark:bg-[#1A3125]" />}
-                <Icon className="relative h-3.5 w-3.5" aria-hidden="true" />
-                <span className="relative">{v.label}</span>
-              </button>
-            );
-          })}
+      {/* Row 1: view switcher + global search. Row 2: filters get the full width so they don't wrap awkwardly */}
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div role="tablist" aria-label="View" className="inline-flex shrink-0 rounded-lg border border-slate-200 bg-slate-50 p-0.5 dark:border-[#1A3125] dark:bg-[#0A110D]">
+            {VIEWS.map((v) => {
+              const on = view === v.value;
+              const Icon = v.icon;
+              return (
+                <button
+                  key={v.value}
+                  type="button"
+                  role="tab"
+                  aria-selected={on}
+                  onClick={() => setView(v.value)}
+                  className={`relative inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00C471]/50 ${on ? 'text-white' : 'text-slate-600 hover:text-[#049856] dark:text-slate-300 dark:hover:text-emerald-300'}`}
+                >
+                  {on && <motion.span layoutId="tasks-view-pill" transition={springs.snappy} className="absolute inset-0 rounded-md bg-[#00C471] shadow-sm" />}
+                  <Icon className="relative h-3.5 w-3.5" aria-hidden="true" />
+                  <span className="relative">{v.label}</span>
+                </button>
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            onClick={() => setSearchOpen(true)}
+            title="Search everything"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-[#1A3125] dark:bg-[#111D17] dark:text-slate-200 dark:hover:bg-[#13221B] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00C471]/40"
+          >
+            <Command className="h-3.5 w-3.5 text-[#00C471]" aria-hidden="true" /> Search all
+          </button>
         </div>
-        <div className="min-w-0 flex-1">
-          <TaskFilterToolbar
-            filters={filters}
-            onChange={setFilters}
-            projects={projects}
-            showMine={Boolean(access.employeeId)}
-            showReview={reviewable || filters.review}
-            onOpenGlobalSearch={() => setSearchOpen(true)}
-          />
-        </div>
+        <TaskFilterToolbar
+          filters={filters}
+          onChange={setFilters}
+          projects={projects}
+          showMine={Boolean(access.employeeId)}
+          showReview={reviewable || filters.review}
+        />
       </div>
 
       {total > allTasks.length && (

@@ -5,7 +5,7 @@
  */
 
 import React from 'react';
-import { AlertCircle, Command, RotateCcw, Search, ShieldCheck, User, X } from 'lucide-react';
+import { AlertCircle, RotateCcw, Search, ShieldCheck, User, X } from 'lucide-react';
 import { TASK_PRIORITY, TASK_STATUS } from './projectParts.jsx';
 import { Select } from '../../../components/common/Select.jsx';
 
@@ -15,26 +15,28 @@ const selectCls =
   'h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#00C471]/30 focus:border-[#00C471] dark:border-[#1A3125] dark:bg-[#0A110D] dark:text-slate-200 cursor-pointer';
 
 function Toggle({ on, onClick, icon: Icon, children, tone = 'emerald' }) {
+  // Pressed = solid fill (same as other filter chips in the app); unpressed matches the selects beside it
   const onCls =
     tone === 'rose'
-      ? 'border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-300'
-      : 'border-[#00C471] bg-emerald-50 text-emerald-700 dark:bg-[#00C471]/10 dark:text-emerald-300';
+      ? 'border-rose-600 bg-rose-600 text-white hover:bg-rose-700 shadow-sm'
+      : 'border-[#00C471] bg-[#00C471] text-white hover:bg-[#049856] shadow-sm';
+  const iconCls = on ? '' : tone === 'rose' ? 'text-rose-500' : 'text-slate-400';
   return (
     <button
       type="button"
       aria-pressed={on}
       onClick={onClick}
-      className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors cursor-pointer ${
-        on ? onCls : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-[#1A3125] dark:bg-[#0A110D] dark:text-slate-300 dark:hover:bg-[#13221B]'
+      className={`inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00C471]/40 ${
+        on ? onCls : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-[#1A3125] dark:bg-[#0A110D] dark:text-slate-200 dark:hover:bg-[#13221B]'
       }`}
     >
-      <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+      <Icon className={`h-3.5 w-3.5 ${iconCls}`} aria-hidden="true" />
       {children}
     </button>
   );
 }
 
-export const TaskFilterToolbar = ({ filters, onChange, onOpenGlobalSearch, projects = [], showMine = false, showReview = false }) => {
+export const TaskFilterToolbar = ({ filters, onChange, projects = [], showMine = false, showReview = false }) => {
   const f = { ...EMPTY_TASK_FILTERS, ...filters };
   const set = (key, value) => onChange({ ...f, [key]: value });
   const active = Object.keys(EMPTY_TASK_FILTERS).some((k) => f[k] !== EMPTY_TASK_FILTERS[k]);
@@ -102,14 +104,8 @@ export const TaskFilterToolbar = ({ filters, onChange, onOpenGlobalSearch, proje
       </Toggle>
 
       {active && (
-        <button type="button" onClick={() => onChange({ ...EMPTY_TASK_FILTERS })} className="inline-flex h-9 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-100 cursor-pointer">
+        <button type="button" onClick={() => onChange({ ...EMPTY_TASK_FILTERS })} className="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-100 cursor-pointer">
           <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" /> Reset
-        </button>
-      )}
-
-      {onOpenGlobalSearch && (
-        <button type="button" onClick={onOpenGlobalSearch} title="Search everything (Ctrl+K)" className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-600 hover:bg-slate-50 dark:border-[#1A3125] dark:bg-[#0A110D] dark:text-slate-300 dark:hover:bg-[#13221B] cursor-pointer">
-          <Command className="h-3.5 w-3.5" aria-hidden="true" /> Search all
         </button>
       )}
     </div>
