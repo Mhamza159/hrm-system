@@ -260,3 +260,27 @@ export const jobHistorySchema = z.object({
     remarks: z.string().trim().optional().nullable()
   })
 });
+
+// ─── ID card renewal ──────────────────────────────────────────────────────
+export const idCardParamSchema = z.object({
+  params: z.object({ id: objectIdSchema })
+});
+
+export const renewIdCardsSchema = z.object({
+  body: z.object({
+    employeeIds: z.array(objectIdSchema).min(1, 'Select at least one employee').max(200, 'Renew at most 200 cards at a time')
+  })
+});
+
+export const idCardRenewalsQuerySchema = z.object({
+  query: z.object({
+    tab: z.enum(['expired', 'expiring', 'requested']).optional(),
+    page: z.coerce.number().int().min(1).optional(),
+    limit: z.coerce.number().int().min(1).max(100).optional(),
+    search: z.string().max(60).optional()
+  })
+});
+
+export const verifyIdCardSchema = z.object({
+  params: z.object({ token: z.string().regex(/^[0-9a-f]{48}$/, 'Invalid verification code') })
+});

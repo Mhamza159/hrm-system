@@ -11,6 +11,7 @@ import { asyncHandler } from '../../utils/asyncHandler.js';
 import { apiResponse } from '../../utils/apiResponse.js';
 import { ApiError } from '../../utils/ApiError.js';
 import * as employeeService from './employee.service.js';
+import * as idCardService from './idCard.service.js';
 import { Employee } from '../../models/employee.model.js';
 import { checkProbationExpiry } from '../../jobs/probation.job.js';
 import { uploadBufferToCloudinary, isCloudinaryConfigured } from '../../config/cloudinary.js';
@@ -367,3 +368,64 @@ export const getMyIdCard = asyncHandler(async (req, res) => {
     .json(apiResponse(200, result, 'Your official ID card retrieved successfully'));
 });
 
+
+// ─── ID card renewal (HR renews; employees request) ───────────────────────
+
+const ownEmployeeId = async (user) => {
+  const direct = user.employeeId?._id || user.employeeId || user.employee;
+  if (direct) return direct;
+  const emp = await Employee.findOne({ userId: user._id, isDeleted: false }).select('_id');
+  if (!emp) throw new ApiError(404, 'No employee record linked to current user account');
+  return emp._id;
+};
+
+// Renewing changes a legal credential for anyone in the company, so it needs company-wide employee.edit
+const assertCompanyWide = (req) => {
+  if (req.permissionScope !== 'all') {
+    throw new ApiError(403, 'Only HR with company-wide employee access can renew ID cards');
+  }
+};
+
+export const getIdCardHistory = asyncHandler(async (req, res) => {
+  const history = await employeeService.getEmployeeIdCardHistory(req.params.id, req.user, req.permissionScope);
+  return res.status(200).json(apiResponse(200, history, 'ID card history retrieved'));
+});
+
+export const renewIdCard = asyncHandler(async (req, res) => {
+  assertCompanyWide(req);
+  const card = await idCardService.renewCard(req.params.id, req.user);
+  return res.status(200).json(apiResponse(200, card, `ID card renewed: ${card.cardNumber}`));
+});
+
+export const renewIdCards = asyncHandler(async (req, res) => {
+  assertCompanyWide(req);
+  const result = await idCardService.renewMany(req.body.employeeIds, req.user);
+  return res
+    .status(200)
+    .json(apiResponse(200, result, `${result.renewed.length} ID card(s) renewed${result.skipped.length ? `, ${result.skipped.length} skipped` : ''}`));
+});
+
+export const listIdCardRenewals = asyncHandler(async (req, res) => {
+  assertCompanyWide(req);
+  const { cards, pagination } = await idCardService.listRenewals(req.query);
+  return res.status(200).json(apiResponse(200, cards, 'ID card renewals retrieved', pagination));
+});
+
+export const requestMyIdCardRenewal = asyncHandler(async (req, res) => {
+  const employeeId = await ownEmployeeId(req.user);
+  const { card, alreadyRequested } = await idCardService.requestRenewal(employeeId, req.user);
+  return res
+    .status(200)
+    .json(
+      apiResponse(
+        200,
+        { renewalRequestedAt: card.renewalRequestedAt, alreadyRequested },
+        alreadyRequested ? 'Renewal was already requested' : 'Renewal requested. HR has been notified.'
+      )
+    );
+});
+
+export const verifyIdCard = asyncHandler(async (req, res) => {
+  const result = await idCardService.verifyByToken(req.params.token);
+  return res.status(200).json(apiResponse(200, result, 'ID card verification'));
+});

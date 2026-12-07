@@ -14,6 +14,7 @@ import {
   Shield,
   Layers
 } from 'lucide-react';
+import { Select } from '../../../components/common/Select.jsx';
 
 export function IdCardConfigEditor({
   config = {},
@@ -219,7 +220,7 @@ export function IdCardConfigEditor({
           <label className="block text-slate-700 dark:text-slate-300 font-semibold text-[11px]">
             Card Validity (Years)
           </label>
-          <select
+          <Select
             value={cardValidityYears}
             disabled={disabled}
             onChange={(e) => handleChange('cardValidityYears', Number(e.target.value))}
@@ -229,7 +230,10 @@ export function IdCardConfigEditor({
             <option value={2}>2 Years from Issue</option>
             <option value={3}>3 Years from Issue</option>
             <option value={5}>5 Years from Issue</option>
-          </select>
+          </Select>
+          <p className="text-[10px] text-slate-500 dark:text-slate-400">
+            Applies to newly issued and renewed cards. Existing cards keep their dates.
+          </p>
         </div>
 
         <div className="sm:col-span-2 space-y-1">

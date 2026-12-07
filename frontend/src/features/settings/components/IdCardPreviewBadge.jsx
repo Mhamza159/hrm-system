@@ -22,7 +22,9 @@ export function IdCardPreviewBadge({
   employee = {},
   company = {},
   config = {},
-  activeSide = 'front' // 'front' | 'back'
+  activeSide = 'front', // 'front' | 'back'
+  // Issued card only (absent in the settings preview): { qrDataUrl, validUntil, cardNumber, state }
+  card = null
 }) {
   const {
     layout = 'vertical',
@@ -107,6 +109,14 @@ export function IdCardPreviewBadge({
         boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.25), 0 8px 10px -6px rgba(0, 0, 0, 0.2)'
       }}
     >
+      {/* Expired / withdrawn cards are stamped so a print or screenshot can't pass as valid */}
+      {(card?.state === 'expired' || card?.state === 'revoked') && (
+        <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
+          <span className="-rotate-[24deg] rounded-lg border-4 border-rose-600 bg-white/85 px-4 py-1 text-2xl font-black uppercase tracking-widest text-rose-600">
+            {card.state === 'expired' ? 'Expired' : 'Not valid'}
+          </span>
+        </div>
+      )}
       {/* ============================================================ */}
       {/* FRONT SIDE VIEW */}
       {/* ============================================================ */}
@@ -262,7 +272,11 @@ export function IdCardPreviewBadge({
 
             {/* Smart QR Scanner Code Simulation */}
             <div className="w-8 h-8 rounded-lg bg-white p-0.5 shrink-0 flex items-center justify-center shadow-xs">
-              <QrCode className="w-full h-full text-slate-950" />
+              {card?.qrDataUrl ? (
+                <img src={card.qrDataUrl} alt="Scan to verify this ID card" className="w-full h-full" />
+              ) : (
+                <QrCode className="w-full h-full text-slate-950" />
+              )}
             </div>
           </div>
         </div>
@@ -317,7 +331,11 @@ export function IdCardPreviewBadge({
               {backDisclaimer}
             </p>
             <div className="flex items-center justify-between text-[8px] font-mono opacity-60 pt-0.5">
-              <span>VALIDITY: {cardValidityYears} YRS</span>
+              <span>
+                {card?.validUntil
+                  ? `VALID UNTIL: ${new Date(card.validUntil).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).toUpperCase()}`
+                  : `VALIDITY: ${cardValidityYears} YRS`}
+              </span>
               <span className="flex items-center gap-0.5">
                 <ShieldCheck className="w-2.5 h-2.5 text-emerald-400" /> SECURE ID
               </span>

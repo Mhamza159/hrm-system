@@ -252,6 +252,7 @@ export const employeesApi = baseApi.injectEndpoints({
       query: (id) => `/employees/${id}/id-card`,
       providesTags: (result, error, id) => [
         { type: 'Employee', id: `IDCARD_${id}` },
+        { type: 'Employee', id: 'IDCARDS' },
         { type: 'Settings', id: 'company' }
       ]
     }),
@@ -260,13 +261,50 @@ export const employeesApi = baseApi.injectEndpoints({
       query: () => '/employees/me/id-card',
       providesTags: [
         { type: 'Employee', id: 'MY_IDCARD' },
+        { type: 'Employee', id: 'IDCARDS' },
         { type: 'Settings', id: 'company' }
       ]
+    }),
+
+    // ID card renewal: HR renews (single / bulk), employees request; every card view refetches after
+    getIdCardHistory: builder.query({
+      query: (id) => `/employees/${id}/id-card/history`,
+      providesTags: [{ type: 'Employee', id: 'IDCARDS' }]
+    }),
+
+    getIdCardRenewals: builder.query({
+      query: (params = {}) => ({ url: '/employees/id-cards/renewals', params }),
+      providesTags: [{ type: 'Employee', id: 'IDCARDS' }]
+    }),
+
+    renewIdCard: builder.mutation({
+      query: (id) => ({ url: `/employees/${id}/id-card/renew`, method: 'POST' }),
+      invalidatesTags: [{ type: 'Employee', id: 'IDCARDS' }]
+    }),
+
+    renewIdCards: builder.mutation({
+      query: (employeeIds) => ({ url: '/employees/id-cards/renew', method: 'POST', body: { employeeIds } }),
+      invalidatesTags: [{ type: 'Employee', id: 'IDCARDS' }]
+    }),
+
+    requestIdCardRenewal: builder.mutation({
+      query: () => ({ url: '/employees/me/id-card/renewal-request', method: 'POST' }),
+      invalidatesTags: [{ type: 'Employee', id: 'IDCARDS' }]
+    }),
+
+    verifyIdCard: builder.query({
+      query: (token) => `/employees/id-cards/verify/${token}`
     })
   })
 });
 
 export const {
+  useGetIdCardHistoryQuery,
+  useGetIdCardRenewalsQuery,
+  useRenewIdCardMutation,
+  useRenewIdCardsMutation,
+  useRequestIdCardRenewalMutation,
+  useVerifyIdCardQuery,
   useGetEmployeesQuery,
   useGetEmployeeByIdQuery,
   useGetMyProfileQuery,

@@ -17,6 +17,7 @@ import { initSocketIO } from './services/socket.service.js';
 import { initAutoAbsentJob } from './modules/attendance/jobs/autoAbsent.job.js';
 import { initYearlyLeaveCron } from './jobs/yearlyLeave.job.js';
 import { initAssetExpiryJob } from './jobs/assetExpiry.job.js';
+import { initIdCardExpiryJob } from './jobs/idCardExpiry.job.js';
 import { initDeactivationJob } from './jobs/deactivate.job.js';
 import { initAttritionJob } from './jobs/attritionScore.job.js';
 import { initCelebrationsJob } from './jobs/celebrations.job.js';
@@ -42,6 +43,7 @@ const startServer = async () => {
     initAutoAbsentJob();
     initYearlyLeaveCron();
     initAssetExpiryJob();
+    initIdCardExpiryJob();
     initDeactivationJob();
     initAttritionJob();
     initCelebrationsJob();

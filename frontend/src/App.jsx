@@ -94,12 +94,19 @@ import { JobsPage } from './features/recruitment/pages/JobsPage.jsx';
 import { CandidatePipelinePage } from './features/recruitment/pages/CandidatePipelinePage.jsx';
 import { CareersPublicPage } from './features/recruitment/pages/CareersPublicPage.jsx';
 import { ApplyPage } from './features/recruitment/pages/ApplyPage.jsx';
+import { IdCardRenewalsPage } from './features/employees/pages/IdCardRenewalsPage.jsx';
+import { VerifyIdCardPage } from './features/employees/pages/VerifyIdCardPage.jsx';
 import { InternalJobsPage } from './features/recruitment/pages/InternalJobsPage.jsx';
 import { PolicyDocsPage } from './features/chatbot/pages/PolicyDocsPage.jsx';
 import { UnansweredQuestionsPage } from './features/chatbot/pages/UnansweredQuestionsPage.jsx';
 import { AssistantPage } from './features/chatbot/pages/AssistantPage.jsx';
 import { AssistantInsightsPage } from './features/chatbot/pages/AssistantInsightsPage.jsx';
-import { AttritionDashboardPage } from './features/attrition/pages/AttritionDashboardPage.jsx';
+import { AttritionOverviewPage } from './features/attrition/pages/AttritionOverviewPage.jsx';
+import { AttritionEmployeesPage } from './features/attrition/pages/AttritionEmployeesPage.jsx';
+import { AttritionEmployeeProfilePage } from './features/attrition/pages/AttritionEmployeeProfilePage.jsx';
+import { AttritionDepartmentsPage } from './features/attrition/pages/AttritionDepartmentsPage.jsx';
+import { RetentionActionsPage } from './features/attrition/pages/RetentionActionsPage.jsx';
+import { AttritionModelPage } from './features/attrition/pages/AttritionModelPage.jsx';
 import { AwardsPage } from './features/rewards/pages/AwardsPage.jsx';
 import { AppreciationWallPage } from './features/rewards/pages/AppreciationWallPage.jsx';
 import { CelebrationsWallPage } from './features/rewards/pages/CelebrationsWallPage.jsx';
@@ -178,6 +185,8 @@ export default function App() {
         <Route path="/verify-otp" element={<OtpPage />} />
         <Route path="/careers" element={<CareersPublicPage />} />
         <Route path="/careers/:slug/apply" element={<ApplyPage />} />
+        {/* Public: opened by scanning an employee ID card QR */}
+        <Route path="/verify/id-card/:token" element={<VerifyIdCardPage />} />
         <Route path="/feedback/track" element={<TrackFeedbackPage />} />
 
         {/* Change Password (Accessible when authenticated, mandatory when mustChangePassword === true) */}
@@ -351,6 +360,14 @@ export default function App() {
             element={
               <ProtectedRoute requiredPermission="employee.create">
                 <EmployeeFormPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="employees/id-cards"
+            element={
+              <ProtectedRoute requiredPermission="employee.edit">
+                <IdCardRenewalsPage />
               </ProtectedRoute>
             }
           />
@@ -990,11 +1007,29 @@ export default function App() {
           />
 
           {/* Module M17: Attrition Prediction */}
+          {[
+            ['attrition', AttritionOverviewPage],
+            ['attrition/employees', AttritionEmployeesPage],
+            ['attrition/employees/:id', AttritionEmployeeProfilePage],
+            ['attrition/departments', AttritionDepartmentsPage],
+            ['attrition/actions', RetentionActionsPage]
+          ].map(([path, Page]) => (
+            <Route
+              key={path}
+              path={path}
+              element={
+                <ProtectedRoute requiredPermission="attrition.view">
+                  <Page />
+                </ProtectedRoute>
+              }
+            />
+          ))}
+          {/* The page itself also checks scope 'all' (the backend returns 403 otherwise) */}
           <Route
-            path="attrition"
+            path="attrition/model"
             element={
-              <ProtectedRoute requiredPermission="attrition.view">
-                <AttritionDashboardPage />
+              <ProtectedRoute requiredPermission="attrition.manage">
+                <AttritionModelPage />
               </ProtectedRoute>
             }
           />

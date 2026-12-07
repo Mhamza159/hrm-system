@@ -11,22 +11,30 @@
  */
 
 import React, { useState, useRef } from 'react';
+import { toast } from 'sonner';
 import {
   X,
   CreditCard,
   Printer,
   Download,
-  RotateCw,
-  Building2,
-  ShieldCheck,
   Loader2,
-  AlertCircle
+  AlertCircle,
+  RefreshCw,
+  Send,
+  History,
+  ChevronDown
 } from 'lucide-react';
 import {
   useGetEmployeeIdCardQuery,
-  useGetMyIdCardQuery
+  useGetMyIdCardQuery,
+  useGetIdCardHistoryQuery,
+  useRenewIdCardMutation,
+  useRequestIdCardRenewalMutation
 } from '../employeesApi.js';
 import { IdCardPreviewBadge } from '../../settings/components/IdCardPreviewBadge.jsx';
+import { IdCardStateChip, fmtCardDate } from './idCardParts.jsx';
+import { usePermission } from '../../../hooks/usePermission.js';
+import { ConfirmDialog } from '../../../components/common/ConfirmDialog.jsx';
 
 export function EmployeeIdCardModal({
   employeeId,
@@ -52,7 +60,13 @@ export function EmployeeIdCardModal({
     refetch: refetchSelf
   } = useGetMyIdCardQuery(undefined, { skip: !isOpen || !isSelf });
 
-  if (!isOpen) return null;
+  const { canScope } = usePermission();
+  // Mirrors the backend: renewing needs company-wide employee.edit
+  const canRenew = canScope('employee.edit', 'all');
+  const [confirmRenew, setConfirmRenew] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
+  const [renewCard, { isLoading: isRenewing }] = useRenewIdCardMutation();
+  const [requestRenewal, { isLoading: isRequesting }] = useRequestIdCardRenewalMutation();
 
   const isLoading = isSelf ? isSelfLoading : isEmpLoading;
   const error = isSelf ? selfError : empError;
@@ -63,12 +77,42 @@ export function EmployeeIdCardModal({
   const idCardConfig = cardData?.idCardConfig || {};
   const meta = cardData?.meta || {};
 
+  const { data: historyResponse, isFetching: isHistoryLoading } = useGetIdCardHistoryQuery(employee._id, {
+    skip: !isOpen || !showHistory || !employee._id
+  });
+  const history = historyResponse?.data || [];
+
+  if (!isOpen) return null;
+
+  const needsRenewal = meta.state === 'expired' || meta.state === 'expiring';
+  const newExpiry = new Date();
+  newExpiry.setFullYear(newExpiry.getFullYear() + (Number(idCardConfig.cardValidityYears) || 2));
+
+  const handleRenew = async () => {
+    try {
+      const res = await renewCard(employee._id).unwrap();
+      toast.success(res?.message || 'ID card renewed');
+      setConfirmRenew(false);
+    } catch (err) {
+      toast.error(err?.data?.message || 'Could not renew the ID card');
+    }
+  };
+
+  const handleRequest = async () => {
+    try {
+      const res = await requestRenewal().unwrap();
+      toast.success(res?.message || 'Renewal requested');
+    } catch (err) {
+      toast.error(err?.data?.message || 'Could not send the renewal request');
+    }
+  };
+
   const handlePrint = () => {
     window.print();
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/15 backdrop-blur-xs animate-in fade-in duration-150">
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 animate-in fade-in duration-150">
       {/* Dedicated Print Stylesheet: Isolates the card badge during window.print() */}
       <style>{`
         @media print {
@@ -95,7 +139,7 @@ export function EmployeeIdCardModal({
         }
       `}</style>
 
-      <div className="w-full max-w-xl bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+      <div className="w-full max-w-xl bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] rounded-3xl overflow-hidden flex flex-col max-h-[90vh] shadow-[0_10px_40px_rgba(15,23,42,0.18)] dark:shadow-[0_10px_40px_rgba(0,0,0,0.55)]">
         {/* Modal Header */}
         <div className="p-6 border-b border-slate-100 dark:border-[#1A3125] bg-slate-50/50 dark:bg-[#0A110D] flex items-center justify-between">
           <div className="flex items-center gap-3">
@@ -114,7 +158,7 @@ export function EmployeeIdCardModal({
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/5 transition-colors cursor-pointer"
+            className="p-2 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#13221B] transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -139,7 +183,7 @@ export function EmployeeIdCardModal({
               <button
                 type="button"
                 onClick={isSelf ? refetchSelf : refetchEmp}
-                className="px-4 py-2 bg-slate-900 dark:bg-emerald-500 text-white dark:text-slate-950 font-bold rounded-xl text-xs"
+                className="px-4 py-2 bg-[#00C471] hover:bg-[#049856] text-white font-bold rounded-xl text-xs cursor-pointer transition-colors"
               >
                 Retry
               </button>
@@ -176,11 +220,21 @@ export function EmployeeIdCardModal({
                   </button>
                 </div>
 
-                {/* Validity Badge */}
-                <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-[#00C471] font-mono font-bold text-[10px] border border-emerald-200/60 dark:border-emerald-800/60">
-                  <ShieldCheck className="w-3 h-3" />
-                  <span>Valid Until: {meta.validUntil ? new Date(meta.validUntil).getFullYear() : 'Active'}</span>
-                </div>
+                <IdCardStateChip state={meta.state} validUntil={meta.validUntil} />
+              </div>
+
+              {/* Issue details + renewal request status */}
+              <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-slate-500 dark:text-slate-400">
+                <span>
+                  Card <span className="font-semibold text-slate-700 dark:text-slate-200">{meta.cardNumber || '—'}</span>
+                  {' '}issued {fmtCardDate(meta.issueDate)}, valid until {fmtCardDate(meta.validUntil)}
+                </span>
+                {meta.renewalRequestedAt && (
+                  <span className="inline-flex items-center gap-1 font-semibold text-amber-700 dark:text-amber-300">
+                    <Send className="h-3 w-3" aria-hidden="true" />
+                    Renewal requested {fmtCardDate(meta.renewalRequestedAt)}
+                  </span>
+                )}
               </div>
 
               {/* Centered Render Zone (Printable Element Target) */}
@@ -194,7 +248,45 @@ export function EmployeeIdCardModal({
                   company={company}
                   config={idCardConfig}
                   activeSide={activeSide}
+                  card={meta}
                 />
+              </div>
+
+              {/* Card history (every issued version) */}
+              <div className="rounded-2xl border border-slate-200 dark:border-[#1A3125]">
+                <button
+                  type="button"
+                  onClick={() => setShowHistory((v) => !v)}
+                  aria-expanded={showHistory}
+                  className="flex w-full items-center justify-between gap-2 px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <History className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+                    Card history
+                  </span>
+                  <ChevronDown className={`h-4 w-4 text-slate-400 transition-transform ${showHistory ? 'rotate-180' : ''}`} aria-hidden="true" />
+                </button>
+                {showHistory && (
+                  <ul className="divide-y divide-slate-100 border-t border-slate-100 dark:divide-[#1A3125] dark:border-[#1A3125]">
+                    {isHistoryLoading && <li className="px-4 py-3 text-slate-500">Loading history…</li>}
+                    {!isHistoryLoading &&
+                      history.map((c) => (
+                        <li key={c._id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
+                          <span className="font-semibold text-slate-800 dark:text-slate-100">
+                            {c.cardNumber}
+                            <span className="ml-2 font-normal text-slate-500 dark:text-slate-400">
+                              {c.reason === 'initial' ? 'First issue' : 'Renewal'}
+                              {c.issuedBy?.employeeId?.name ? ` by ${c.issuedBy.employeeId.name}` : ''}
+                            </span>
+                          </span>
+                          <span className="text-slate-500 dark:text-slate-400">
+                            {fmtCardDate(c.issuedAt)} → {fmtCardDate(c.expiresAt)}
+                            {c.status !== 'active' && <span className="ml-2 text-slate-400">(replaced)</span>}
+                          </span>
+                        </li>
+                      ))}
+                  </ul>
+                )}
               </div>
 
               {/* Physical Print Guidelines Pill */}
@@ -213,17 +305,40 @@ export function EmployeeIdCardModal({
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-[#1A3125] text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/5 text-xs font-semibold transition-colors cursor-pointer"
+            className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-[#1A3125] text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#13221B] text-xs font-semibold transition-colors cursor-pointer"
           >
             Close
           </button>
 
           {!isLoading && !error && cardData && (
             <div className="flex items-center gap-2.5">
+              {canRenew && meta.state !== 'revoked' && (
+                <button
+                  type="button"
+                  onClick={() => setConfirmRenew(true)}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 dark:border-[#1A3125] text-slate-800 dark:text-white hover:bg-slate-100 dark:hover:bg-[#13221B] text-xs font-semibold transition-colors cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Renew card</span>
+                </button>
+              )}
+
+              {!canRenew && isSelf && needsRenewal && (
+                <button
+                  type="button"
+                  onClick={handleRequest}
+                  disabled={Boolean(meta.renewalRequestedAt) || isRequesting}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 dark:border-[#1A3125] text-slate-800 dark:text-white hover:bg-slate-100 dark:hover:bg-[#13221B] text-xs font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {isRequesting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" aria-hidden="true" />}
+                  <span>{meta.renewalRequestedAt ? 'Renewal requested' : 'Request renewal'}</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={handlePrint}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-white/5 dark:hover:bg-white/10 text-slate-800 dark:text-white text-xs font-semibold transition-colors cursor-pointer shadow-2xs"
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-white/5 dark:hover:bg-[#13221B] text-slate-800 dark:text-white text-xs font-semibold transition-colors cursor-pointer shadow-2xs"
               >
                 <Printer className="w-3.5 h-3.5" />
                 <span>Print Badge</span>
@@ -234,7 +349,7 @@ export function EmployeeIdCardModal({
                 onClick={() => {
                   window.open(company.logoUrl || window.location.href, '_blank');
                 }}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#00C471] hover:bg-emerald-600 text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#00C471] hover:bg-[#049856] text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>Save Digital Copy</span>
@@ -243,6 +358,18 @@ export function EmployeeIdCardModal({
           )}
         </div>
       </div>
+
+      <ConfirmDialog
+        isOpen={confirmRenew}
+        icon={RefreshCw}
+        title="Renew ID card?"
+        message={`${employee.name || 'This employee'} gets card v${(meta.version || 1) + 1}, valid until ${fmtCardDate(newExpiry)}. The current card ${meta.cardNumber || ''} stops verifying immediately.`}
+        confirmText="Renew card"
+        isLoading={isRenewing}
+        onConfirm={handleRenew}
+        onCancel={() => setConfirmRenew(false)}
+        onClose={() => setConfirmRenew(false)}
+      />
     </div>
   );
 }

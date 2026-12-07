@@ -35,6 +35,9 @@ import { initializeEmployeeLeaveBalances } from '../leaves/leave.service.js';
 import { assertEmployeeAssetClearance } from '../assets/asset.service.js';
 import { initOnboardingForEmployee, initOffboardingForEmployee } from '../onboarding/onboarding.service.js';
 import { SettingService } from '../settings/setting.service.js';
+import { ensureActiveCard, cardState, cardHistory } from './idCard.service.js';
+import QRCode from 'qrcode';
+import { env } from '../../config/env.js';
 
 /**
  * Decrypt sensitive fields (CNIC and IBAN) on an employee object
@@ -2334,7 +2337,22 @@ export const getEmployeeIdCard = async (employeeId, actor, permissionScope = 'al
     throw new ApiError(404, 'Employee record not found or has been archived');
   }
 
-  // Horizontal authorization & PBAC enforcement
+  await assertIdCardAccess(employee, actor, permissionScope);
+  return buildIdCard(employee, actor);
+};
+
+/** Card history (every version), behind the same access rule as the card itself. */
+export const getEmployeeIdCardHistory = async (employeeId, actor, permissionScope = 'all') => {
+  const employee = await Employee.findById(employeeId).select('userId departmentId isDeleted');
+  if (!employee || employee.isDeleted) {
+    throw new ApiError(404, 'Employee record not found or has been archived');
+  }
+  await assertIdCardAccess(employee, actor, permissionScope);
+  return cardHistory(employee._id);
+};
+
+/** Own card, Super Admin / HR Manager, scope all, or same department for department scope. */
+const assertIdCardAccess = async (employee, actor, permissionScope) => {
   const isOwn =
     String(employee.userId?._id || employee.userId) === String(actor?._id) ||
     String(employee._id) === String(actor?.employeeId) ||
@@ -2365,7 +2383,9 @@ export const getEmployeeIdCard = async (employeeId, actor, permissionScope = 'al
       throw new ApiError(403, 'Forbidden: You do not have permission to view this employee ID card');
     }
   }
+};
 
+const buildIdCard = async (employee, actor) => {
   // Central company settings
   const company = (await SettingService.getSetting('company')) || {};
   const idCardConfig = company.idCardConfig || {
@@ -2383,20 +2403,25 @@ export const getEmployeeIdCard = async (employeeId, actor, permissionScope = 'al
     backDisclaimer: 'This credential card remains the property of the organization. If found, please return to Human Resources.'
   };
 
-  const issueDate = employee.joiningDate || employee.createdAt || new Date();
-  const validityYears = Number(idCardConfig.cardValidityYears) || 2;
-  const validUntil = new Date(issueDate);
-  validUntil.setFullYear(validUntil.getFullYear() + validityYears);
+  // Dates come from the stored card (v1 is created from the joining date on first view)
+  const card = await ensureActiveCard(employee);
+  const issueDate = card.issuedAt;
+  const validUntil = card.expiresAt;
 
-  // Verifiable QR verification token / payload
+  // QR carries a random per-card token, so a scan can be verified without exposing employee codes
   const qrVerificationPayload = {
     code: employee.employeeCode,
     name: employee.name,
     dept: employee.departmentId?.name || 'General',
     desig: employee.designationId?.title || 'Staff',
     validUntil: validUntil.toISOString().slice(0, 10),
-    verifyUrl: `/verify/id-card?code=${encodeURIComponent(employee.employeeCode)}`
+    verifyUrl: `/verify/id-card/${card.verifyToken}`
   };
+  // Real scannable QR (data URL) that opens the public verify page
+  const qrDataUrl = await QRCode.toDataURL(`${env.CLIENT_URL.replace(/\/$/, '')}${qrVerificationPayload.verifyUrl}`, {
+    margin: 0,
+    width: 160
+  });
 
   // Record audit log
   await recordAuditLog({
@@ -2441,6 +2466,12 @@ export const getEmployeeIdCard = async (employeeId, actor, permissionScope = 'al
     meta: {
       issueDate,
       validUntil,
+      state: cardState(card, employee),
+      version: card.version,
+      cardNumber: card.cardNumber,
+      validityYears: card.validityYears,
+      renewalRequestedAt: card.renewalRequestedAt,
+      qrDataUrl,
       qrVerificationPayload
     }
   };

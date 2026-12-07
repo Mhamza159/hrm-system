@@ -50,7 +50,8 @@ import {
   Trophy,
   ShieldAlert,
   MessageSquare,
-  X
+  X,
+  CreditCard
 } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -67,7 +68,7 @@ import { cn } from '../../lib/utils.js';
 
 export function Sidebar({ isOpen = false, onClose }) {
   const { user, isHR, isSuperAdmin, isDeptManager } = useAuth();
-  const { can } = usePermission();
+  const { can, canScope } = usePermission();
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const location = useLocation();
@@ -92,6 +93,7 @@ export function Sidebar({ isOpen = false, onClose }) {
     if (item.superAdminOnly && !isSuperAdmin) return false;
     if (item.managerOnly && !isDeptManager && !isHR && !isSuperAdmin) return false;
     if (item.permission && !can(item.permission)) return false;
+    if (item.scope && !canScope(item.permission, item.scope)) return false;
     return true;
   };
 
@@ -102,6 +104,7 @@ export function Sidebar({ isOpen = false, onClose }) {
     { type: 'link', name: 'Org Chart', path: '/org-chart', icon: Network, permission: 'org.view' },
     { type: 'link', name: 'My Team', path: '/teams/my', icon: UserCheck, permission: 'org.view' },
     { type: 'link', name: 'Employees', path: '/employees', icon: Users, permission: 'employee.view', managerOnly: true, badge: (moduleCounts.employees || 0) > 0 ? moduleCounts.employees : undefined },
+    { type: 'link', name: 'ID Card Renewals', path: '/employees/id-cards', icon: CreditCard, permission: 'employee.edit', scope: 'all' },
     {
       type: 'group',
       name: 'Attendance',
@@ -260,7 +263,18 @@ export function Sidebar({ isOpen = false, onClose }) {
       ]
     },
         { type: 'link', name: 'Internal Chat', path: '/chat', icon: MessageSquare, permission: 'chat.access', badge: chatUnread > 0 ? chatUnread : undefined },
-    { type: 'link', name: 'Attrition Prediction', path: '/attrition', icon: TrendingDown, permission: 'attrition.view', badge: (moduleCounts.attrition || 0) > 0 ? moduleCounts.attrition : undefined },
+    {
+      type: 'group',
+      name: 'Attrition',
+      icon: TrendingDown,
+      children: [
+        { name: 'Risk Overview', path: '/attrition', permission: 'attrition.view' },
+        { name: 'Employees at Risk', path: '/attrition/employees', permission: 'attrition.view', exact: false },
+        { name: 'Departments', path: '/attrition/departments', permission: 'attrition.view' },
+        { name: 'Retention Actions', path: '/attrition/actions', permission: 'attrition.view' },
+        { name: 'Model & Accuracy', path: '/attrition/model', permission: 'attrition.manage', scope: 'all' }
+      ]
+    },
     { type: 'link', name: 'Reports', path: '/reports', icon: BarChart3, permission: 'report.view', managerOnly: true, badge: (moduleCounts.reports || 0) > 0 ? moduleCounts.reports : undefined },
     { type: 'link', name: 'Company Policies', path: '/policies', icon: BookOpen, permission: 'policy.view', badge: (moduleCounts.policies || 0) > 0 ? moduleCounts.policies : undefined },
     { type: 'link', name: 'Announcements', path: '/announcements', icon: Megaphone, permission: 'announcement.view', badge: (moduleCounts.announcements || 0) > 0 ? moduleCounts.announcements : undefined },

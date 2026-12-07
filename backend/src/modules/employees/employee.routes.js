@@ -23,7 +23,11 @@ import {
   updateSkillsSchema,
   changeRequestSchema,
   decideChangeRequestSchema,
-  jobHistorySchema
+  jobHistorySchema,
+  idCardParamSchema,
+  renewIdCardsSchema,
+  idCardRenewalsQuerySchema,
+  verifyIdCardSchema
 } from './employee.validation.js';
 
 const router = express.Router();
@@ -89,6 +93,25 @@ const avatarUpload = multer({
 // Self-Service Routes (Must come before /:id parameter matching)
 router.get('/me', authenticate, employeeController.getMyProfile);
 router.get('/me/id-card', authenticate, employeeController.getMyIdCard);
+router.post('/me/id-card/renewal-request', authenticate, employeeController.requestMyIdCardRenewal);
+
+// ID card renewals (static paths, so they sit before /:id)
+// Public on purpose: the card's QR opens this; the random token is the only key and the reply holds only printed fields
+router.get('/id-cards/verify/:token', validate(verifyIdCardSchema), employeeController.verifyIdCard);
+router.get(
+  '/id-cards/renewals',
+  authenticate,
+  checkPermission('employee.edit'),
+  validate(idCardRenewalsQuerySchema),
+  employeeController.listIdCardRenewals
+);
+router.post(
+  '/id-cards/renew',
+  authenticate,
+  checkPermission('employee.edit'),
+  validate(renewIdCardsSchema),
+  employeeController.renewIdCards
+);
 router.patch(
   '/me/avatar',
   authenticate,
@@ -160,6 +183,20 @@ router.get(
   authenticate,
   checkPermission('employee.view'),
   employeeController.getEmployeeIdCard
+);
+router.get(
+  '/:id/id-card/history',
+  authenticate,
+  checkPermission('employee.view'),
+  validate(idCardParamSchema),
+  employeeController.getIdCardHistory
+);
+router.post(
+  '/:id/id-card/renew',
+  authenticate,
+  checkPermission('employee.edit'),
+  validate(idCardParamSchema),
+  employeeController.renewIdCard
 );
 
 router
