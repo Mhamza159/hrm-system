@@ -5,7 +5,8 @@
  */
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
+import { BackButton } from '../../../components/common/BackButton.jsx';
 import { motion } from 'motion/react';
 import { Users, Plus, Search, LayoutGrid, List, Crown, ExternalLink, Edit, UserPlus, Archive, RotateCcw, Briefcase, Gauge, Layers } from 'lucide-react';
 import { useGetTeamsQuery } from '../teamsApi.js';
@@ -28,6 +29,8 @@ const activeOf = (team) => (team.members || []).filter((m) => m.status === 'acti
 
 export const TeamsPage = () => {
   const navigate = useNavigate();
+  // This is also a sidebar page; only show Back when opened from My Team ("All Company Squads")
+  const fromMyTeam = Boolean(useLocation().state?.fromMyTeam);
   const access = useProjectAccess();
   const enter = useSafeMotion();
 
@@ -81,6 +84,7 @@ export const TeamsPage = () => {
 
   return (
     <motion.div {...enter} className="space-y-6">
+      {fromMyTeam && <BackButton fallback="/teams/my" />}
       <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h1 className="flex items-center gap-2 text-xl font-bold tracking-tight text-slate-900 dark:text-white">

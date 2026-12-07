@@ -206,8 +206,8 @@ export default function EmployeeProfilePage() {
 
       {/* Header Profile Hero Card */}
       <Card className="p-6 border-slate-200 dark:border-[#1A3125] shadow-xs">
-        <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-          <div className="flex items-center gap-4">
+        <div className="flex flex-col xl:flex-row items-start xl:items-center justify-between gap-4">
+          <div className="flex min-w-0 items-center gap-4 xl:flex-1">
             <div className="relative shrink-0 group">
               {canEditAvatar && (
                 <input
@@ -273,7 +273,8 @@ export default function EmployeeProfilePage() {
           </div>
 
           {/* Action Buttons */}
-          <div className="flex flex-wrap items-center gap-2 md:justify-end">
+          {/* One row on wide screens so Archive never drops below the others */}
+          <div className="flex flex-wrap items-center gap-2 xl:shrink-0 xl:flex-nowrap xl:justify-end">
             {/* Employee ID Card Action */}
             <button
               type="button"

@@ -210,7 +210,7 @@ export const MyTeamPage = () => {
             <Can I="team.view" a="Team">
               <button
                 type="button"
-                onClick={() => navigate('/projects/teams')}
+                onClick={() => navigate('/projects/teams', { state: { fromMyTeam: true } })}
                 className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 transition-colors cursor-pointer"
               >
                 <span>All Company Squads</span>
