@@ -4,7 +4,7 @@
  * 
  * SPECIFICATION:
  * - Module: M17 Attrition Prediction (BUILD-GUIDE Section 26 · Rows 17.1 to 17.5)
- * - Seeds: High, Medium, and Low risk employees across multiple departments with sample notes.
+ * - Seeds: three demo employees scored by the live engine (high, medium, low), weekly history and a retention action.
  */
 
 import mongoose from 'mongoose';
@@ -15,6 +15,19 @@ import { Designation } from '../models/designation.model.js';
 import { User } from '../models/user.model.js';
 import { Role } from '../models/role.model.js';
 import { env } from '../config/env.js';
+import { AttritionSnapshot } from '../models/attritionSnapshot.model.js';
+import { RetentionAction } from '../models/retentionAction.model.js';
+import { getModel, scoreSignals, levelFor } from '../modules/attrition/attrition.engine.js';
+
+const DAY = 86400000;
+const monthsAgo = (m) => new Date(Date.now() - m * 30.44 * DAY);
+/** Neutral signals for an employee; each demo overrides a few to land in a different risk band */
+const baseSignals = (emp) => ({
+  joiningDate: emp.joiningDate, isProbation: false, absent90: 0, late90: 0, absentPrev90: 0, latePrev90: 0,
+  leaveDays90: 0, leaveDaysPrev90: 0, bridgeLeaves90: 0, lastRaiseAt: emp.joiningDate, lastMoveAt: emp.joiningDate,
+  lastRating: 4, prevRating: 4, lastReviewAt: monthsAgo(4), orgHasReviews: true, orgUsesRecognition: true, orgUsesSurveys: false,
+  recognition180: 1, surveys180: 0, teamSize: 8, peerExits180: 0, managerLeaving: false, isLeaving: false, leavingDetail: ''
+});
 
 export async function seedAttritionData() {
   console.log('🌱 [SEED M17] Bootstrapping Attrition Prediction demo & test data...');
@@ -44,7 +57,7 @@ export async function seedAttritionData() {
   // Ensure HR User exists for authoring notes
   const hrUser = await User.findOne({ email: 'mhamzaofficial159@gmail.com' });
 
-  // 1. Employee 1: High Flight Risk (Score: 80)
+  // 1. Employee 1: High flight risk demo
   let empHigh = await Employee.findOne({ employeeCode: 'EMP-ATT-001' });
   if (!empHigh) {
     empHigh = await Employee.create({
@@ -58,41 +71,7 @@ export async function seedAttritionData() {
     });
   }
 
-  await AttritionScore.findOneAndUpdate(
-    { employeeId: empHigh._id },
-    {
-      employeeId: empHigh._id,
-      departmentId: engDept._id,
-      riskScore: 80,
-      riskLevel: 'High',
-      breakdown: {
-        attendance: 30,
-        salaryStagnation: 25,
-        appraisal: 10,
-        tenure: 15,
-        engagement: 0
-      },
-      topFactors: [
-        'Unplanned Absences: 5 days in last 90 days (+15)',
-        'Frequent Late Arrivals: 8 times in last 90 days (+15)',
-        'Salary Stagnation: No increment for 22 months (+25)',
-        'Role Stagnation: Over 2 years in same designation (+15)'
-      ],
-      calculatedAt: new Date(),
-      notes: [
-        {
-          note: 'Scheduled informal coffee catch-up. Employee indicated compensation mismatch with current market inflation.',
-          actionTaken: 'Compensation Review',
-          authorId: hrUser?._id || new mongoose.Types.ObjectId(),
-          authorName: hrUser?.name || 'HR Manager',
-          followUpDate: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000)
-        }
-      ]
-    },
-    { upsert: true, new: true }
-  );
-
-  // 2. Employee 2: Medium Flight Risk (Score: 52)
+  // 2. Employee 2: Medium flight risk demo
   let empMed = await Employee.findOne({ employeeCode: 'EMP-ATT-002' });
   if (!empMed) {
     empMed = await Employee.create({
@@ -106,32 +85,7 @@ export async function seedAttritionData() {
     });
   }
 
-  await AttritionScore.findOneAndUpdate(
-    { employeeId: empMed._id },
-    {
-      employeeId: empMed._id,
-      departmentId: salesDept._id,
-      riskScore: 52,
-      riskLevel: 'Medium',
-      breakdown: {
-        attendance: 15,
-        salaryStagnation: 12,
-        appraisal: 15,
-        tenure: 10,
-        engagement: 0
-      },
-      topFactors: [
-        'Frequent Late Arrivals: 6 times in last 90 days (+15)',
-        'Salary Stagnation: No increment for 15 months (+12)',
-        'Appraisal Delay: Over 12 months since last review (+10)'
-      ],
-      calculatedAt: new Date(),
-      notes: []
-    },
-    { upsert: true, new: true }
-  );
-
-  // 3. Employee 3: Low Flight Risk (Score: 18)
+  // 3. Employee 3: Low flight risk demo
   let empLow = await Employee.findOne({ employeeCode: 'EMP-ATT-003' });
   if (!empLow) {
     empLow = await Employee.create({
@@ -145,31 +99,64 @@ export async function seedAttritionData() {
     });
   }
 
-  await AttritionScore.findOneAndUpdate(
-    { employeeId: empLow._id },
-    {
-      employeeId: empLow._id,
-      departmentId: hrDept._id,
-      riskScore: 18,
-      riskLevel: 'Low',
-      breakdown: {
-        attendance: 0,
-        salaryStagnation: 0,
-        appraisal: 10,
-        tenure: 8,
-        engagement: 0
+  // Scores come from the real engine on demo signals, so the UI gets factors, history and an action
+  const model = await getModel();
+  const demo = [
+    [empHigh, engDept, { absent90: 5, late90: 8, absentPrev90: 1, latePrev90: 2, lastRaiseAt: monthsAgo(22), lastMoveAt: monthsAgo(30), recognition180: 0, peerExits180: 2 }],
+    [empMed, salesDept, { absent90: 3, late90: 7, latePrev90: 2, recognition180: 0, lastRaiseAt: monthsAgo(15), lastMoveAt: monthsAgo(19), lastRating: 3, prevRating: 4, lastReviewAt: monthsAgo(13) }],
+    [empLow, hrDept, { lastRaiseAt: monthsAgo(4), lastMoveAt: monthsAgo(8), recognition180: 3 }]
+  ];
+  const today = new Date(new Date().setUTCHours(0, 0, 0, 0));
+  for (const [emp, dept, over] of demo) {
+    const r = scoreSignals({ ...baseSignals(emp), ...over }, model);
+    // Six weekly readings drifting up to today, so trend charts have something to draw
+    for (let w = 5; w >= 0; w--) {
+      const s = Math.max(0, Math.min(100, r.riskScore - w * 3));
+      await AttritionSnapshot.updateOne(
+        { employeeId: emp._id, day: new Date(today.getTime() - w * 7 * DAY) },
+        { $set: { departmentId: dept._id, riskScore: s, riskLevel: levelFor(s, model.thresholds), breakdown: r.breakdown, modelVersion: model.version } },
+        { upsert: true }
+      );
+    }
+    const prev = Math.max(0, r.riskScore - 3);
+    await AttritionScore.findOneAndUpdate(
+      { employeeId: emp._id },
+      {
+        employeeId: emp._id,
+        departmentId: dept._id,
+        riskScore: r.riskScore,
+        riskLevel: r.riskLevel,
+        breakdown: r.breakdown,
+        factors: r.factors,
+        topFactors: r.topFactors,
+        previousScore: prev,
+        previousLevel: levelFor(prev, model.thresholds),
+        modelVersion: model.version,
+        calculatedAt: new Date()
       },
-      topFactors: [
-        'Tenure in role > 8 months (+8)',
-        'Appraisal overdue (+10)'
-      ],
-      calculatedAt: new Date(),
-      notes: []
+      { upsert: true, new: true }
+    );
+  }
+
+  const highScore = await AttritionScore.findOne({ employeeId: empHigh._id }).lean();
+  await RetentionAction.updateOne(
+    { employeeId: empHigh._id, type: 'Compensation Review', source: 'manual' },
+    {
+      $setOnInsert: {
+        departmentId: engDept._id,
+        scoreId: highScore._id,
+        note: 'Informal catch-up done. Employee raised a pay gap with current market rates; benchmark the role.',
+        ownerId: hrUser?._id || null,
+        dueDate: new Date(Date.now() + 14 * DAY),
+        status: 'open',
+        riskAtCreation: highScore.riskScore,
+        createdBy: hrUser?._id || null
+      }
     },
-    { upsert: true, new: true }
+    { upsert: true }
   );
 
-  console.log('✅ [SEED M17] Seeded 3 evaluated employees (1 High, 1 Medium, 1 Low).');
+  console.log('✅ [SEED M17] Scored 3 demo employees with the live engine, plus 6 weeks of history and one retention action.');
 }
 
 // Direct script execution support

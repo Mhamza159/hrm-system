@@ -1,536 +1,822 @@
 /**
  * @file attrition.service.js
- * @description Core Predictive Scoring Engine & Management Service for Employee Attrition.
- * 
- * SPECIFICATION:
- * - Module: M17 Attrition Prediction (BUILD-GUIDE Section 26 · Rows 17.1 to 17.5)
- * - Layer: Business Logic Service
- * - Confidentiality Invariant: Regular Employees are strictly blocked with 403 Forbidden.
- *   Department Managers only see employees belonging to their assigned department.
+ * @description Attrition Prediction (M17): scoring runs, scoped reads, trends, AI insight,
+ * retention actions, model settings and the accuracy backtest.
+ *
+ * Access: routes check attrition.view / attrition.manage; every function here narrows data to
+ * the caller's permission scope (scopedEmployeeIds). Model settings and the backtest need scope 'all'.
  */
 
+import mongoose from 'mongoose';
 import { AttritionScore } from '../../models/attritionScore.model.js';
+import { AttritionSnapshot } from '../../models/attritionSnapshot.model.js';
+import { RetentionAction } from '../../models/retentionAction.model.js';
 import { Employee } from '../../models/employee.model.js';
 import { Department } from '../../models/department.model.js';
-import { Attendance } from '../../models/attendance.model.js';
-import { SalaryStructure } from '../../models/salaryStructure.model.js';
-import Review from '../../models/review.model.js';
-import { AuditLog } from '../../models/auditLog.model.js';
 import { User } from '../../models/user.model.js';
+import { Role } from '../../models/role.model.js';
+import Resignation from '../../models/resignation.model.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { notify } from '../../services/notify.service.js';
+import { recordAuditLog } from '../../services/audit.service.js';
+import { getAvailableProviders } from '../../services/ai.service.js';
+import { scopedEmployeeIds } from '../../utils/scopedEmployees.js';
+import { userHasPermission } from '../leaves/leave.service.js';
+import { SIGNALS, collectSignals, scoreSignals, getModel, saveModel } from './attrition.engine.js';
+import { generateInsight } from './attrition.ai.js';
 
-/**
- * Escape regex metacharacters to immunize against ReDoS attacks
- */
-function escapeRegex(string) {
-  if (typeof string !== 'string') return '';
-  return string.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
+const DAY = 86400000;
+const idStr = (v) => String(v?._id || v);
+const oid = (v) => new mongoose.Types.ObjectId(idStr(v));
+// Notes are plain text: drop script blocks with their content, then any other tags
+const stripHtml = (v) =>
+  String(v || '')
+    .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '')
+    .replace(/<[^>]*>?/gm, '')
+    .trim();
+const escapeRegex = (s) => (typeof s === 'string' ? s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : '');
+const utcDay = (d = new Date()) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+const ELIGIBLE = ['Active', 'Probation', 'Notice'];
+const ALERT_LEVELS = ['High', 'Leaving'];
 
-/**
- * Helper to resolve department scoping for the acting user
- */
-async function resolveUserScope(user) {
-  const userRoles = Array.isArray(user?.roles)
-    ? user.roles.map((r) => r.name || r)
-    : [user?.role?.name || user?.role].filter(Boolean);
+const EMP_FIELDS = 'name employeeCode avatar email status designationId departmentId managerId joiningDate userId';
 
-  // Super Admin & HR Manager have full company-wide visibility
-  if (userRoles.includes('Super Admin') || userRoles.includes('HR Manager')) {
-    return { scope: 'all' };
+const requireAll = (scope) => {
+  if (scope !== 'all') throw new ApiError(403, 'This needs company-wide attrition access (scope: all).');
+};
+
+/** Mongo filter on employeeId for the caller's scope ({} when unrestricted). */
+const scopeFilter = async (user, scope, field = 'employeeId') => {
+  const ids = await scopedEmployeeIds(user, scope);
+  return ids ? { [field]: { $in: ids } } : {};
+};
+
+const assertInScope = async (employeeId, user, scope) => {
+  const ids = await scopedEmployeeIds(user, scope);
+  if (ids && !ids.some((id) => idStr(id) === idStr(employeeId))) {
+    throw new ApiError(403, 'Access denied: this employee is outside your attrition access scope.');
   }
+};
 
-  // Department Manager is strictly scoped to their assigned department
-  if (userRoles.includes('Department Manager')) {
-    let deptId = user.departmentId;
-    if (!deptId && user.employeeId) {
-      const emp = await Employee.findById(user.employeeId).lean();
-      deptId = emp?.departmentId;
-    }
-    if (!deptId) {
-      const managedDept = await Department.findOne({ managerId: user._id }).lean();
-      deptId = managedDept?._id;
-    }
-    if (!deptId) {
-      const linkedEmp = await Employee.findOne({ userId: user._id }).lean();
-      deptId = linkedEmp?.departmentId;
-    }
+const displayNameOf = async (userId) => {
+  const u = await User.findById(userId).select('email employeeId').populate('employeeId', 'name').lean();
+  return u?.employeeId?.name || u?.email?.split('@')[0] || 'HR';
+};
 
-    if (!deptId) {
-      throw new ApiError(403, 'Access denied: No department assigned to manager.');
-    }
-    return { scope: 'team', departmentId: deptId };
-  }
+// ─── recalculation ────────────────────────────────────────────────────────
 
-  // Regular Employee or any unassigned role has ZERO access to attrition prediction
-  throw new ApiError(403, 'Access denied: Attrition prediction data is strictly confidential.');
-}
+let running = false;
 
-/**
- * 17.1: Calculate single employee flight risk score (0 - 100)
- */
-export async function calculateEmployeeRisk(employeeId) {
-  const employee = await Employee.findById(employeeId).lean();
-  if (!employee || !['Active', 'Probation'].includes(employee.status)) {
-    return null;
-  }
-
-  let totalScore = 0;
-  const breakdown = {
-    attendance: 0,
-    salaryStagnation: 0,
-    appraisal: 0,
-    tenure: 0,
-    engagement: 0
-  };
-  const topFactors = [];
-
-  // --- 1. Attendance & Tardiness Signals (Weight: 30%) ---
-  const ninetyDaysAgo = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000);
-  const attendanceRecords = await Attendance.find({
-    employeeId: employee._id,
-    date: { $gte: ninetyDaysAgo }
-  }).lean();
-
-  const absences = attendanceRecords.filter((a) => a.status?.toLowerCase() === 'absent').length;
-  const latePunches = attendanceRecords.filter((a) => a.isLate === true || a.status?.toLowerCase() === 'late').length;
-
-  let attendancePts = 0;
-  if (absences > 3) {
-    attendancePts += 15;
-    topFactors.push(`Unplanned Absences: ${absences} days in last 90 days (+15)`);
-  }
-  if (latePunches > 5) {
-    attendancePts += 15;
-    topFactors.push(`Frequent Late Arrivals: ${latePunches} times in last 90 days (+15)`);
-  }
-  breakdown.attendance = attendancePts;
-  totalScore += attendancePts;
-
-  // --- 2. Compensation Stagnation Signal (Weight: 25%) ---
-  const latestSalary = await SalaryStructure.findOne({ employeeId: employee._id })
-    .sort({ effectiveFrom: -1 })
+/** Users who should hear about a new High / Leaving employee. */
+const alertRecipients = async (employee) => {
+  const roles = await Role.find({
+    $or: [
+      { name: 'Super Admin' },
+      { permissions: { $elemMatch: { action: { $in: ['attrition.view', 'manage'] }, scope: 'all' } } }
+    ]
+  }).select('_id').lean();
+  const companyWide = await User.find({ roles: { $in: roles.map((r) => r._id) }, isActive: true, isDeleted: { $ne: true } })
+    .select('_id')
     .lean();
+  const ids = new Set(companyWide.map((u) => idStr(u._id)));
 
-  const salaryDate = latestSalary?.effectiveFrom
-    ? new Date(latestSalary.effectiveFrom)
-    : employee.joiningDate
-    ? new Date(employee.joiningDate)
-    : new Date();
-
-  const monthsWithoutIncrement = Math.max(
-    0,
-    Math.floor((Date.now() - salaryDate.getTime()) / (1000 * 60 * 60 * 24 * 30.44))
-  );
-
-  let salaryPts = 0;
-  if (monthsWithoutIncrement >= 18) {
-    salaryPts = 25;
-    topFactors.push(`Salary Stagnation: No increment for ${monthsWithoutIncrement} months (+25)`);
-  } else if (monthsWithoutIncrement >= 12) {
-    salaryPts = 12;
-    topFactors.push(`Salary Stagnation: No increment for ${monthsWithoutIncrement} months (+12)`);
+  // The employee's manager and department head, if they can see attrition at all
+  const local = [];
+  if (employee.managerId) {
+    const mgr = await Employee.findById(employee.managerId).select('userId').lean();
+    if (mgr?.userId) local.push(mgr.userId);
   }
-  breakdown.salaryStagnation = salaryPts;
-  totalScore += salaryPts;
-
-  // --- 3. Performance & Appraisal Trajectory (Weight: 20%) ---
-  const latestReview = await Review.findOne({
-    employeeId: employee._id,
-    status: 'Finalized'
-  })
-    .sort({ createdAt: -1 })
-    .lean();
-
-  let appraisalPts = 0;
-  if (!latestReview) {
-    // If employed > 6 months with no appraisal
-    const tenureMonths = Math.floor(
-      (Date.now() - new Date(employee.joiningDate || Date.now()).getTime()) /
-        (1000 * 60 * 60 * 24 * 30.44)
-    );
-    if (tenureMonths >= 6) {
-      appraisalPts = 10;
-      topFactors.push('Overdue Appraisal: No performance appraisal completed (+10)');
-    }
-  } else {
-    const monthsSinceReview = Math.floor(
-      (Date.now() - new Date(latestReview.createdAt).getTime()) / (1000 * 60 * 60 * 24 * 30.44)
-    );
-    if (monthsSinceReview > 12) {
-      appraisalPts += 10;
-      topFactors.push(`Appraisal Delay: Over ${monthsSinceReview} months since last review (+10)`);
-    }
-
-    const rating = latestReview.finalAppraisal?.finalRating || latestReview.managerReview?.calculatedScore / 20;
-    if (rating && rating <= 2.5) {
-      appraisalPts += 10;
-      topFactors.push(`Low Performance Rating: Recent score was ${rating.toFixed(1)}/5.0 (+10)`);
-    }
+  if (employee.departmentId) {
+    const dept = await Department.findById(employee.departmentId).select('headId').lean();
+    if (dept?.headId) local.push(dept.headId);
   }
-  breakdown.appraisal = Math.min(20, appraisalPts);
-  totalScore += breakdown.appraisal;
-
-  // --- 4. Tenure in Current Role / Designation (Weight: 15%) ---
-  const tenureMonths = Math.floor(
-    (Date.now() - new Date(employee.joiningDate || Date.now()).getTime()) / (1000 * 60 * 60 * 24 * 30.44)
-  );
-
-  let tenurePts = 0;
-  if (tenureMonths >= 24) {
-    tenurePts = 15;
-    topFactors.push(`Role Stagnation: Over 2 years in same designation (+15)`);
-  } else if (tenureMonths >= 18) {
-    tenurePts = 8;
-    topFactors.push(`Tenure Stagnation: Over 18 months without title change (+8)`);
+  if (local.length) {
+    const users = await User.find({ _id: { $in: local }, isActive: true }).populate('roles').lean();
+    users.filter((u) => userHasPermission(u, 'attrition.view')).forEach((u) => ids.add(idStr(u._id)));
   }
-  breakdown.tenure = tenurePts;
-  totalScore += tenurePts;
-
-  // --- 5. Engagement & Grievance Signal (Weight: 10%) ---
-  // Default to baseline 0 unless disciplinary/grievance records exist
-  breakdown.engagement = 0;
-
-  // Normalize final score between 0 and 100
-  const normalizedScore = Math.min(100, Math.max(0, totalScore));
-
-  let riskLevel = 'Low';
-  if (normalizedScore >= 70) {
-    riskLevel = 'High';
-  } else if (normalizedScore >= 40) {
-    riskLevel = 'Medium';
-  }
-
-  // Persist or update AttritionScore record
-  const savedScore = await AttritionScore.findOneAndUpdate(
-    { employeeId: employee._id },
-    {
-      employeeId: employee._id,
-      departmentId: employee.departmentId,
-      riskScore: normalizedScore,
-      riskLevel,
-      breakdown,
-      topFactors,
-      calculatedAt: new Date()
-    },
-    { upsert: true, new: true, setDefaultsOnInsert: true }
-  );
-
-  // Dispatch strictly confidential alert for critical flight risk (>75%) to HR/Admin
-  if (normalizedScore >= 75) {
-    try {
-      const hrAdmins = await User.find({
-        roles: { $in: ['Super Admin', 'HR Manager', 'SuperAdmin', 'HR'] },
-        isActive: true
-      }).select('_id').lean();
-      const adminIds = hrAdmins.map((a) => a._id);
-      if (adminIds.length > 0) {
-        await notify(adminIds, {
-          module: 'attrition',
-          priority: 'urgent',
-          title: 'High Flight Risk Alert',
-          body: `Critical flight risk (${normalizedScore}%) detected for employee ${employee.name || employee.employeeCode}. Retention review recommended.`,
-          link: '/attrition'
-        });
-      }
-    } catch (notifErr) {
-      console.warn(`[attrition.service] Notification dispatch warning: ${notifErr.message}`);
-    }
-  }
-
-  return savedScore;
-}
-
-// In-memory mutex to prevent concurrent calculation race conditions / DoS
-let isRecalculating = false;
+  return [...ids];
+};
 
 /**
- * 17.1: Batch recalculation for all active employees
+ * Scores every eligible employee in scope, writes scores + today's snapshot, removes scores of
+ * people who left, and alerts on new High / Leaving.
  */
-export async function runWeeklyAttritionScoring() {
-  if (isRecalculating) {
-    throw new ApiError(409, 'Attrition risk calculation is already in progress. Please wait a few moments.');
-  }
-
-  isRecalculating = true;
+export const recalculate = async ({ user = null, scope = 'all' } = {}) => {
+  if (running) throw new ApiError(409, 'A risk recalculation is already running. Please wait a moment.');
+  running = true;
   try {
-    const activeEmployees = await Employee.find({
-      status: { $in: ['Active', 'Probation'] }
-    })
-      .select('_id')
+    const ids = user ? await scopedEmployeeIds(user, scope) : null;
+    const inScope = ids ? { _id: { $in: ids } } : {};
+    const employees = await Employee.find({ ...inScope, isDeleted: { $ne: true }, status: { $in: ELIGIBLE } })
+      .select('name employeeCode status departmentId managerId joiningDate userId')
       .lean();
 
-    let evaluatedCount = 0;
-    let highRiskCount = 0;
-    let mediumRiskCount = 0;
-    let lowRiskCount = 0;
+    const model = await getModel();
+    const signals = await collectSignals(employees);
+    const previous = new Map(
+      (await AttritionScore.find({ employeeId: { $in: employees.map((e) => e._id) } }).select('employeeId riskScore riskLevel').lean()).map(
+        (p) => [idStr(p.employeeId), p]
+      )
+    );
 
-    for (const emp of activeEmployees) {
-      const result = await calculateEmployeeRisk(emp._id);
-      if (result) {
-        evaluatedCount++;
-        if (result.riskLevel === 'High') highRiskCount++;
-        else if (result.riskLevel === 'Medium') mediumRiskCount++;
-        else lowRiskCount++;
+    const now = new Date();
+    const day = utcDay(now);
+    const scoreOps = [];
+    const snapOps = [];
+    const newlyAlerting = [];
+    const counts = { High: 0, Medium: 0, Low: 0, Leaving: 0 };
+
+    for (const e of employees) {
+      const r = scoreSignals(signals.get(idStr(e._id)), model, now.getTime());
+      const prev = previous.get(idStr(e._id));
+      counts[r.riskLevel] += 1;
+      if (ALERT_LEVELS.includes(r.riskLevel) && !ALERT_LEVELS.includes(prev?.riskLevel)) newlyAlerting.push({ e, r });
+
+      scoreOps.push({
+        updateOne: {
+          filter: { employeeId: e._id },
+          update: {
+            $set: {
+              departmentId: e.departmentId || null,
+              managerId: e.managerId || null,
+              riskScore: r.riskScore,
+              riskLevel: r.riskLevel,
+              breakdown: r.breakdown,
+              factors: r.factors,
+              topFactors: r.topFactors,
+              modelVersion: model.version,
+              calculatedAt: now,
+              previousScore: prev ? prev.riskScore : null,
+              previousLevel: prev ? prev.riskLevel : null
+            }
+          },
+          upsert: true
+        }
+      });
+      snapOps.push({
+        updateOne: {
+          filter: { employeeId: e._id, day },
+          update: {
+            $set: {
+              departmentId: e.departmentId || null,
+              managerId: e.managerId || null,
+              riskScore: r.riskScore,
+              riskLevel: r.riskLevel,
+              breakdown: r.breakdown,
+              modelVersion: model.version
+            }
+          },
+          upsert: true
+        }
+      });
+    }
+    if (scoreOps.length) await AttritionScore.bulkWrite(scoreOps, { ordered: false });
+    if (snapOps.length) await AttritionSnapshot.bulkWrite(snapOps, { ordered: false });
+
+    // People who left (or were deleted) no longer get a live score; their snapshots stay
+    const eligibleIds = employees.map((e) => e._id);
+    const staleFilter = ids ? { employeeId: { $in: ids, $nin: eligibleIds } } : { employeeId: { $nin: eligibleIds } };
+    const { deletedCount: removedCount } = await AttritionScore.deleteMany(staleFilter);
+
+    for (const { e, r } of newlyAlerting) {
+      try {
+        const recipients = await alertRecipients(e);
+        if (!recipients.length) continue;
+        const score = await AttritionScore.findOne({ employeeId: e._id }).select('_id').lean();
+        await notify(recipients, {
+          module: 'attrition',
+          priority: r.riskLevel === 'Leaving' ? 'high' : 'urgent',
+          title: r.riskLevel === 'Leaving' ? `${e.name} is leaving` : `${e.name} is now at high flight risk`,
+          body:
+            r.riskLevel === 'Leaving'
+              ? 'A resignation is in progress. Plan the handover and an exit conversation.'
+              : `Risk score ${r.riskScore}/100. Top driver: ${r.topFactors[0] || 'see profile'}.`,
+          link: `/attrition/employees/${score?._id || ''}`
+        });
+      } catch (err) {
+        console.warn(`[attrition] alert skipped for ${e._id}: ${err.message}`);
       }
     }
 
     return {
-      evaluatedCount,
-      highRiskCount,
-      mediumRiskCount,
-      lowRiskCount,
-      calculatedAt: new Date()
+      evaluatedCount: employees.length,
+      highRiskCount: counts.High,
+      mediumRiskCount: counts.Medium,
+      lowRiskCount: counts.Low,
+      leavingCount: counts.Leaving,
+      removedCount,
+      newAlerts: newlyAlerting.length,
+      modelVersion: model.version,
+      calculatedAt: now
     };
   } finally {
-    isRecalculating = false;
+    running = false;
   }
-}
+};
 
-/**
- * 17.2: Paginated list of scored employees with role-wise scoping and filters
- */
-export async function getAttritionScores(queryParams, user) {
-  const scopeInfo = await resolveUserScope(user);
+/** Kept for the cron job and older callers. */
+export const runWeeklyAttritionScoring = () => recalculate();
 
-  const {
-    page = 1,
-    limit = 10,
-    departmentId,
-    riskLevel,
-    search,
-    sortBy = 'riskScore',
-    sortOrder = 'desc'
-  } = queryParams;
+/** Recomputes (and stores) one employee's score. */
+export const calculateEmployeeRisk = async (employeeId) => {
+  const e = await Employee.findById(employeeId).select('name employeeCode status departmentId managerId joiningDate userId isDeleted').lean();
+  if (!e || e.isDeleted || !ELIGIBLE.includes(e.status)) return null;
+  const model = await getModel();
+  const r = scoreSignals((await collectSignals([e])).get(idStr(e._id)), model);
+  return AttritionScore.findOneAndUpdate(
+    { employeeId: e._id },
+    {
+      $set: {
+        departmentId: e.departmentId || null,
+        managerId: e.managerId || null,
+        riskScore: r.riskScore,
+        riskLevel: r.riskLevel,
+        breakdown: r.breakdown,
+        factors: r.factors,
+        topFactors: r.topFactors,
+        modelVersion: model.version,
+        calculatedAt: new Date()
+      }
+    },
+    { upsert: true, new: true }
+  ).lean();
+};
 
-  const filter = {};
+// ─── reads ────────────────────────────────────────────────────────────────
 
-  // Enforce PBAC Scope
-  if (scopeInfo.scope === 'team') {
-    filter.departmentId = scopeInfo.departmentId;
-  } else if (departmentId) {
-    filter.departmentId = departmentId;
-  }
-
-  if (riskLevel) {
-    filter.riskLevel = riskLevel;
-  }
-
-  // Search by employee name or code via Employee lookup
-  if (search && search.trim()) {
-    const cleanSearch = escapeRegex(search.trim());
-    const matchedEmps = await Employee.find({
-      $or: [
-        { name: { $regex: cleanSearch, $options: 'i' } },
-        { employeeCode: { $regex: cleanSearch, $options: 'i' } },
-        { email: { $regex: cleanSearch, $options: 'i' } }
-      ]
-    })
-      .select('_id')
-      .lean();
-
-    const matchedIds = matchedEmps.map((e) => e._id);
-    filter.employeeId = { $in: matchedIds };
-  }
-
-  const skip = (page - 1) * limit;
-  const sortDirection = sortOrder === 'asc' ? 1 : -1;
-  const sortObj = {};
-  sortObj[sortBy] = sortDirection;
-
-  const [total, scores] = await Promise.all([
-    AttritionScore.countDocuments(filter),
-    AttritionScore.find(filter)
-      .sort(sortObj)
-      .skip(skip)
-      .limit(limit)
-      .populate('employeeId', 'name employeeCode avatar email status designationId departmentId joiningDate')
-      .populate('departmentId', 'name code')
-      .lean()
-  ]);
-
-  return {
-    scores,
-    pagination: {
-      page: Number(page),
-      limit: Number(limit),
-      total,
-      pages: Math.ceil(total / limit) || 1
-    }
-  };
-}
-
-/**
- * 17.2: Single employee detailed attrition profile
- */
-export async function getAttritionScoreById(id, user) {
-  const scopeInfo = await resolveUserScope(user);
-
-  const score = await AttritionScore.findById(id)
-    .populate('employeeId', 'name employeeCode avatar email status designationId departmentId joiningDate')
-    .populate('departmentId', 'name code')
+const historyFor = async (employeeIds, weeks = 12) => {
+  const since = new Date(Date.now() - weeks * 7 * DAY);
+  const rows = await AttritionSnapshot.find({ employeeId: { $in: employeeIds }, day: { $gte: since } })
+    .select('employeeId day riskScore riskLevel')
+    .sort({ day: 1 })
     .lean();
-
-  if (!score) {
-    throw new ApiError(404, 'Attrition risk score record not found.');
-  }
-
-  if (scopeInfo.scope === 'team' && String(score.departmentId?._id || score.departmentId) !== String(scopeInfo.departmentId)) {
-    throw new ApiError(403, 'Access denied: Employee does not belong to your assigned department.');
-  }
-
-  return score;
-}
-
-/**
- * 17.3: Aggregate department-wise attrition distribution for Recharts
- */
-export async function getDepartmentRiskAnalytics(user) {
-  const scopeInfo = await resolveUserScope(user);
-
-  const matchStage = {};
-  if (scopeInfo.scope === 'team') {
-    matchStage.departmentId = scopeInfo.departmentId;
-  }
-
-  const departments = await Department.find(
-    scopeInfo.scope === 'team' ? { _id: scopeInfo.departmentId } : {}
-  )
-    .select('name code')
-    .lean();
-
-  const deptMap = new Map();
-  departments.forEach((d) => {
-    deptMap.set(String(d._id), {
-      departmentId: String(d._id),
-      departmentName: d.name,
-      departmentCode: d.code,
-      totalEmployees: 0,
-      highRisk: 0,
-      mediumRisk: 0,
-      lowRisk: 0,
-      totalScoreSum: 0,
-      averageRiskScore: 0
-    });
+  const map = new Map();
+  rows.forEach((r) => {
+    const k = idStr(r.employeeId);
+    if (!map.has(k)) map.set(k, []);
+    map.get(k).push({ day: r.day, riskScore: r.riskScore, riskLevel: r.riskLevel });
   });
+  return map;
+};
 
-  const aggregateResults = await AttritionScore.aggregate([
-    { $match: matchStage },
+const lastActionsFor = async (employeeIds) => {
+  const rows = await RetentionAction.aggregate([
+    { $match: { employeeId: { $in: employeeIds } } },
+    { $sort: { createdAt: -1 } },
     {
       $group: {
-        _id: {
-          departmentId: '$departmentId',
-          riskLevel: '$riskLevel'
-        },
-        count: { $sum: 1 },
-        scoreSum: { $sum: '$riskScore' }
+        _id: '$employeeId',
+        last: { $first: { type: '$type', status: '$status', dueDate: '$dueDate', createdAt: '$createdAt' } },
+        open: { $sum: { $cond: [{ $eq: ['$status', 'open'] }, 1, 0] } }
       }
     }
   ]);
+  return new Map(rows.map((r) => [idStr(r._id), { ...r.last, openCount: r.open }]));
+};
 
-  aggregateResults.forEach((item) => {
-    const deptId = String(item._id.departmentId);
-    let entry = deptMap.get(deptId);
-    if (!entry) {
-      entry = {
-        departmentId: deptId,
-        departmentName: 'Other / Unassigned',
-        departmentCode: 'N/A',
-        totalEmployees: 0,
-        highRisk: 0,
-        mediumRisk: 0,
-        lowRisk: 0,
-        totalScoreSum: 0,
-        averageRiskScore: 0
-      };
-      deptMap.set(deptId, entry);
-    }
+export const getAttritionScores = async (query, user, scope) => {
+  const { page = 1, limit = 10, departmentId, riskLevel, search, rising, sortBy = 'riskScore', sortOrder = 'desc' } = query;
+  const match = await scopeFilter(user, scope);
+  if (departmentId) match.departmentId = oid(departmentId);
+  if (riskLevel) match.riskLevel = riskLevel;
+  if (rising === 'true' || rising === true) match.$expr = { $gte: [{ $subtract: ['$riskScore', { $ifNull: ['$previousScore', '$riskScore'] }] }, 5] };
+  if (search?.trim()) {
+    const rx = new RegExp(escapeRegex(search.trim()), 'i');
+    const found = await Employee.find({ $or: [{ name: rx }, { employeeCode: rx }, { email: rx }] }).distinct('_id');
+    match.employeeId = match.employeeId ? { $in: found.filter((id) => match.employeeId.$in.some((x) => idStr(x) === idStr(id))) } : { $in: found };
+  }
 
-    entry.totalEmployees += item.count;
-    entry.totalScoreSum += item.scoreSum;
+  const dir = sortOrder === 'asc' ? 1 : -1;
+  const sort =
+    sortBy === 'employeeName'
+      ? { 'emp.name': dir }
+      : sortBy === 'change'
+        ? { change: dir, riskScore: -1 }
+        : { [sortBy]: dir, _id: 1 };
+  const numLimit = Number(limit);
+  const skip = (Number(page) - 1) * numLimit;
 
-    if (item._id.riskLevel === 'High') entry.highRisk += item.count;
-    else if (item._id.riskLevel === 'Medium') entry.mediumRisk += item.count;
-    else if (item._id.riskLevel === 'Low') entry.lowRisk += item.count;
-  });
+  const [total, rows] = await Promise.all([
+    AttritionScore.countDocuments(match),
+    AttritionScore.aggregate([
+      { $match: match },
+      { $addFields: { change: { $subtract: ['$riskScore', { $ifNull: ['$previousScore', '$riskScore'] }] } } },
+      { $lookup: { from: 'employees', localField: 'employeeId', foreignField: '_id', as: 'emp' } },
+      { $unwind: { path: '$emp', preserveNullAndEmptyArrays: true } },
+      { $sort: sort },
+      { $skip: skip },
+      { $limit: numLimit },
+      { $lookup: { from: 'departments', localField: 'departmentId', foreignField: '_id', as: 'dept' } },
+      { $lookup: { from: 'designations', localField: 'emp.designationId', foreignField: '_id', as: 'desig' } },
+      { $project: { notes: 0, aiInsight: 0 } }
+    ])
+  ]);
 
-  const departmentStats = Array.from(deptMap.values()).map((dept) => ({
-    ...dept,
-    averageRiskScore:
-      dept.totalEmployees > 0 ? Math.round(dept.totalScoreSum / dept.totalEmployees) : 0
+  const empIds = rows.map((r) => r.employeeId);
+  const [history, actions] = await Promise.all([historyFor(empIds, 12), lastActionsFor(empIds)]);
+  const scores = rows.map(({ emp, dept, desig, ...r }) => ({
+    ...r,
+    employeeId: emp
+      ? {
+          _id: emp._id,
+          name: emp.name,
+          employeeCode: emp.employeeCode,
+          avatar: emp.avatar,
+          email: emp.email,
+          status: emp.status,
+          joiningDate: emp.joiningDate,
+          designation: desig[0]?.title || ''
+        }
+      : r.employeeId,
+    departmentId: dept[0] ? { _id: dept[0]._id, name: dept[0].name, code: dept[0].code } : r.departmentId,
+    history: history.get(idStr(r.employeeId)) || [],
+    lastAction: actions.get(idStr(r.employeeId)) || null
   }));
 
-  return departmentStats;
-}
+  return { scores, pagination: { page: Number(page), limit: numLimit, total, pages: Math.ceil(total / numLimit) || 1 } };
+};
 
-/**
- * 17.4: Add retention intervention note
- */
-export async function addRetentionNote(scoreId, notePayload, user) {
-  const scopeInfo = await resolveUserScope(user);
+/** Accepts a score id or an employee id. */
+const findScore = async (id) =>
+  (await AttritionScore.findById(id)) || (await AttritionScore.findOne({ employeeId: id }));
 
-  const score = await AttritionScore.findById(scoreId);
-  if (!score) {
-    throw new ApiError(404, 'Attrition score document not found.');
-  }
-
-  if (scopeInfo.scope === 'team' && String(score.departmentId) !== String(scopeInfo.departmentId)) {
-    throw new ApiError(403, 'Access denied: Cannot add notes for employees outside your department.');
-  }
-
-  // Strip potential script tags (and content) / HTML tags to immunize against stored XSS
-  const sanitizedNote = (notePayload.note || '')
-    .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '')
-    .replace(/<[^>]*>?/gm, '')
-    .trim();
-  if (!sanitizedNote) {
-    throw new ApiError(400, 'Retention note content cannot be empty or purely HTML tags.');
-  }
-
-  const newNote = {
-    note: sanitizedNote,
-    actionTaken: notePayload.actionTaken || 'One-on-One Wellness Check',
-    authorId: user._id,
-    authorName: user.name || user.email || 'HR Professional',
-    followUpDate: notePayload.followUpDate || null
+export const getAttritionScoreById = async (id, user, scope) => {
+  const doc = await findScore(id);
+  if (!doc) throw new ApiError(404, 'Attrition risk score record not found.');
+  await assertInScope(doc.employeeId, user, scope);
+  const score = await AttritionScore.findById(doc._id)
+    .populate({ path: 'employeeId', select: EMP_FIELDS, populate: [{ path: 'designationId', select: 'title' }, { path: 'managerId', select: 'name' }] })
+    .populate('departmentId', 'name code')
+    .lean();
+  const [history, actions, model] = await Promise.all([
+    historyFor([doc.employeeId], 26),
+    RetentionAction.find({ employeeId: doc.employeeId }).sort({ createdAt: -1 }).populate('ownerId', 'email employeeId').lean(),
+    getModel()
+  ]);
+  const ownerNames = await Promise.all(actions.map((a) => (a.ownerId ? displayNameOf(a.ownerId._id) : 'Unassigned')));
+  return {
+    ...score,
+    history: history.get(idStr(doc.employeeId)) || [],
+    actions: actions.map((a, i) => ({ ...a, ownerId: a.ownerId?._id || null, ownerName: ownerNames[i] })),
+    model: { weights: model.weights, thresholds: model.thresholds, version: model.version }
   };
+};
 
-  score.notes.push(newNote);
-  await score.save();
+/** Weekly average risk from snapshots for a scope (and optional department / employee). */
+const weeklyTrend = async (match, weeks = 12) => {
+  const since = utcDay(new Date(Date.now() - weeks * 7 * DAY));
+  const rows = await AttritionSnapshot.aggregate([
+    { $match: { ...match, day: { $gte: since } } },
+    {
+      $group: {
+        _id: { $dateTrunc: { date: '$day', unit: 'week', startOfWeek: 'monday' } },
+        avg: { $avg: '$riskScore' },
+        high: { $sum: { $cond: [{ $eq: ['$riskLevel', 'High'] }, 1, 0] } },
+        leaving: { $sum: { $cond: [{ $eq: ['$riskLevel', 'Leaving'] }, 1, 0] } },
+        n: { $sum: 1 }
+      }
+    },
+    { $sort: { _id: 1 } }
+  ]);
+  return rows.map((r) => ({ week: r._id, avgRisk: Math.round(r.avg), high: r.high, leaving: r.leaving, count: r.n }));
+};
 
-  // Create audit trail record
-  await AuditLog.create({
-    actorId: user._id,
-    actorEmail: user.email || 'unknown',
-    actorRole: user?.role?.name || user?.role || 'HR Manager',
-    action: 'ATTRITION_NOTE_ADDED',
-    module: 'attrition',
-    targetId: score._id,
-    targetModel: 'AttritionScore',
-    details: {
-      actionTaken: newNote.actionTaken,
-      followUpDate: newNote.followUpDate
-    }
+export const getTrends = async ({ employeeId, departmentId, weeks = 12 }, user, scope) => {
+  const match = await scopeFilter(user, scope);
+  if (employeeId) {
+    await assertInScope(employeeId, user, scope);
+    match.employeeId = oid(employeeId);
+  }
+  if (departmentId) match.departmentId = oid(departmentId);
+  return weeklyTrend(match, Math.min(Math.max(Number(weeks) || 12, 4), 52));
+};
+
+export const getSummary = async (user, scope) => {
+  const match = await scopeFilter(user, scope);
+  const actionMatch = await scopeFilter(user, scope);
+  const now = new Date();
+
+  const [levels, agg, factorAgg, movers, actionCounts, upcoming, trend, model, last] = await Promise.all([
+    AttritionScore.aggregate([{ $match: match }, { $group: { _id: '$riskLevel', n: { $sum: 1 } } }]),
+    AttritionScore.aggregate([
+      { $match: match },
+      {
+        $group: {
+          _id: null,
+          avg: { $avg: { $cond: [{ $eq: ['$riskLevel', 'Leaving'] }, null, '$riskScore'] } },
+          rising: { $sum: { $cond: [{ $gte: [{ $subtract: ['$riskScore', { $ifNull: ['$previousScore', '$riskScore'] }] }, 5] }, 1, 0] } },
+          newHigh: { $sum: { $cond: [{ $and: [{ $eq: ['$riskLevel', 'High'] }, { $ne: ['$previousLevel', 'High'] }] }, 1, 0] } },
+          total: { $sum: 1 }
+        }
+      }
+    ]),
+    AttritionScore.aggregate([
+      { $match: { ...match, riskLevel: { $ne: 'Leaving' } } },
+      { $unwind: '$factors' },
+      { $match: { 'factors.scored': { $ne: false } } },
+      { $group: { _id: '$factors.key', label: { $first: '$factors.label' }, avgPoints: { $avg: '$factors.points' }, affected: { $sum: { $cond: [{ $gte: ['$factors.points', 3] }, 1, 0] } } } },
+      { $sort: { avgPoints: -1 } }
+    ]),
+    AttritionScore.aggregate([
+      { $match: { ...match, previousScore: { $ne: null } } },
+      { $addFields: { change: { $subtract: ['$riskScore', '$previousScore'] } } },
+      { $match: { change: { $ne: 0 } } },
+      { $sort: { change: -1 } },
+      { $lookup: { from: 'employees', localField: 'employeeId', foreignField: '_id', as: 'emp' } },
+      { $project: { riskScore: 1, riskLevel: 1, previousScore: 1, change: 1, 'emp.name': 1, 'emp.avatar': 1, 'emp.employeeCode': 1 } }
+    ]),
+    RetentionAction.aggregate([
+      { $match: actionMatch },
+      {
+        $group: {
+          _id: null,
+          open: { $sum: { $cond: [{ $eq: ['$status', 'open'] }, 1, 0] } },
+          overdue: { $sum: { $cond: [{ $and: [{ $eq: ['$status', 'open'] }, { $lt: ['$dueDate', now] }, { $ne: ['$dueDate', null] }] }, 1, 0] } },
+          done: { $sum: { $cond: [{ $eq: ['$status', 'done'] }, 1, 0] } }
+        }
+      }
+    ]),
+    RetentionAction.find({ ...actionMatch, status: 'open', dueDate: { $ne: null } })
+      .sort({ dueDate: 1 })
+      .limit(6)
+      .populate('employeeId', 'name avatar')
+      .lean(),
+    weeklyTrend(match, 12),
+    getModel(),
+    AttritionScore.findOne(match).sort({ calculatedAt: -1 }).select('calculatedAt').lean()
+  ]);
+
+  const distribution = { Low: 0, Medium: 0, High: 0, Leaving: 0 };
+  levels.forEach((l) => (distribution[l._id] = l.n));
+  const shapeMover = (m) => ({
+    scoreId: m._id,
+    name: m.emp?.[0]?.name || 'Employee',
+    avatar: m.emp?.[0]?.avatar || '',
+    employeeCode: m.emp?.[0]?.employeeCode || '',
+    riskScore: m.riskScore,
+    riskLevel: m.riskLevel,
+    change: m.change
   });
 
-  return score;
-}
+  return {
+    totals: {
+      employees: agg[0]?.total || 0,
+      avgRisk: Math.round(agg[0]?.avg || 0),
+      high: distribution.High,
+      leaving: distribution.Leaving,
+      rising: agg[0]?.rising || 0,
+      newHigh: agg[0]?.newHigh || 0,
+      openActions: actionCounts[0]?.open || 0,
+      overdueActions: actionCounts[0]?.overdue || 0,
+      doneActions: actionCounts[0]?.done || 0
+    },
+    distribution,
+    drivers: factorAgg.map((f) => ({ key: f._id, label: f.label, avgPoints: Math.round(f.avgPoints * 10) / 10, affected: f.affected })),
+    moversUp: movers.filter((m) => m.change > 0).slice(0, 5).map(shapeMover),
+    moversDown: movers.filter((m) => m.change < 0).slice(-5).reverse().map(shapeMover),
+    upcomingActions: upcoming.map((a) => ({
+      _id: a._id,
+      type: a.type,
+      note: a.note,
+      dueDate: a.dueDate,
+      overdue: a.dueDate < now,
+      employee: { _id: a.employeeId?._id, name: a.employeeId?.name, avatar: a.employeeId?.avatar },
+      scoreId: a.scoreId
+    })),
+    trend,
+    lastCalculatedAt: last?.calculatedAt || null,
+    model: { version: model.version, thresholds: model.thresholds },
+    ai: { provider: getAvailableProviders()[0]?.name || null }
+  };
+};
+
+export const getDepartmentRiskAnalytics = async (user, scope) => {
+  const match = await scopeFilter(user, scope);
+  const rows = await AttritionScore.aggregate([
+    { $match: match },
+    {
+      $group: {
+        _id: '$departmentId',
+        totalEmployees: { $sum: 1 },
+        highRisk: { $sum: { $cond: [{ $eq: ['$riskLevel', 'High'] }, 1, 0] } },
+        mediumRisk: { $sum: { $cond: [{ $eq: ['$riskLevel', 'Medium'] }, 1, 0] } },
+        lowRisk: { $sum: { $cond: [{ $eq: ['$riskLevel', 'Low'] }, 1, 0] } },
+        leaving: { $sum: { $cond: [{ $eq: ['$riskLevel', 'Leaving'] }, 1, 0] } },
+        avg: { $avg: { $cond: [{ $eq: ['$riskLevel', 'Leaving'] }, null, '$riskScore'] } },
+        prevAvg: { $avg: { $cond: [{ $eq: ['$riskLevel', 'Leaving'] }, null, '$previousScore'] } },
+        ...Object.fromEntries(SIGNALS.map(({ key }) => [`sig_${key}`, { $avg: `$breakdown.${key}` }]))
+      }
+    },
+    { $lookup: { from: 'departments', localField: '_id', foreignField: '_id', as: 'dept' } },
+    { $sort: { avg: -1 } }
+  ]);
+  return rows.map((r) => ({
+    departmentId: r._id ? String(r._id) : null,
+    departmentName: r.dept[0]?.name || 'No department',
+    departmentCode: r.dept[0]?.code || '-',
+    totalEmployees: r.totalEmployees,
+    highRisk: r.highRisk,
+    mediumRisk: r.mediumRisk,
+    lowRisk: r.lowRisk,
+    leaving: r.leaving,
+    averageRiskScore: Math.round(r.avg || 0),
+    change: r.prevAvg != null ? Math.round((r.avg || 0) - r.prevAvg) : null,
+    signals: Object.fromEntries(SIGNALS.map(({ key }) => [key, Math.round((r[`sig_${key}`] || 0) * 10) / 10]))
+  }));
+};
+
+// ─── AI insight ───────────────────────────────────────────────────────────
+
+export const getInsight = async (id, user, scope, { force = false } = {}) => {
+  const score = await findScore(id);
+  if (!score) throw new ApiError(404, 'Attrition risk score record not found.');
+  await assertInScope(score.employeeId, user, scope);
+  const { insight, fresh } = await generateInsight(score.toObject(), { force });
+  if (fresh) await AttritionScore.updateOne({ _id: score._id }, { $set: { aiInsight: insight } });
+  return insight;
+};
+
+// ─── retention actions ────────────────────────────────────────────────────
+
+const ownerOk = async (ownerId) => {
+  const u = await User.findOne({ _id: ownerId, isActive: true, isDeleted: { $ne: true } }).populate('roles').lean();
+  if (!u || !userHasPermission(u, 'attrition.view')) throw new ApiError(400, 'The owner must be an active user with attrition access.');
+};
+
+export const listOwners = async () => {
+  const roles = await Role.find({
+    $or: [{ name: 'Super Admin' }, { permissions: { $elemMatch: { action: { $in: ['attrition.view', 'attrition.manage', 'manage'] } } } }]
+  }).distinct('_id');
+  const users = await User.find({ roles: { $in: roles }, isActive: true, isDeleted: { $ne: true } })
+    .select('email employeeId')
+    .populate('employeeId', 'name avatar')
+    .lean();
+  return users
+    .map((u) => ({ _id: u._id, name: u.employeeId?.name || u.email.split('@')[0], avatar: u.employeeId?.avatar || '' }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+};
+
+export const createAction = async (id, payload, user, scope) => {
+  const score = await findScore(id);
+  if (!score) throw new ApiError(404, 'Attrition score document not found.');
+  await assertInScope(score.employeeId, user, scope);
+  const note = stripHtml(payload.note);
+  if (!note) throw new ApiError(400, 'Retention note content cannot be empty or purely HTML tags.');
+  const ownerId = payload.ownerId || user._id;
+  if (idStr(ownerId) !== idStr(user._id)) await ownerOk(ownerId);
+
+  const action = await RetentionAction.create({
+    employeeId: score.employeeId,
+    departmentId: score.departmentId,
+    scoreId: score._id,
+    type: payload.type || payload.actionTaken || 'One-on-One Wellness Check',
+    note,
+    ownerId,
+    dueDate: payload.dueDate || payload.followUpDate || null,
+    riskAtCreation: score.riskScore,
+    source: payload.source || 'manual',
+    createdBy: user._id
+  });
+  await recordAuditLog({
+    actor: user,
+    action: 'ATTRITION_ACTION_CREATED',
+    entity: 'Attrition',
+    entityId: action._id,
+    details: { employeeId: score.employeeId, type: action.type, dueDate: action.dueDate }
+  });
+  if (idStr(ownerId) !== idStr(user._id)) {
+    notify([ownerId], {
+      module: 'attrition',
+      priority: 'normal',
+      title: 'Retention action assigned to you',
+      body: `${action.type}: ${note.slice(0, 90)}`,
+      link: `/attrition/employees/${score._id}`
+    }).catch(() => {});
+  }
+  return action;
+};
+
+/** Counts over the whole scoped (and owner-filtered) set, so KPI tiles don't depend on the page shown. */
+const actionCounts = async (base) => {
+  const now = new Date();
+  const [open, overdue, done30, cancelled, drop] = await Promise.all([
+    RetentionAction.countDocuments({ ...base, status: 'open' }),
+    RetentionAction.countDocuments({ ...base, status: 'open', dueDate: { $lt: now } }),
+    RetentionAction.countDocuments({ ...base, status: 'done', completedAt: { $gte: new Date(now.getTime() - 30 * DAY) } }),
+    RetentionAction.countDocuments({ ...base, status: 'cancelled' }),
+    // Risk at creation minus the employee's live score, over completed actions that have both
+    RetentionAction.aggregate([
+      { $match: { ...base, status: 'done', riskAtCreation: { $ne: null } } },
+      { $lookup: { from: AttritionScore.collection.name, localField: 'employeeId', foreignField: 'employeeId', as: 's' } },
+      { $unwind: '$s' },
+      { $group: { _id: null, avg: { $avg: { $subtract: ['$riskAtCreation', '$s.riskScore'] } }, n: { $sum: 1 } } }
+    ])
+  ]);
+  const done = await RetentionAction.countDocuments({ ...base, status: 'done' });
+  return { open, overdue, done, done30, cancelled, avgRiskDrop: drop[0] ? Math.round(drop[0].avg * 10) / 10 : null, riskDropSample: drop[0]?.n || 0 };
+};
+
+export const listActions = async (query, user, scope) => {
+  const base = await scopeFilter(user, scope);
+  if (query.ownerId) base.ownerId = oid(query.ownerId);
+  if (query.mine === 'true') base.ownerId = user._id;
+  if (query.employeeId) base.employeeId = base.employeeId
+    ? { $in: base.employeeId.$in.filter((x) => idStr(x) === idStr(query.employeeId)) }
+    : oid(query.employeeId);
+
+  const filter = { ...base };
+  if (query.status) filter.status = query.status;
+  if (query.overdue === 'true') Object.assign(filter, { status: 'open', dueDate: { $lt: new Date() } });
+
+  const limit = Math.min(Number(query.limit) || 20, 500);
+  const page = Math.max(1, Number(query.page) || 1);
+  const [rows, total, counts] = await Promise.all([
+    RetentionAction.find(filter)
+      .sort({ status: 1, dueDate: 1, createdAt: -1 })
+      .skip((page - 1) * limit)
+      .limit(limit)
+      .populate('employeeId', 'name avatar employeeCode')
+      .populate('departmentId', 'name')
+      .lean(),
+    RetentionAction.countDocuments(filter),
+    actionCounts(base)
+  ]);
+  const scoreRows = await AttritionScore.find({ employeeId: { $in: rows.map((r) => r.employeeId?._id).filter(Boolean) } })
+    .select('employeeId riskScore riskLevel')
+    .lean();
+  const current = new Map(scoreRows.map((s) => [idStr(s.employeeId), s]));
+  const owners = await Promise.all(rows.map((r) => displayNameOf(r.ownerId)));
+  const now = Date.now();
+  const actions = rows.map((r, i) => ({
+    ...r,
+    ownerName: owners[i],
+    overdue: r.status === 'open' && r.dueDate && new Date(r.dueDate).getTime() < now,
+    currentRisk: current.get(idStr(r.employeeId?._id)) || null
+  }));
+  return { actions, pagination: { page, limit, total, pages: Math.ceil(total / limit) || 1, counts } };
+};
+
+export const updateAction = async (actionId, payload, user, scope) => {
+  const action = await RetentionAction.findById(actionId);
+  if (!action) throw new ApiError(404, 'Retention action not found.');
+  await assertInScope(action.employeeId, user, scope);
+  if (payload.ownerId && idStr(payload.ownerId) !== idStr(action.ownerId)) {
+    await ownerOk(payload.ownerId);
+    action.ownerId = payload.ownerId;
+  }
+  if (payload.dueDate !== undefined) action.dueDate = payload.dueDate;
+  if (payload.note !== undefined) action.note = stripHtml(payload.note) || action.note;
+  if (payload.outcome !== undefined) action.outcome = stripHtml(payload.outcome);
+  if (payload.status && payload.status !== action.status) {
+    action.status = payload.status;
+    action.completedAt = payload.status === 'done' ? new Date() : null;
+  }
+  await action.save();
+  await recordAuditLog({
+    actor: user,
+    action: 'ATTRITION_ACTION_UPDATED',
+    entity: 'Attrition',
+    entityId: action._id,
+    details: { status: action.status }
+  });
+  return action;
+};
+
+/** Daily: remind owners of open actions due today or overdue, once per day. */
+export const sendActionReminders = async () => {
+  const startOfDay = utcDay();
+  const endOfDay = new Date(startOfDay.getTime() + DAY);
+  const due = await RetentionAction.find({
+    status: 'open',
+    dueDate: { $ne: null, $lt: endOfDay },
+    $or: [{ lastReminderAt: null }, { lastReminderAt: { $lt: startOfDay } }]
+  })
+    .populate('employeeId', 'name')
+    .lean();
+  for (const a of due) {
+    const overdue = new Date(a.dueDate) < startOfDay;
+    await notify([a.ownerId], {
+      module: 'attrition',
+      priority: overdue ? 'high' : 'normal',
+      title: overdue ? 'Retention action overdue' : 'Retention action due today',
+      body: `${a.type} for ${a.employeeId?.name || 'an employee'}: ${a.note.slice(0, 80)}`,
+      link: `/attrition/employees/${a.scoreId || ''}`
+    }).catch(() => {});
+  }
+  if (due.length) await RetentionAction.updateMany({ _id: { $in: due.map((a) => a._id) } }, { $set: { lastReminderAt: new Date() } });
+  return { reminded: due.length };
+};
+
+// Legacy notes API (old UI / tests): notes are now retention actions
+const actionAsNote = (a, authorName) => ({
+  _id: a._id,
+  note: a.note,
+  actionTaken: a.type,
+  authorId: a.createdBy,
+  authorName,
+  followUpDate: a.dueDate,
+  status: a.status,
+  createdAt: a.createdAt
+});
+
+export const getRetentionNotes = async (id, user, scope) => {
+  const score = await findScore(id);
+  if (!score) throw new ApiError(404, 'Attrition score document not found.');
+  await assertInScope(score.employeeId, user, scope);
+  const actions = await RetentionAction.find({ employeeId: score.employeeId }).sort({ createdAt: 1 }).lean();
+  const names = await Promise.all(actions.map((a) => displayNameOf(a.createdBy)));
+  return [...(score.notes || []).map((n) => n.toObject?.() || n), ...actions.map((a, i) => actionAsNote(a, names[i]))];
+};
+
+export const addRetentionNote = async (id, payload, user, scope) => {
+  await createAction(id, { ...payload, type: payload.actionTaken }, user, scope);
+  const score = await findScore(id);
+  return { ...score.toObject(), notes: await getRetentionNotes(id, user, scope) };
+};
+
+// ─── model settings + accuracy ────────────────────────────────────────────
+
+export const getModelSettings = async (scope) => {
+  requireAll(scope);
+  const model = await getModel();
+  return { ...model, signals: SIGNALS };
+};
+
+export const updateModelSettings = async (payload, user, scope) => {
+  requireAll(scope);
+  const model = await saveModel(payload, user._id);
+  await recordAuditLog({
+    actor: user,
+    action: 'ATTRITION_MODEL_UPDATED',
+    entity: 'Attrition',
+    details: { version: model.version, weights: model.weights, thresholds: model.thresholds }
+  });
+  return { ...model, signals: SIGNALS };
+};
 
 /**
- * 17.4: Get retention intervention notes for an employee
+ * How well did past readings predict real exits? For each leaver in the last 12 months, take the
+ * latest reading at least 14 days before they resigned (or left). For stayers, the reading closest
+ * to 90 days ago. "Flagged" = High (strict) or High+Medium (broad).
  */
-export async function getRetentionNotes(scoreId, user) {
-  const scopeInfo = await resolveUserScope(user);
+export const getBacktest = async (scope) => {
+  requireAll(scope);
+  const yearAgo = new Date(Date.now() - 365 * DAY);
 
-  const score = await AttritionScore.findById(scoreId).select('notes departmentId employeeId').lean();
-  if (!score) {
-    throw new ApiError(404, 'Attrition score document not found.');
+  const resignations = await Resignation.find({ status: 'accepted', isDeleted: { $ne: true }, submissionDate: { $gte: yearAgo } })
+    .select('employeeId submissionDate')
+    .lean();
+  const terminated = await Employee.find({ status: { $in: ['Resigned', 'Terminated'] }, updatedAt: { $gte: yearAgo } })
+    .select('_id updatedAt')
+    .lean();
+  const cutoffs = new Map();
+  resignations.forEach((r) => cutoffs.set(idStr(r.employeeId), new Date(r.submissionDate)));
+  terminated.forEach((t) => {
+    if (!cutoffs.has(idStr(t._id))) cutoffs.set(idStr(t._id), new Date(t.updatedAt));
+  });
+
+  const leavers = [];
+  for (const [empId, cutoff] of cutoffs) {
+    const snap = await AttritionSnapshot.findOne({
+      employeeId: empId,
+      riskLevel: { $ne: 'Leaving' },
+      day: { $lte: new Date(cutoff.getTime() - 14 * DAY) }
+    })
+      .sort({ day: -1 })
+      .lean();
+    if (snap) leavers.push(snap);
   }
 
-  if (scopeInfo.scope === 'team' && String(score.departmentId) !== String(scopeInfo.departmentId)) {
-    throw new ApiError(403, 'Access denied: Cannot view notes for employees outside your department.');
-  }
+  const stayerIds = await Employee.find({ status: { $in: ['Active', 'Probation'] }, isDeleted: { $ne: true } }).distinct('_id');
+  const target = new Date(Date.now() - 90 * DAY);
+  const stayers = await AttritionSnapshot.aggregate([
+    { $match: { employeeId: { $in: stayerIds }, riskLevel: { $ne: 'Leaving' }, day: { $lte: target } } },
+    { $sort: { day: -1 } },
+    { $group: { _id: '$employeeId', riskLevel: { $first: '$riskLevel' }, riskScore: { $first: '$riskScore' } } }
+  ]);
 
-  return score.notes || [];
-}
+  const evaluate = (flagged) => {
+    const tp = leavers.filter((s) => flagged.includes(s.riskLevel)).length;
+    const fn = leavers.length - tp;
+    const fp = stayers.filter((s) => flagged.includes(s.riskLevel)).length;
+    const tn = stayers.length - fp;
+    const pct = (a, b) => (b ? Math.round((a / b) * 100) : null);
+    return { tp, fn, fp, tn, precision: pct(tp, tp + fp), recall: pct(tp, tp + fn), accuracy: pct(tp + tn, tp + tn + fp + fn) };
+  };
+
+  const byLevel = ['Low', 'Medium', 'High'].map((level) => ({
+    level,
+    leavers: leavers.filter((s) => s.riskLevel === level).length,
+    stayers: stayers.filter((s) => s.riskLevel === level).length
+  }));
+
+  return {
+    sample: { leavers: leavers.length, stayers: stayers.length, exitsWithoutHistory: cutoffs.size - leavers.length },
+    enoughData: leavers.length >= 5 && stayers.length >= 10,
+    strict: evaluate(['High']),
+    broad: evaluate(['High', 'Medium']),
+    byLevel,
+    avgScoreLeavers: leavers.length ? Math.round(leavers.reduce((a, s) => a + s.riskScore, 0) / leavers.length) : null,
+    avgScoreStayers: stayers.length ? Math.round(stayers.reduce((a, s) => a + s.riskScore, 0) / stayers.length) : null
+  };
+};

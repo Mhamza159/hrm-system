@@ -60,11 +60,17 @@ const attritionScoreSchema = new mongoose.Schema(
       unique: true,
       index: true
     },
+    // Employees without a department are still scored
     departmentId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Department',
-      required: true,
+      default: null,
       index: true
+    },
+    managerId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Employee',
+      default: null
     },
     riskScore: {
       type: Number,
@@ -73,25 +79,45 @@ const attritionScoreSchema = new mongoose.Schema(
       max: 100,
       index: true
     },
+    // 'Leaving' = resignation submitted/accepted or serving notice (confirmed, not predicted)
     riskLevel: {
       type: String,
       required: true,
-      enum: ['Low', 'Medium', 'High'],
+      enum: ['Low', 'Medium', 'High', 'Leaving'],
       index: true
     },
+    // Points per signal (keys from attrition.engine SIGNALS)
     breakdown: {
-      attendance: { type: Number, default: 0 },
-      salaryStagnation: { type: Number, default: 0 },
-      appraisal: { type: Number, default: 0 },
-      tenure: { type: Number, default: 0 },
-      engagement: { type: Number, default: 0 }
+      type: mongoose.Schema.Types.Mixed,
+      default: {}
     },
+    factors: [
+      {
+        _id: false,
+        key: String,
+        label: String,
+        value: Number,
+        weight: Number,
+        points: Number,
+        scored: Boolean,
+        detail: String
+      }
+    ],
     topFactors: [
       {
         type: String,
         trim: true
       }
     ],
+    // Previous run, for "risk went up / down"
+    previousScore: { type: Number, default: null },
+    previousLevel: { type: String, default: null },
+    modelVersion: { type: Number, default: 1 },
+    // LLM explanation and retention plan, cached until the factors change
+    aiInsight: {
+      type: mongoose.Schema.Types.Mixed,
+      default: null
+    },
     calculatedAt: {
       type: Date,
       default: Date.now,

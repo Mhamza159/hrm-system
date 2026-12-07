@@ -212,10 +212,13 @@ describe('Module M17 — Attrition Prediction Test Suite (Rows 17.1 to 17.5)', (
     it('should accurately calculate high risk score and contributing factors for stagnant employee', async () => {
       const score = await AttritionScore.findOne({ employeeId: highRiskEmployee._id }).lean();
       expect(score).toBeDefined();
-      expect(score.riskScore).toBeGreaterThanOrEqual(70);
+      // Engine v2: weighted signals, High >= 60; signals without company data are left out
+      expect(score.riskScore).toBeGreaterThanOrEqual(60);
       expect(score.riskLevel).toBe('High');
-      expect(score.breakdown.attendance).toBeGreaterThanOrEqual(30);
-      expect(score.breakdown.salaryStagnation).toBe(25);
+      const f = Object.fromEntries(score.factors.map((x) => [x.key, x]));
+      expect(f.attendance.value).toBe(1);
+      expect(f.compensation.points).toBeGreaterThan(15);
+      expect(f.performance.scored).toBe(false);
       expect(score.topFactors.length).toBeGreaterThan(0);
 
       highRiskScoreDoc = score;

@@ -83,15 +83,8 @@ const hrUserIds = async () => (await usersWithRole('HR Manager')).map((u) => u._
  * Employee ids the caller may see, or null when unrestricted.
  * @returns {Promise<null|import('mongoose').Types.ObjectId[]>}
  */
-export const scopedEmployeeIds = async (user, scope) => {
-  if (scope === 'all') return null;
-  const me = await Employee.findOne({ userId: user._id, isDeleted: false }).select('_id departmentId').lean();
-  if (!me) return [];
-  if (scope !== 'department' && scope !== 'team') return [me._id];
-  const headed = await Department.find({ headId: user._id }).distinct('_id');
-  const depts = [me.departmentId, ...headed].filter(Boolean);
-  return Employee.find({ isDeleted: false, $or: [{ departmentId: { $in: depts } }, { managerId: me._id }, { _id: me._id }] }).distinct('_id');
-};
+export { scopedEmployeeIds } from '../../utils/scopedEmployees.js';
+import { scopedEmployeeIds } from '../../utils/scopedEmployees.js';
 
 const assertInScope = async (employeeId, user, scope, what = 'record') => {
   const ids = await scopedEmployeeIds(user, scope);
