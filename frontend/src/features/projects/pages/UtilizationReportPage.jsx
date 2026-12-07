@@ -21,6 +21,7 @@ import { ScreenSkeleton } from '../../../components/common/ScreenSkeleton.jsx';
 import { RefreshButton } from '../../../components/common/RefreshButton.jsx';
 import { inputCls } from '../../../components/common/kit.jsx';
 import { useSafeMotion } from '../../../lib/motion.js';
+import { Select } from '../../../components/common/Select.jsx';
 
 const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const PRESETS = (() => {
@@ -110,14 +111,14 @@ export const UtilizationReportPage = () => {
           <span className="hidden text-xs text-slate-400 sm:inline">to</span>
           <input type="date" aria-label="To" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} className={`${inputCls} sm:w-40`} />
           {utilizationAcrossDepartments && (
-            <select aria-label="Department" value={deptId} onChange={(e) => setDeptId(e.target.value)} className={`${inputCls} sm:w-48`}>
+            <Select aria-label="Department" value={deptId} onChange={(e) => setDeptId(e.target.value)} className={`${inputCls} sm:w-48`}>
               <option value="">All departments</option>
               {departments.map((d) => (
                 <option key={d._id} value={d._id}>
                   {d.name}
                 </option>
               ))}
-            </select>
+            </Select>
           )}
         </div>
       </div>

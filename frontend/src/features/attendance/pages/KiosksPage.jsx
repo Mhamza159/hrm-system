@@ -38,6 +38,7 @@ import { usePermission } from '../../../hooks/usePermission.js';
 import { useAuth } from '../../../hooks/useAuth.js';
 import { toast } from 'sonner';
 import { ConfirmDialog } from '../../../components/common/ConfirmDialog.jsx';
+import { Select } from '../../../components/common/Select.jsx';
 
 export const KiosksPage = () => {
   const navigate = useNavigate();
@@ -201,7 +202,7 @@ export const KiosksPage = () => {
         </div>
 
         <div>
-          <select
+          <Select
             value={typeFilter}
             onChange={(e) => setTypeFilter(e.target.value)}
             className="w-full h-10 px-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all cursor-pointer"
@@ -210,7 +211,7 @@ export const KiosksPage = () => {
             <option value="both">Both (Entry & Exit)</option>
             <option value="entry">Entry Only</option>
             <option value="exit">Exit Only</option>
-          </select>
+          </Select>
         </div>
       </div>
 

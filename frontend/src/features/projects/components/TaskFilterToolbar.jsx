@@ -7,6 +7,7 @@
 import React from 'react';
 import { AlertCircle, Command, RotateCcw, Search, ShieldCheck, User, X } from 'lucide-react';
 import { TASK_PRIORITY, TASK_STATUS } from './projectParts.jsx';
+import { Select } from '../../../components/common/Select.jsx';
 
 export const EMPTY_TASK_FILTERS = { search: '', status: '', priority: '', projectId: '', overdue: false, mine: false, review: false };
 
@@ -58,33 +59,33 @@ export const TaskFilterToolbar = ({ filters, onChange, onOpenGlobalSearch, proje
       </div>
 
       {projects.length > 0 && (
-        <select value={f.projectId} onChange={(e) => set('projectId', e.target.value)} aria-label="Project" className={`${selectCls} max-w-[200px]`}>
+        <Select value={f.projectId} onChange={(e) => set('projectId', e.target.value)} aria-label="Project" className={`${selectCls} max-w-[200px]`}>
           <option value="">All projects</option>
           {projects.map((p) => (
             <option key={p._id} value={p._id}>
               {p.code ? `${p.code} · ${p.name}` : p.name}
             </option>
           ))}
-        </select>
+        </Select>
       )}
 
-      <select value={f.status} onChange={(e) => set('status', e.target.value)} aria-label="Status" className={selectCls}>
+      <Select value={f.status} onChange={(e) => set('status', e.target.value)} aria-label="Status" className={selectCls}>
         <option value="">Any status</option>
         {Object.entries(TASK_STATUS).map(([id, m]) => (
           <option key={id} value={id}>
             {m.label}
           </option>
         ))}
-      </select>
+      </Select>
 
-      <select value={f.priority} onChange={(e) => set('priority', e.target.value)} aria-label="Priority" className={selectCls}>
+      <Select value={f.priority} onChange={(e) => set('priority', e.target.value)} aria-label="Priority" className={selectCls}>
         <option value="">Any priority</option>
         {Object.entries(TASK_PRIORITY).map(([id, m]) => (
           <option key={id} value={id}>
             {m.label}
           </option>
         ))}
-      </select>
+      </Select>
 
       {showMine && (
         <Toggle on={f.mine} onClick={() => set('mine', !f.mine)} icon={User}>

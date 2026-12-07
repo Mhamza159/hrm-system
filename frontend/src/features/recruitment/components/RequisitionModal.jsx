@@ -13,6 +13,7 @@ import { useGetMyProfileQuery } from '../../employees/employeesApi.js';
 import { usePermission } from '../../../hooks/usePermission.js';
 import { Dialog, Field, btn, inputCls, textareaCls } from '../../../components/common/kit.jsx';
 import { ChipsInput, EMPLOYMENT_TYPES } from './recruitmentParts.jsx';
+import { Select } from '../../../components/common/Select.jsx';
 
 export const RequisitionModal = ({ isOpen, onClose }) => {
   const { canScope } = usePermission();
@@ -96,24 +97,24 @@ export const RequisitionModal = ({ isOpen, onClose }) => {
         )}
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Department" htmlFor="req-dept" hint={!companyWide ? 'Your department' : undefined}>
-            <select id="req-dept" className={inputCls} value={f.departmentId || ''} disabled={!companyWide} onChange={(e) => setF((s) => ({ ...s, departmentId: e.target.value, designationId: '' }))}>
+            <Select id="req-dept" className={inputCls} value={f.departmentId || ''} disabled={!companyWide} onChange={(e) => setF((s) => ({ ...s, departmentId: e.target.value, designationId: '' }))}>
               <option value="">Choose…</option>
               {departments.map((d) => <option key={d._id} value={d._id}>{d.name}</option>)}
-            </select>
+            </Select>
           </Field>
           <Field label="Designation" htmlFor="req-des">
-            <select id="req-des" className={inputCls} value={f.designationId || ''} onChange={set('designationId')} disabled={!f.departmentId}>
+            <Select id="req-des" className={inputCls} value={f.designationId || ''} onChange={set('designationId')} disabled={!f.departmentId}>
               <option value="">{f.departmentId ? 'Choose…' : 'Choose a department first'}</option>
               {designations.map((d) => <option key={d._id} value={d._id}>{d.title}</option>)}
-            </select>
+            </Select>
           </Field>
           <Field label="People needed" htmlFor="req-count">
             <input id="req-count" type="number" min="1" max="50" className={inputCls} value={f.openingsCount ?? 1} onChange={set('openingsCount')} />
           </Field>
           <Field label="Type" htmlFor="req-type">
-            <select id="req-type" className={inputCls} value={f.employmentType || 'Full-time'} onChange={set('employmentType')}>
+            <Select id="req-type" className={inputCls} value={f.employmentType || 'Full-time'} onChange={set('employmentType')}>
               {EMPLOYMENT_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
-            </select>
+            </Select>
           </Field>
           <Field label="Salary from (PKR / month)" htmlFor="req-min">
             <input id="req-min" type="number" min="1" className={inputCls} value={f.minSalary ?? ''} onChange={set('minSalary')} />

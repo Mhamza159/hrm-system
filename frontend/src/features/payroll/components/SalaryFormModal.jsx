@@ -13,6 +13,7 @@ import { SalaryComponents, StatutoryFields, GrossPreview, salaryPayload, pkr, fi
 import { PersonAvatar } from '../../../components/common/Person.jsx';
 import { useAuth } from '../../../hooks/useAuth.js';
 import { usePermission } from '../../../hooks/usePermission.js';
+import { Select } from '../../../components/common/Select.jsx';
 
 const today = () => new Date().toISOString().split('T')[0];
 const EMPTY = {
@@ -73,8 +74,8 @@ export function SalaryFormModal({ isOpen, onClose, onSuccess, initialEmployeeId 
   };
 
   return (
-    <div role="dialog" aria-modal="true" aria-labelledby="salary-form-title" onClick={() => !isLoading && onClose()} className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-6 bg-slate-900/40 backdrop-blur-sm animate-in fade-in duration-150">
-      <div onClick={(e) => e.stopPropagation()} className="w-full max-w-2xl max-h-[calc(100vh-1.5rem)] sm:max-h-[calc(100vh-3rem)] flex flex-col rounded-2xl border border-[#EAECF0] dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150">
+    <div role="dialog" aria-modal="true" aria-labelledby="salary-form-title" onClick={() => !isLoading && onClose()} className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-6 animate-in fade-in duration-150">
+      <div onClick={(e) => e.stopPropagation()} className="w-full max-w-2xl max-h-[calc(100vh-1.5rem)] sm:max-h-[calc(100vh-3rem)] flex flex-col rounded-2xl border border-[#EAECF0] dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden animate-in zoom-in-95 duration-150 shadow-[0_10px_40px_rgba(15,23,42,0.18)] dark:shadow-[0_10px_40px_rgba(0,0,0,0.55)]">
         <header className="flex items-start justify-between gap-4 px-6 pt-5 pb-4 border-b border-slate-100 dark:border-slate-800">
           <div className="flex items-start gap-3">
             <span className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 text-[#00C471] flex items-center justify-center shrink-0">
@@ -85,7 +86,7 @@ export function SalaryFormModal({ isOpen, onClose, onSuccess, initialEmployeeId 
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Monthly amounts in PKR. Payroll pays from the effective date.</p>
             </div>
           </div>
-          <button type="button" onClick={onClose} disabled={isLoading} aria-label="Close" className="p-2 -mr-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-50">
+          <button type="button" onClick={onClose} disabled={isLoading} aria-label="Close" className="p-2 -mr-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:bg-[#13221B] cursor-pointer disabled:opacity-50">
             <X className="w-5 h-5" />
           </button>
         </header>
@@ -116,14 +117,14 @@ export function SalaryFormModal({ isOpen, onClose, onSuccess, initialEmployeeId 
                   <span className="block mb-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
                     Employee <span className="text-rose-500">*</span>
                   </span>
-                  <select id="sal-employee" required value={form.employeeId} onChange={(e) => set({ employeeId: e.target.value })} className={fieldCls}>
+                  <Select id="sal-employee" required value={form.employeeId} onChange={(e) => set({ employeeId: e.target.value })} className={fieldCls}>
                     <option value="">{isLoadingPeople ? 'Loading…' : candidates.length ? 'Choose an employee' : 'Everyone already has a salary'}</option>
                     {candidates.map((emp) => (
                       <option key={emp._id} value={emp._id}>
                         {emp.name} ({emp.employeeCode})
                       </option>
                     ))}
-                  </select>
+                  </Select>
                   <span className="block mt-1 text-[11px] text-slate-500">Only employees without a salary are listed. Use Revise to change an existing one.</span>
                 </label>
               )}
@@ -148,7 +149,7 @@ export function SalaryFormModal({ isOpen, onClose, onSuccess, initialEmployeeId 
           </div>
 
           <footer className="flex items-center justify-end gap-2.5 px-6 py-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900">
-            <button type="button" disabled={isLoading} onClick={onClose} className="h-9 px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-50">
+            <button type="button" disabled={isLoading} onClick={onClose} className="h-9 px-4 rounded-xl border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#111D17] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#13221B] cursor-pointer disabled:opacity-50">
               Cancel
             </button>
             <button type="submit" disabled={isLoading} className="h-9 px-5 rounded-xl bg-[#00C471] hover:bg-[#049856] text-white text-xs font-bold shadow-sm cursor-pointer disabled:opacity-50 inline-flex items-center gap-2">

@@ -32,6 +32,7 @@ import { btn, cardCls, inputCls } from '../../../components/common/kit.jsx';
 import { Explainer, KpiGrid, KpiTile } from '../../projects/components/reportKit.jsx';
 import { tabBarCls, tabCls, tintBtn } from '../../projects/components/projectParts.jsx';
 import { springs, staggerItem, staggerList } from '../../../lib/motion.js';
+import { Select } from '../../../components/common/Select.jsx';
 
 const STATUS_TABS = ['all', 'Draft', 'Active', 'Closed'];
 const THIS_YEAR = new Date().getFullYear();
@@ -216,14 +217,14 @@ export const ReviewCyclesPage = () => {
           </label>
           <label className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
             Year
-            <select className={`${inputCls} h-9 w-32`} value={yearFilter} onChange={(e) => setYearFilter(e.target.value)}>
+            <Select className={`${inputCls} h-9 w-32`} value={yearFilter} onChange={(e) => setYearFilter(e.target.value)}>
               <option value="">All years</option>
               {years.map((y) => (
                 <option key={y} value={String(y)}>
                   {y}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
         </div>
       </div>

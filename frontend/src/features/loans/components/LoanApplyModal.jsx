@@ -13,6 +13,7 @@ import { loadFormDraft, clearFormDraft, saveFormDraft } from '../../../lib/draft
 import { useAuth } from '../../../hooks/useAuth.js';
 import { cn } from '../../../lib/utils.js';
 import { Dialog, Field, Choice, InstallmentStrip, btn, inputCls, textareaCls, pkr, amt, monthName, addMonths, thisMonth } from './loanParts.jsx';
+import { Select } from '../../../components/common/Select.jsx';
 
 const DRAFT = 'loan_apply_modal';
 const TENURES = { advance: [1, 2, 3], loan: Array.from({ length: 24 }, (_, i) => i + 1) };
@@ -155,13 +156,13 @@ export function LoanApplyModal({ isOpen, onClose }) {
 
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Repay over" htmlFor="loan-tenure">
-              <select id="loan-tenure" value={form.tenure} onChange={(ev) => set('tenure')(Number(ev.target.value))} className={cn(inputCls, 'cursor-pointer')}>
+              <Select id="loan-tenure" value={form.tenure} onChange={(ev) => set('tenure')(Number(ev.target.value))} className={cn(inputCls, 'cursor-pointer')}>
                 {TENURES[form.type].map((m) => (
                   <option key={m} value={m}>
                     {m} month{m === 1 ? '' : 's'}
                   </option>
                 ))}
-              </select>
+              </Select>
             </Field>
             <Field label="First deduction" htmlFor="loan-start" hint={`Earliest ${monthName(firstMonth)}`}>
               <input id="loan-start" type="month" min={firstMonth} max={lastMonth} value={start} onChange={(ev) => set('effectiveStartMonth')(ev.target.value)} className={inputCls} />

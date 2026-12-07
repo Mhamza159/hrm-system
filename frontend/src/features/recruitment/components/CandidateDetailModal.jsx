@@ -31,6 +31,7 @@ import { OfferLetterModal } from './OfferLetterModal.jsx';
 import {
   SendTestDialog, TestResultDialog, OfferResponseDialog, HireDialog, RejectDialog, DeleteCandidateDialog, CancelRoundDialog
 } from './candidateActions.jsx';
+import { Select } from '../../../components/common/Select.jsx';
 
 const CLOSED = ['Hired', 'Rejected', 'Hiring_In_Progress'];
 // Hand-moves: Hired goes through "Hire as employee", which creates the employee record
@@ -401,7 +402,7 @@ export const CandidateDetailModal = ({ isOpen, onClose, candidateId, onHiredSucc
               <label className="sr-only" htmlFor="move-stage">Move to stage</label>
               <div className="relative">
                 <ArrowRightLeft className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-                <select
+                <Select
                   id="move-stage"
                   value=""
                   disabled={moving}
@@ -412,7 +413,7 @@ export const CandidateDetailModal = ({ isOpen, onClose, candidateId, onHiredSucc
                   {MOVABLE.filter((s) => s.id !== candidate.stage).map((s) => (
                     <option key={s.id} value={s.id}>{s.label}</option>
                   ))}
-                </select>
+                </Select>
               </div>
               <button type="button" className={cn(btn.quiet, 'text-rose-600 dark:text-rose-300')} onClick={() => setDialog('reject')}>
                 <XCircle className="h-4 w-4" /> Reject

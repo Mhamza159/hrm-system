@@ -15,6 +15,7 @@ import { Chip, tabBarCls, tabCls, tintBtn } from './projectParts.jsx';
 import { ChartCard, ChartEmpty, Donut, StatusPill, useChartTheme, foldOther, fmtHours, fmtDateTime, fmtDay, timeAgo } from './reportKit.jsx';
 import { ViewToggle, ChartTooltip, ChartLegend, r2, weekRange, mondayOf, storedMonday, addDays, isoDay, weekDays } from './timesheetParts.jsx';
 import { cn } from '../../../lib/utils.js';
+import { Select } from '../../../components/common/Select.jsx';
 
 // ----------------------------------------------------------------- data helpers
 export const DOW = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -480,22 +481,22 @@ export function DecidedPanel({ people }) {
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <label className="space-y-1 text-xs font-medium text-slate-600 dark:text-slate-300">
           Status
-          <select className={inputCls} value={status} onChange={change(setStatus)}>
+          <Select className={inputCls} value={status} onChange={change(setStatus)}>
             <option value="all">Approved and rejected</option>
             <option value="approved">Approved</option>
             <option value="rejected">Rejected</option>
-          </select>
+          </Select>
         </label>
         <label className="space-y-1 text-xs font-medium text-slate-600 dark:text-slate-300">
           Person
-          <select className={inputCls} value={employeeId} onChange={change(setEmployeeId)}>
+          <Select className={inputCls} value={employeeId} onChange={change(setEmployeeId)}>
             <option value="">Everyone</option>
             {people.map((p) => (
               <option key={p._id} value={p._id}>
                 {p.name}{p.employeeCode ? ` (${p.employeeCode})` : ''}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
         <label className="space-y-1 text-xs font-medium text-slate-600 dark:text-slate-300">
           Worked from

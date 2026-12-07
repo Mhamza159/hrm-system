@@ -67,12 +67,12 @@ export const PolicyAcknowledgementModal = ({
     <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
       {/* Backdrop */}
       <div
-        className="fixed inset-0 bg-black/15 backdrop-blur-xs transition-opacity"
+        className="fixed inset-0 transition-opacity"
         onClick={onClose}
       />
 
       {/* Modal Dialog */}
-      <div className="relative w-full max-w-xl bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] rounded-2xl shadow-2xl overflow-hidden flex flex-col z-10 max-h-[90vh]">
+      <div className="relative w-full max-w-xl bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] rounded-2xl overflow-hidden flex flex-col z-10 max-h-[90vh] shadow-[0_10px_40px_rgba(15,23,42,0.18)] dark:shadow-[0_10px_40px_rgba(0,0,0,0.55)]">
         {/* Header */}
         <div className="px-6 py-4 border-b border-slate-100 dark:border-[#1A3125] flex items-center justify-between">
           <div className="flex items-center gap-2.5">
@@ -215,7 +215,7 @@ export const PolicyAcknowledgementModal = ({
               <button
                 type="submit"
                 disabled={isSigning || !hasConfirmedRead || !signatureText.trim()}
-                className="h-9 px-5 rounded-lg bg-[#00C471] hover:bg-emerald-600 text-slate-950 font-bold text-xs flex items-center gap-1.5 transition disabled:opacity-50 cursor-pointer shadow-xs"
+                className="h-9 px-5 rounded-lg bg-[#00C471] hover:bg-[#049856] text-white font-bold text-xs flex items-center gap-1.5 transition disabled:opacity-50 cursor-pointer shadow-xs"
               >
                 <CheckCircle2 className="w-4 h-4" />
                 <span>{isSigning ? 'Submitting...' : 'Sign & Acknowledge'}</span>

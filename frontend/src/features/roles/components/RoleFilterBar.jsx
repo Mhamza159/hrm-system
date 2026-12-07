@@ -16,6 +16,7 @@ import {
   Lock
 } from 'lucide-react';
 import { cn } from '../../../lib/utils.js';
+import { Select } from '../../../components/common/Select.jsx';
 
 export function RoleFilterBar({
   search = '',
@@ -107,7 +108,7 @@ export function RoleFilterBar({
           </div>
 
           {/* Headcount Filter Dropdown */}
-          <select
+          <Select
             value={headcount}
             onChange={(e) => onHeadcountChange(e.target.value)}
             className="px-3 py-2 rounded-xl text-xs font-semibold bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-2 focus:ring-[#00C471]/30 cursor-pointer"
@@ -115,10 +116,10 @@ export function RoleFilterBar({
             <option value="all">Headcount: All</option>
             <option value="staffed">Staffed (≥1)</option>
             <option value="empty">Empty (0)</option>
-          </select>
+          </Select>
 
           {/* Status Filter Dropdown */}
-          <select
+          <Select
             value={status}
             onChange={(e) => onStatusChange(e.target.value)}
             className="px-3 py-2 rounded-xl text-xs font-semibold bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-2 focus:ring-[#00C471]/30 cursor-pointer"
@@ -126,7 +127,7 @@ export function RoleFilterBar({
             <option value="all">Status: All</option>
             <option value="active">Active Only</option>
             <option value="inactive">Inactive Only</option>
-          </select>
+          </Select>
 
           {/* View Mode Toggle (Table vs Cards) */}
           <div className="flex items-center p-1 rounded-xl bg-slate-100 dark:bg-[#0E1A14] border border-slate-200 dark:border-[#1A3125] text-xs font-semibold">

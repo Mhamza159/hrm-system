@@ -9,6 +9,7 @@ import React from 'react';
 import { Filter, RotateCcw } from 'lucide-react';
 import { useGetDepartmentsQuery } from '../../departments/departmentsApi.js';
 import { toDateInputString } from '../../../lib/formatters.js';
+import { Select } from '../../../components/common/Select.jsx';
 
 function computeActivePreset(from, to) {
   if (!from || !to) return '';
@@ -201,7 +202,7 @@ export function ReportFilterToolbar({
             Department Scope
           </label>
           <div className="flex items-center gap-2">
-            <select
+            <Select
               value={departmentId || ''}
               onChange={(e) => onFilterChange({ departmentId: e.target.value })}
               className="flex-1 h-9 px-3 rounded-xl border border-slate-200 dark:border-[#1A3125] bg-slate-50/70 dark:bg-[#061A14] text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[#00C471] transition-all cursor-pointer"
@@ -212,7 +213,7 @@ export function ReportFilterToolbar({
                   {dept.name}
                 </option>
               ))}
-            </select>
+            </Select>
 
             {/* Reset Filters Action */}
             {hasActiveFilters && (

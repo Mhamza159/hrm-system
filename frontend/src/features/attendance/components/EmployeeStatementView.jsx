@@ -40,6 +40,7 @@ import {
 import { useGetEmployeeStatementQuery, useGetStatementEmployeesQuery } from '../attendanceApi.js';
 import { PersonAvatar } from '../../../components/common/Person.jsx';
 import { useModalDismiss } from '../../../hooks/useModalDismiss.js';
+import { Select } from '../../../components/common/Select.jsx';
 
 const TZ = 'Asia/Karachi';
 const currentMonth = () => new Date().toLocaleDateString('en-CA', { timeZone: TZ }).slice(0, 7);
@@ -101,8 +102,8 @@ const SessionsModal = ({ day, employeeName, onClose }) => {
   useModalDismiss(Boolean(day), onClose);
   if (!day) return null;
   return (
-    <div role="dialog" aria-modal="true" onClick={onClose} className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/40 backdrop-blur-sm p-4 print:hidden">
-      <div onClick={(e) => e.stopPropagation()} className="w-full max-w-lg rounded-2xl border border-[#EAECF0] dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-2xl space-y-4">
+    <div role="dialog" aria-modal="true" onClick={onClose} className="fixed inset-0 z-[100] flex items-center justify-center p-4 print:hidden">
+      <div onClick={(e) => e.stopPropagation()} className="w-full max-w-lg rounded-2xl border border-[#EAECF0] dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4 shadow-[0_10px_40px_rgba(15,23,42,0.18)] dark:shadow-[0_10px_40px_rgba(0,0,0,0.55)]">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">
             <span className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
@@ -216,7 +217,7 @@ export function EmployeeStatementView() {
       {/* Controls */}
       <div className="flex flex-col lg:flex-row lg:items-center gap-3 print:hidden">
         {canPick && (
-          <select
+          <Select
             value={employeeId || String(picker.selfId || '')}
             onChange={(e) => setEmployeeId(e.target.value)}
             className="h-10 w-full lg:w-80 px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 cursor-pointer"
@@ -227,7 +228,7 @@ export function EmployeeStatementView() {
                 {e.name} ({e.employeeCode}){String(e._id) === String(picker.selfId) ? ' — You' : ''}
               </option>
             ))}
-          </select>
+          </Select>
         )}
         <div className="flex items-center gap-2 lg:ml-auto">
           <div className="flex items-center h-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">

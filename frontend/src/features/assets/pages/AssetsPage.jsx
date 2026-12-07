@@ -25,6 +25,7 @@ import AssetArchiveDetailModal from '../components/AssetArchiveDetailModal.jsx';
 import { useAssetFlows, useAssetPerms, AssetActions } from '../components/assetFlows.jsx';
 import { TypeChart, RepairSpendChart, CountBars, Panel } from '../components/assetCharts.jsx';
 import { AssetStatus, AssetTag, TypeIcon, CoverPill, STATUS, TYPES, typeLabel, day, pkr, personName } from '../components/assetParts.jsx';
+import { Select } from '../../../components/common/Select.jsx';
 
 const LIMIT = 20;
 const selectCls = cn(inputCls, 'h-9 w-auto cursor-pointer pr-8 text-[13px]');
@@ -285,23 +286,23 @@ export default function AssetsPage() {
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
               <input type="search" aria-label="Search the register" placeholder="Tag, name, serial or holder" value={search} onChange={(e) => setSearch(e.target.value)} className={cn(inputCls, 'h-9 pl-9 text-[13px]')} />
             </div>
-            <select aria-label="Type" value={type} onChange={(e) => (setType(e.target.value), setPage(1))} className={selectCls}>
+            <Select aria-label="Type" value={type} onChange={(e) => (setType(e.target.value), setPage(1))} className={selectCls}>
               <option value="all">All types</option>
               {Object.entries(TYPES).map(([k, v]) => (
                 <option key={k} value={k}>
                   {v.label}
                 </option>
               ))}
-            </select>
+            </Select>
             {tab === 'active' && (
-              <select aria-label="Status" value={status} onChange={(e) => (setStatus(e.target.value), setPage(1))} className={selectCls}>
+              <Select aria-label="Status" value={status} onChange={(e) => (setStatus(e.target.value), setPage(1))} className={selectCls}>
                 <option value="all">All statuses</option>
                 {Object.entries(STATUS).map(([k, v]) => (
                   <option key={k} value={k}>
                     {v.label}
                   </option>
                 ))}
-              </select>
+              </Select>
             )}
             {(expiringSoon || openIssues) && (
               <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">

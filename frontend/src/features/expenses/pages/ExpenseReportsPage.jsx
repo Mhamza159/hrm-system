@@ -20,6 +20,7 @@ import { useGetExpenseAnalyticsQuery, useGetExpenseCategoriesQuery } from '../ex
 import ExpenseDetailDrawer from '../components/ExpenseDetailDrawer.jsx';
 import { TrendChart, Panel, SegmentBar, RankBars, Delta, monthLong } from '../components/expenseCharts.jsx';
 import { ExpenseStatusBadge, PolicyFlags, STATUS_META, FLAG, pkr, formatDay } from '../components/expenseUi.jsx';
+import { Select } from '../../../components/common/Select.jsx';
 
 const PAGE = 25;
 const ym = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
@@ -167,22 +168,22 @@ export default function ExpenseReportsPage() {
           <input type="month" aria-label="From month" value={from} max={to} onChange={(e) => e.target.value && setParam({ from: e.target.value })} className={cn(inputCls, 'h-9 w-auto text-[13px]')} />
           <span className="text-xs text-slate-400">to</span>
           <input type="month" aria-label="To month" value={to} min={from} max={back(0)} onChange={(e) => e.target.value && setParam({ to: e.target.value })} className={cn(inputCls, 'h-9 w-auto text-[13px]')} />
-          <select aria-label="Department" value={departmentId} onChange={(e) => setParam({ dept: e.target.value })} className={selectCls}>
+          <Select aria-label="Department" value={departmentId} onChange={(e) => setParam({ dept: e.target.value })} className={selectCls}>
             <option value="">All departments</option>
             {(Array.isArray(deptRes?.data) ? deptRes.data : []).map((x) => (
               <option key={x._id} value={x._id}>
                 {x.name}
               </option>
             ))}
-          </select>
-          <select aria-label="Category" value={categoryId} onChange={(e) => setParam({ cat: e.target.value })} className={selectCls}>
+          </Select>
+          <Select aria-label="Category" value={categoryId} onChange={(e) => setParam({ cat: e.target.value })} className={selectCls}>
             <option value="">All categories</option>
             {(catRes?.data || []).map((x) => (
               <option key={x._id} value={x._id}>
                 {x.name}
               </option>
             ))}
-          </select>
+          </Select>
           {(departmentId || categoryId) && (
             <button type="button" className={btn.ghost} onClick={() => setParam({ dept: '', cat: '' })}>
               <RotateCcw className="h-3.5 w-3.5" /> Reset
@@ -337,22 +338,22 @@ export default function ExpenseReportsPage() {
                     <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                     <input type="search" aria-label="Search claims" placeholder="Name, claim, category" value={q} onChange={(e) => (setQ(e.target.value), setPage(1))} className={cn(inputCls, 'h-9 pl-9 text-[13px]')} />
                   </div>
-                  <select aria-label="Status" value={status} onChange={(e) => (setStatus(e.target.value), setPage(1))} className={selectCls}>
+                  <Select aria-label="Status" value={status} onChange={(e) => (setStatus(e.target.value), setPage(1))} className={selectCls}>
                     <option value="">All statuses</option>
                     {Object.entries(STATUS_META).map(([k, v]) => (
                       <option key={k} value={k}>
                         {v.label}
                       </option>
                     ))}
-                  </select>
-                  <select aria-label="Flag" value={flag} onChange={(e) => (setFlag(e.target.value), setPage(1))} className={selectCls}>
+                  </Select>
+                  <Select aria-label="Flag" value={flag} onChange={(e) => (setFlag(e.target.value), setPage(1))} className={selectCls}>
                     <option value="">Any flag</option>
                     {Object.entries(FLAG).map(([k, v]) => (
                       <option key={k} value={k}>
                         {v.label}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </div>
               </div>
               <div className="overflow-x-auto">

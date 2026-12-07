@@ -29,6 +29,7 @@ import {
 } from '../../departments/departmentsApi.js';
 import { Card } from '../../../components/common/Card.jsx';
 import { formatDate } from '../../../lib/formatters.js';
+import { Select } from '../../../components/common/Select.jsx';
 
 export function ProfileHistoryTab({ employeeId, canManage = false }) {
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -154,8 +155,8 @@ export function ProfileHistoryTab({ employeeId, canManage = false }) {
 
       {/* Record Milestone Modal */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/15 backdrop-blur-xs p-4">
-          <div className="bg-white dark:bg-[#111D17] rounded-2xl max-w-md w-full shadow-2xl border border-slate-200 dark:border-[#1A3125] overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-[#111D17] rounded-2xl max-w-md w-full border border-slate-200 dark:border-[#1A3125] overflow-hidden animate-in fade-in zoom-in-95 duration-200 shadow-[0_10px_40px_rgba(15,23,42,0.18)] dark:shadow-[0_10px_40px_rgba(0,0,0,0.55)]">
             <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 dark:border-[#1A3125]">
               <h3 className="text-sm font-bold text-slate-900 dark:text-white">Record Career Milestone</h3>
               <button
@@ -170,7 +171,7 @@ export function ProfileHistoryTab({ employeeId, canManage = false }) {
             <form onSubmit={handleRecordSubmit} className="p-6 space-y-4 text-xs">
               <div>
                 <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Milestone Event Type</label>
-                <select
+                <Select
                   value={eventType}
                   onChange={(e) => setEventType(e.target.value)}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-[#1A3125] bg-slate-50 dark:bg-[#0A110D] text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#00C471]/30"
@@ -179,12 +180,12 @@ export function ProfileHistoryTab({ employeeId, canManage = false }) {
                   <option value="Transfer">Transfer</option>
                   <option value="Designation Change">Designation Change</option>
                   <option value="Salary Revision">Salary Revision</option>
-                </select>
+                </Select>
               </div>
 
               <div>
                 <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">New Department</label>
-                <select
+                <Select
                   value={newDepartmentId}
                   onChange={(e) => {
                     const val = e.target.value;
@@ -205,12 +206,12 @@ export function ProfileHistoryTab({ employeeId, canManage = false }) {
                       {d.name}
                     </option>
                   ))}
-                </select>
+                </Select>
               </div>
 
               <div>
                 <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">New Designation</label>
-                <select
+                <Select
                   value={newDesignationId}
                   onChange={(e) => setNewDesignationId(e.target.value)}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-[#1A3125] bg-slate-50 dark:bg-[#0A110D] text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#00C471]/30"
@@ -221,7 +222,7 @@ export function ProfileHistoryTab({ employeeId, canManage = false }) {
                       {d.title} [{d.grade}]
                     </option>
                   ))}
-                </select>
+                </Select>
               </div>
 
               <div>

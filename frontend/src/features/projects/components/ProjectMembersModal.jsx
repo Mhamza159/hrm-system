@@ -12,6 +12,7 @@ import { useAssignProjectMembersMutation } from '../projectsApi.js';
 import { useGetEmployeesQuery } from '../../employees/employeesApi.js';
 import { toast } from 'sonner';
 import { Dialog, Field, btn, inputCls } from '../../../components/common/kit.jsx';
+import { Select } from '../../../components/common/Select.jsx';
 
 export const ProjectMembersModal = ({ isOpen, onClose, project = null }) => {
   const [assignMembers, { isLoading }] = useAssignProjectMembersMutation();
@@ -124,26 +125,26 @@ export const ProjectMembersModal = ({ isOpen, onClose, project = null }) => {
           <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-12">
             <div className="sm:col-span-5">
               <Field label="Employee" htmlFor="pm-employee">
-                <select id="pm-employee" value={selectedEmpId} onChange={(e) => setSelectedEmpId(e.target.value)} className={inputCls}>
+                <Select id="pm-employee" value={selectedEmpId} onChange={(e) => setSelectedEmpId(e.target.value)} className={inputCls}>
                   <option value="">Select employee…</option>
                   {allEmployees.map((emp) => (
                     <option key={emp._id} value={emp._id}>
                       {emp.name} ({emp.designationId?.title || emp.employeeCode || emp.employeeId || 'Staff'})
                     </option>
                   ))}
-                </select>
+                </Select>
               </Field>
             </div>
             <div className="sm:col-span-3">
               <Field label="Role" htmlFor="pm-role">
-                <select id="pm-role" value={selectedRole} onChange={(e) => setSelectedRole(e.target.value)} className={inputCls}>
+                <Select id="pm-role" value={selectedRole} onChange={(e) => setSelectedRole(e.target.value)} className={inputCls}>
                   <option value="Developer">Developer</option>
                   <option value="Lead">Lead</option>
                   <option value="QA">QA</option>
                   <option value="Designer">Designer</option>
                   <option value="DevOps">DevOps</option>
                   <option value="Consultant">Consultant</option>
-                </select>
+                </Select>
               </Field>
             </div>
             <div className="sm:col-span-2">

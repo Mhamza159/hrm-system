@@ -7,6 +7,7 @@
 import React from 'react';
 import { Search, RotateCcw, Filter, X } from 'lucide-react';
 import { AUDIT_BUTTON_STYLES } from '../utils/auditTheme.js';
+import { Select } from '../../../components/common/Select.jsx';
 
 const MODULE_OPTIONS = [
   { value: '', label: 'All Modules' },
@@ -109,7 +110,7 @@ export const AuditLogFilterToolbar = ({ filters = {}, onFilterChange, onReset })
 
         {/* Module Filter */}
         <div>
-          <select
+          <Select
             value={filters.module || ''}
             onChange={(e) => onFilterChange({ module: e.target.value, page: 1 })}
             className="w-full px-2.5 py-2 text-xs bg-background border border-border rounded-xl focus:outline-none focus:ring-2 focus:ring-[#00C471]/20 focus:border-[#00C471] transition text-foreground"
@@ -119,12 +120,12 @@ export const AuditLogFilterToolbar = ({ filters = {}, onFilterChange, onReset })
                 {opt.label}
               </option>
             ))}
-          </select>
+          </Select>
         </div>
 
         {/* Category Filter */}
         <div>
-          <select
+          <Select
             value={filters.category || ''}
             onChange={(e) => onFilterChange({ category: e.target.value, page: 1 })}
             className="w-full px-2.5 py-2 text-xs bg-background border border-border rounded-xl focus:outline-none focus:ring-2 focus:ring-[#00C471]/20 focus:border-[#00C471] transition text-foreground"
@@ -134,12 +135,12 @@ export const AuditLogFilterToolbar = ({ filters = {}, onFilterChange, onReset })
                 {opt.label}
               </option>
             ))}
-          </select>
+          </Select>
         </div>
 
         {/* Status Filter */}
         <div>
-          <select
+          <Select
             value={filters.status || ''}
             onChange={(e) => onFilterChange({ status: e.target.value, page: 1 })}
             className="w-full px-2.5 py-2 text-xs bg-background border border-border rounded-xl focus:outline-none focus:ring-2 focus:ring-[#00C471]/20 focus:border-[#00C471] transition text-foreground"
@@ -149,12 +150,12 @@ export const AuditLogFilterToolbar = ({ filters = {}, onFilterChange, onReset })
                 {opt.label}
               </option>
             ))}
-          </select>
+          </Select>
         </div>
 
         {/* Severity Filter */}
         <div>
-          <select
+          <Select
             value={filters.severity || ''}
             onChange={(e) => onFilterChange({ severity: e.target.value, page: 1 })}
             className="w-full px-2.5 py-2 text-xs bg-background border border-border rounded-xl focus:outline-none focus:ring-2 focus:ring-[#00C471]/20 focus:border-[#00C471] transition text-foreground"
@@ -164,7 +165,7 @@ export const AuditLogFilterToolbar = ({ filters = {}, onFilterChange, onReset })
                 {opt.label}
               </option>
             ))}
-          </select>
+          </Select>
         </div>
       </div>
 

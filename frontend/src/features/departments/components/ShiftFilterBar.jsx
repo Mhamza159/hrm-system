@@ -19,6 +19,7 @@ import {
   RotateCcw,
   Users
 } from 'lucide-react';
+import { Select } from '../../../components/common/Select.jsx';
 
 const SHIFT_TYPES = [
   { value: 'fixed', label: 'Fixed Schedule' },
@@ -84,7 +85,7 @@ export function ShiftFilterBar({
           <div className="flex flex-wrap items-center gap-2">
             {/* Shift Type Dropdown */}
             <div className="relative">
-              <select
+              <Select
                 value={typeFilter}
                 onChange={(e) => onTypeChange(e.target.value)}
                 className="text-xs py-2 pl-3 pr-8 rounded-xl border border-slate-200 dark:border-[#1A3125] bg-slate-50/50 dark:bg-[#0E1712] text-slate-700 dark:text-slate-300 focus:outline-none focus:border-[#00C471] transition-colors cursor-pointer appearance-none"
@@ -95,13 +96,13 @@ export function ShiftFilterBar({
                     {t.label}
                   </option>
                 ))}
-              </select>
+              </Select>
               <Clock className="w-3 h-3 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             </div>
 
             {/* Department Dropdown */}
             <div className="relative">
-              <select
+              <Select
                 value={departmentFilter}
                 onChange={(e) => onDepartmentChange(e.target.value)}
                 className="text-xs py-2 pl-3 pr-8 rounded-xl border border-slate-200 dark:border-[#1A3125] bg-slate-50/50 dark:bg-[#0E1712] text-slate-700 dark:text-slate-300 focus:outline-none focus:border-[#00C471] transition-colors cursor-pointer appearance-none"
@@ -112,13 +113,13 @@ export function ShiftFilterBar({
                     {dept.name} ({dept.code})
                   </option>
                 ))}
-              </select>
+              </Select>
               <Building2 className="w-3 h-3 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             </div>
 
             {/* Day / Overnight Filter */}
             <div className="relative">
-              <select
+              <Select
                 value={overnightFilter}
                 onChange={(e) => onOvernightChange(e.target.value)}
                 className="text-xs py-2 pl-3 pr-8 rounded-xl border border-slate-200 dark:border-[#1A3125] bg-slate-50/50 dark:bg-[#0E1712] text-slate-700 dark:text-slate-300 focus:outline-none focus:border-[#00C471] transition-colors cursor-pointer appearance-none"
@@ -126,13 +127,13 @@ export function ShiftFilterBar({
                 <option value="ALL">All Schedules</option>
                 <option value="day">Day Shifts</option>
                 <option value="overnight">Overnight (Cross-Midnight)</option>
-              </select>
+              </Select>
               <Moon className="w-3 h-3 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             </div>
 
             {/* Headcount Threshold Filter */}
             <div className="relative">
-              <select
+              <Select
                 value={headcountFilter}
                 onChange={(e) => onHeadcountChange(e.target.value)}
                 className="text-xs py-2 pl-3 pr-8 rounded-xl border border-slate-200 dark:border-[#1A3125] bg-slate-50/50 dark:bg-[#0E1712] text-slate-700 dark:text-slate-300 focus:outline-none focus:border-[#00C471] transition-colors cursor-pointer appearance-none"
@@ -140,7 +141,7 @@ export function ShiftFilterBar({
                 <option value="ALL">All Staffing</option>
                 <option value="STAFFED">Staffed (≥1 member)</option>
                 <option value="EMPTY">Empty (0 staff)</option>
-              </select>
+              </Select>
               <Users className="w-3 h-3 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             </div>
 

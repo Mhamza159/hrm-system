@@ -27,6 +27,7 @@ import { useSafeMotion, springs } from '../../../lib/motion.js';
 import { KpiGrid, KpiTile, ChartCard, Section, Explainer, StatusPill, RadialGauge, ChartEmpty, fmtPct, timeAgo } from '../../projects/components/reportKit.jsx';
 import { tintBtn } from '../../projects/components/projectParts.jsx';
 import { WeightBar, LayoutToggle } from '../components/templateKit.jsx';
+import { Select } from '../../../components/common/Select.jsx';
 
 const COVERAGE_FILTERS = [
   ['all', 'All'],
@@ -335,22 +336,22 @@ export const KpiTemplatesPage = () => {
           </label>
           <label className="md:w-56">
             <span className="sr-only">Designation</span>
-            <select value={selectedDesignation} onChange={(e) => setSelectedDesignation(e.target.value)} className={inputCls}>
+            <Select value={selectedDesignation} onChange={(e) => setSelectedDesignation(e.target.value)} className={inputCls}>
               <option value="">All designations</option>
               {designations.map((d) => (
                 <option key={d._id} value={d._id}>
                   {d.title}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
           <label className="md:w-40">
             <span className="sr-only">Status</span>
-            <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className={inputCls}>
+            <Select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className={inputCls}>
               <option value="all">All statuses</option>
               <option value="active">Active</option>
               <option value="inactive">Inactive</option>
-            </select>
+            </Select>
           </label>
           {filtersOn && (
             <button

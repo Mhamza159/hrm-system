@@ -17,8 +17,8 @@ export function ArchiveConfirmationModal({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/15 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="relative w-full max-w-md bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] rounded-2xl shadow-2xl overflow-hidden p-6 space-y-4">
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 animate-in fade-in duration-200">
+      <div className="relative w-full max-w-md bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] rounded-2xl overflow-hidden p-6 space-y-4 shadow-[0_10px_40px_rgba(15,23,42,0.18)] dark:shadow-[0_10px_40px_rgba(0,0,0,0.55)]">
         <div className="flex items-start justify-between">
           <div
             className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border ${
@@ -70,8 +70,8 @@ export function ArchiveConfirmationModal({
             disabled={isLoading}
             className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition shadow-xs disabled:opacity-50 ${
               isRestoring
-                ? 'bg-[#00C471] hover:bg-emerald-600 text-slate-950'
-                : 'bg-amber-500 hover:bg-amber-600 text-slate-950'
+                ? 'bg-[#00C471] hover:bg-[#049856] text-white'
+                : 'bg-amber-500 hover:bg-amber-600 text-white'
             }`}
           >
             {isLoading ? (

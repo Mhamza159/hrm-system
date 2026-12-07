@@ -22,6 +22,7 @@ import { toast } from 'sonner';
 import { useChangePasswordMutation } from '../authApi.js';
 import { updateUser } from '../authSlice.js';
 import { useAuth } from '../../../hooks/useAuth.js';
+import { BackButton } from '../../../components/common/BackButton.jsx';
 
 // Client-side validation schema matching backend changePasswordSchema
 const changePasswordValidationSchema = z
@@ -104,6 +105,12 @@ export default function ChangePasswordPage() {
       </div>
 
       <div className="w-full max-w-[440px] relative z-10">
+        {/* A forced change must not be skippable, so Back only shows for a voluntary one */}
+        {!isMandatory && (
+          <div className="mb-4">
+            <BackButton />
+          </div>
+        )}
         {/* Brand Header */}
         <div className="text-center mb-6">
           <div className="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-[#00C471] shadow-[0_2px_12px_rgba(0,196,113,0.35)] mb-4 text-white">

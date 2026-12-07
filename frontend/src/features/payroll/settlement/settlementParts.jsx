@@ -11,6 +11,7 @@ import { toast } from 'sonner';
 import { X, CircleDashed, CheckCircle2, PauseCircle, XCircle, Clock, FileCheck2, Wallet, AlertTriangle, PackageX } from 'lucide-react';
 import { useCreateSettlementMutation } from '../payrollApi.js';
 import { cn } from '../../../lib/utils.js';
+import { Select } from '../../../components/common/Select.jsx';
 
 export const STATUS = {
   draft: { label: 'Draft', icon: CircleDashed, cls: 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700' },
@@ -108,7 +109,7 @@ export function Dialog({ open, title, subtitle, onClose, children, footer, width
   }, [open, onClose]);
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-[100] bg-slate-900/40 backdrop-blur-[2px] overflow-y-auto" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="fixed inset-0 z-[100] overflow-y-auto" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="min-h-full flex items-center justify-center p-4">
         <div role="dialog" aria-modal="true" aria-label={title} className={cn('w-full rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xl', width)}>
           <div className="flex items-start justify-between gap-3 px-5 pt-4 pb-3 border-b border-slate-100 dark:border-slate-800">
@@ -204,13 +205,13 @@ export function StartSettlementDialog({ person, onClose }) {
       <div className="grid sm:grid-cols-2 gap-3">
         <label className="text-xs font-semibold text-slate-700 dark:text-slate-200 space-y-1">
           <span>Exit type</span>
-          <select className={inputCls} value={form.exitType || ''} onChange={set('exitType')}>
+          <Select className={inputCls} value={form.exitType || ''} onChange={set('exitType')}>
             {Object.entries(EXIT_TYPES).map(([v, l]) => (
               <option key={v} value={v}>
                 {l}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
         <label className="text-xs font-semibold text-slate-700 dark:text-slate-200 space-y-1">
           <span>Last working date</span>

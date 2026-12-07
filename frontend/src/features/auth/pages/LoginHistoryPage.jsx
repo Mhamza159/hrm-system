@@ -226,14 +226,14 @@ export default function LoginHistoryPage() {
       key: 'role',
       label: 'Role / Dept',
       render: (row) => (
-        <div className="space-y-0.5">
+        <div className="flex min-w-[9.5rem] max-w-[12rem] flex-col items-start gap-1">
           {row.role ? (
-            <RoleBadge role={row.role} size="sm" />
+            <RoleBadge role={row.role} size="md" />
           ) : (
             <span className="text-xs text-slate-400">—</span>
           )}
           {row.department && (
-            <span className="text-[10px] text-slate-400 dark:text-slate-500 block">
+            <span title={row.department} className="block w-full truncate text-[11px] text-slate-500 dark:text-slate-400">
               {row.department}
             </span>
           )}

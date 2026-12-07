@@ -33,6 +33,7 @@ import { AnnouncementDetailModal } from '../components/AnnouncementDetailModal.j
 import { ReadReceiptsModal } from '../components/ReadReceiptsModal.jsx';
 import { DeleteConfirmationModal } from '../components/DeleteConfirmationModal.jsx';
 import { ArchiveConfirmationModal } from '../components/ArchiveConfirmationModal.jsx';
+import { Select } from '../../../components/common/Select.jsx';
 
 export function AnnouncementsPage() {
   const [activeTab, setActiveTab] = useState('active'); // 'active' | 'archived'
@@ -308,7 +309,7 @@ export function AnnouncementsPage() {
         {/* Dropdowns Row: Department, Priority, Read Status & Sort */}
         <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-100 dark:border-[#1A3125] text-xs">
           {/* Department Dropdown */}
-          <select
+          <Select
             value={departmentId}
             onChange={(e) => {
               setDepartmentId(e.target.value);
@@ -322,10 +323,10 @@ export function AnnouncementsPage() {
                 {dept.name} ({dept.code})
               </option>
             ))}
-          </select>
+          </Select>
 
           {/* Priority Dropdown */}
-          <select
+          <Select
             value={priority}
             onChange={(e) => {
               setPriority(e.target.value);
@@ -338,10 +339,10 @@ export function AnnouncementsPage() {
             <option value="high">High</option>
             <option value="normal">Normal</option>
             <option value="low">Low</option>
-          </select>
+          </Select>
 
           {/* Read Status Filter */}
-          <select
+          <Select
             value={readFilter}
             onChange={(e) => {
               setReadFilter(e.target.value);
@@ -352,10 +353,10 @@ export function AnnouncementsPage() {
             <option value="">All Read Status</option>
             <option value="unread">Unread Only</option>
             <option value="read">Read Only</option>
-          </select>
+          </Select>
 
           {/* Sort Strategy */}
-          <select
+          <Select
             value={sortBy}
             onChange={(e) => {
               setSortBy(e.target.value);
@@ -366,7 +367,7 @@ export function AnnouncementsPage() {
             <option value="newest">Newest First</option>
             <option value="oldest">Oldest First</option>
             <option value="priority">Priority First</option>
-          </select>
+          </Select>
 
           {/* Reset Filters Pill */}
           {hasActiveFilters && (

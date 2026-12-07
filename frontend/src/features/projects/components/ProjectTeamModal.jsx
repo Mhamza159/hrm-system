@@ -13,6 +13,7 @@ import { useAssignProjectTeamMutation } from '../projectsApi.js';
 import { useGetTeamsQuery } from '../teamsApi.js';
 import { toast } from 'sonner';
 import { Dialog, Field, btn, inputCls } from '../../../components/common/kit.jsx';
+import { Select } from '../../../components/common/Select.jsx';
 
 export const ProjectTeamModal = ({ isOpen, onClose, project }) => {
   const [assignTeam, { isLoading }] = useAssignProjectTeamMutation();
@@ -89,14 +90,14 @@ export const ProjectTeamModal = ({ isOpen, onClose, project }) => {
         </div>
 
         <Field label="Squad" htmlFor="project-team-select">
-          <select id="project-team-select" value={selectedTeamId} onChange={(e) => setSelectedTeamId(e.target.value)} disabled={isTeamsLoading} className={inputCls}>
+          <Select id="project-team-select" value={selectedTeamId} onChange={(e) => setSelectedTeamId(e.target.value)} disabled={isTeamsLoading} className={inputCls}>
             <option value="">No squad</option>
             {availableTeams.map((team) => (
               <option key={team._id} value={team._id}>
                 {team.name} ({team.code}) {team.leaderId ? `· Lead: ${team.leaderId.name}` : ''}
               </option>
             ))}
-          </select>
+          </Select>
         </Field>
 
         {newlySelectedTeam && (

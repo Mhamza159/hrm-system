@@ -60,12 +60,12 @@ export const OrgChartDetailDrawer = ({
     <div
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6 bg-black/15 backdrop-blur-xs animate-in fade-in duration-200"
+      className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6 animate-in fade-in duration-200"
       onClick={onClose}
     >
       {/* Centered Modal Container */}
       <div
-        className="relative w-full max-w-xl max-h-[88vh] bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] rounded-2xl shadow-2xl flex flex-col overflow-hidden animate-in zoom-in-95 duration-200"
+        className="relative w-full max-w-xl max-h-[88vh] bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] rounded-2xl flex flex-col overflow-hidden animate-in zoom-in-95 duration-200 shadow-[0_10px_40px_rgba(15,23,42,0.18)] dark:shadow-[0_10px_40px_rgba(0,0,0,0.55)]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Modal Header */}
@@ -79,7 +79,7 @@ export const OrgChartDetailDrawer = ({
             type="button"
             onClick={onClose}
             aria-label="Close dialog"
-            className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+            className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#13221B] transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -276,7 +276,7 @@ export const OrgChartDetailDrawer = ({
             <button
               type="button"
               onClick={() => navigate(`/employees?id=${employee.id}`)}
-              className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-xs font-bold bg-[#00C471] hover:bg-emerald-600 text-white shadow-xs transition-all cursor-pointer"
+              className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-xs font-bold bg-[#00C471] hover:bg-[#049856] text-white shadow-xs transition-all cursor-pointer"
             >
               <span>Inspect Full Employee Record</span>
               <ExternalLink className="w-3.5 h-3.5" />

@@ -14,6 +14,7 @@ import {
   useTestEmailDeliveryMutation,
   useTestWhatsAppDeliveryMutation
 } from '../settingsApi.js';
+import { Select } from '../../../components/common/Select.jsx';
 
 const inputCls =
   'w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 rounded-xl text-sm text-slate-900 dark:text-white focus:outline-hidden focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500 disabled:opacity-60';
@@ -127,12 +128,12 @@ export function DeliveryChannelsForm() {
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <Field label="Provider">
-            <select className={inputCls} value={provider} onChange={(e) => setEmail({ provider: e.target.value })}>
+            <Select className={inputCls} value={provider} onChange={(e) => setEmail({ provider: e.target.value })}>
               <option value="env">Server default (.env)</option>
               <option value="smtp">SMTP (Gmail, Outlook, cPanel…)</option>
               <option value="brevo">Brevo API</option>
               <option value="resend">Resend API</option>
-            </select>
+            </Select>
           </Field>
           <Field label="Sender Name">
             <input className={inputCls} value={form.email.fromName} onChange={(e) => setEmail({ fromName: e.target.value })} placeholder="e.g. Acme HR" disabled={provider === 'env'} />

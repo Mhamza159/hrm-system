@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useUpdateSettingMutation } from '../settingsApi.js';
+import { Select } from '../../../components/common/Select.jsx';
 
 const AVAILABLE_ROLES = [
   'Department Manager',
@@ -145,7 +146,7 @@ export function LeavePolicyForm({ initialData = {}, onSaved }) {
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
               Annual Quota Fiscal Cycle *
             </label>
-            <select
+            <Select
               name="fiscalYearStart"
               value={policy.fiscalYearStart}
               onChange={handleChange}
@@ -153,7 +154,7 @@ export function LeavePolicyForm({ initialData = {}, onSaved }) {
             >
               <option value="July">July – June (Standard Pakistan Corporate/Tax Year)</option>
               <option value="January">January – December (Calendar Year)</option>
-            </select>
+            </Select>
             <span className="text-[11px] text-slate-400 mt-1 block">
               Annual leave quota resets and carry-forward allocations are triggered at the start of this fiscal month.
             </span>
@@ -319,7 +320,7 @@ export function LeavePolicyForm({ initialData = {}, onSaved }) {
                       <span className="text-xs font-bold text-slate-900 dark:text-white">
                         Tier {tier.tier} Approver:
                       </span>
-                      <select
+                      <Select
                         value={tier.role}
                         onChange={(e) => handleTierChange(index, 'role', e.target.value)}
                         className="px-2.5 py-1 bg-white dark:bg-[#111D17] border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-semibold text-emerald-600 dark:text-emerald-400 focus:outline-hidden"
@@ -327,7 +328,7 @@ export function LeavePolicyForm({ initialData = {}, onSaved }) {
                         {AVAILABLE_ROLES.map((r) => (
                           <option key={r} value={r}>{r}</option>
                         ))}
-                      </select>
+                      </Select>
                     </div>
                     <input
                       type="text"
@@ -342,7 +343,7 @@ export function LeavePolicyForm({ initialData = {}, onSaved }) {
                 <div className="flex items-center gap-3 self-end md:self-center">
                   <div className="flex items-center gap-1.5 text-xs text-slate-500">
                     <span>Threshold:</span>
-                    <select
+                    <Select
                       value={tier.minDaysThreshold > 0 ? tier.minDaysThreshold : 0}
                       onChange={(e) => handleTierChange(index, 'minDaysThreshold', e.target.value)}
                       className="px-2.5 py-1 bg-white dark:bg-[#111D17] border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-mono font-medium text-slate-700 dark:text-slate-300 focus:outline-hidden"
@@ -351,7 +352,7 @@ export function LeavePolicyForm({ initialData = {}, onSaved }) {
                       <option value={2}>Only for leaves &gt; 2 days</option>
                       <option value={5}>Only for leaves &gt; 5 days</option>
                       <option value={10}>Only for extended &gt; 10 days</option>
-                    </select>
+                    </Select>
                   </div>
 
                   {policy.approvalChains.length > 1 && (

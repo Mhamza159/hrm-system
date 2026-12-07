@@ -18,6 +18,7 @@ import { usePermission } from '../../../hooks/usePermission.js';
 import { Pager } from '../components/PayrollParts.jsx';
 import { STATUS, EXIT_TYPES, SettlementStatus, ClearanceSummary, StartSettlementDialog, money, day, btn } from '../settlement/settlementParts.jsx';
 import { cn } from '../../../lib/utils.js';
+import { Select as ThemedSelect } from '../../../components/common/Select.jsx';
 
 const LIMIT = 15;
 const select =
@@ -26,9 +27,9 @@ const select =
 function Select({ label, value, onChange, children }) {
   return (
     <div className="relative">
-      <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} className={select}>
+      <ThemedSelect aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} className={select}>
         {children}
-      </select>
+      </ThemedSelect>
       <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
     </div>
   );

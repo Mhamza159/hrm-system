@@ -15,6 +15,7 @@ import { cn } from '../../../lib/utils.js';
 import { motionTokens } from '../../../lib/motion.js';
 import { Stat, Empty, Tabs, fmtDate, salaryRange, daysUntil, daysAgo } from '../components/recruitmentParts.jsx';
 import { EmployeeReferralModal } from '../components/EmployeeReferralModal.jsx';
+import { Select } from '../../../components/common/Select.jsx';
 
 // What a referrer is told at each stage
 const PROGRESS = [
@@ -167,10 +168,10 @@ export const InternalJobsPage = () => {
             {departments.length > 1 && (
               <>
                 <label className="sr-only" htmlFor="int-dept">Department</label>
-                <select id="int-dept" value={dept} onChange={(e) => setDept(e.target.value)} className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 dark:border-[#1A3125] dark:bg-[#111D17] dark:text-slate-200 cursor-pointer">
+                <Select id="int-dept" value={dept} onChange={(e) => setDept(e.target.value)} className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 dark:border-[#1A3125] dark:bg-[#111D17] dark:text-slate-200 cursor-pointer">
                   <option value="">Every department</option>
                   {departments.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-                </select>
+                </Select>
               </>
             )}
             <div className="relative">

@@ -64,9 +64,9 @@ export function LeaveCancellationModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="cancel-leave-title"
-      className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in duration-200"
+      className="fixed inset-0 z-[100] flex items-center justify-center p-4 animate-in fade-in duration-200"
     >
-      <div className="relative w-full max-w-md rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl p-6 text-slate-900 dark:text-slate-100 flex flex-col gap-5 animate-in zoom-in-95 duration-200">
+      <div className="relative w-full max-w-md rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 text-slate-900 dark:text-slate-100 flex flex-col gap-5 animate-in zoom-in-95 duration-200 shadow-[0_10px_40px_rgba(15,23,42,0.18)] dark:shadow-[0_10px_40px_rgba(0,0,0,0.55)]">
         {/* Header */}
         <div className="flex items-start justify-between">
           <div className="flex items-center gap-3">
@@ -86,7 +86,7 @@ export function LeaveCancellationModal({
             type="button"
             disabled={isLoading}
             onClick={handleClose}
-            className="p-1 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors disabled:opacity-50"
+            className="p-1 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#13221B] transition-colors disabled:opacity-50"
             aria-label="Close dialog"
           >
             <X className="w-4 h-4" />
@@ -173,7 +173,7 @@ export function LeaveCancellationModal({
               type="button"
               disabled={isLoading}
               onClick={handleClose}
-              className="px-4 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors disabled:opacity-50 cursor-pointer"
+              className="px-4 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#13221B] rounded-xl transition-colors disabled:opacity-50 cursor-pointer"
             >
               Keep Leave
             </button>

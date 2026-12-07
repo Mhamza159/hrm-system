@@ -18,6 +18,7 @@ import { FileUpload } from '../../../components/common/FileUpload.jsx';
 import { useGetMyAttendanceQuery } from '../../attendance/attendanceApi.js';
 import { useGetPublicPoliciesQuery } from '../../settings/settingsApi.js';
 import { cn } from '../../../lib/utils.js';
+import { Select } from '../../../components/common/Select.jsx';
 
 export function ApplyLeaveModal({ isOpen, onClose }) {
   const { isSuperAdmin } = usePermission();
@@ -243,9 +244,9 @@ export function ApplyLeaveModal({ isOpen, onClose }) {
     <div
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in duration-150"
+      className="fixed inset-0 z-[100] flex items-center justify-center p-4 animate-in fade-in duration-150"
     >
-      <div className="relative w-full max-w-lg max-h-[calc(100vh-2rem)] flex flex-col rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden animate-in zoom-in-95 duration-200">
+      <div className="relative w-full max-w-lg max-h-[calc(100vh-2rem)] flex flex-col rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden animate-in zoom-in-95 duration-200 shadow-[0_10px_40px_rgba(15,23,42,0.18)] dark:shadow-[0_10px_40px_rgba(0,0,0,0.55)]">
         {/* Pinned Header */}
         <div className="flex items-center justify-between px-6 py-4.5 border-b border-slate-100 dark:border-slate-800 shrink-0 bg-white dark:bg-slate-900">
           <div className="flex items-center gap-3">
@@ -264,7 +265,7 @@ export function ApplyLeaveModal({ isOpen, onClose }) {
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-all cursor-pointer"
+            className="p-1.5 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#13221B] transition-all cursor-pointer"
             aria-label="Close dialog"
           >
             <X className="w-5 h-5" />
@@ -287,7 +288,7 @@ export function ApplyLeaveModal({ isOpen, onClose }) {
               <button
                 type="button"
                 onClick={onClose}
-                className="px-5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold transition-colors"
+                className="px-5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-[#111D17] dark:hover:bg-[#13221B] text-slate-700 dark:text-slate-200 text-xs font-semibold transition-colors"
               >
                 Close
               </button>
@@ -302,7 +303,7 @@ export function ApplyLeaveModal({ isOpen, onClose }) {
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                 Leave Category <span className="text-rose-500">*</span>
               </label>
-              <select
+              <Select
                 value={leaveTypeId}
                 onChange={(e) => setLeaveTypeId(e.target.value)}
                 className="w-full bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-medium rounded-xl px-3.5 py-2.5 focus:outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer"
@@ -319,7 +320,7 @@ export function ApplyLeaveModal({ isOpen, onClose }) {
                     </option>
                   );
                 })}
-              </select>
+              </Select>
             </div>
 
             {/* Half-Day Radio Selector */}
@@ -340,7 +341,7 @@ export function ApplyLeaveModal({ isOpen, onClose }) {
                       'py-2 px-3 rounded-xl text-xs font-semibold border transition-all cursor-pointer text-center',
                       halfDay === opt.id
                         ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-500 text-emerald-700 dark:text-emerald-300 font-bold'
-                        : 'bg-slate-50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white',
+                        : 'bg-slate-50 dark:bg-slate-800/50 border-slate-200 dark:border-[#1A3125] text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white',
                       opt.disabled && 'opacity-40 cursor-not-allowed hover:text-slate-600 dark:hover:text-slate-400'
                     )}
                   >
@@ -465,14 +466,14 @@ export function ApplyLeaveModal({ isOpen, onClose }) {
               <button
                 type="button"
                 onClick={onClose}
-                className="px-4 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors cursor-pointer"
+                className="px-4 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#13221B] rounded-xl transition-colors cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={isSubmitting || isOverQuota}
-                className="px-5 py-2 text-xs font-semibold rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white shadow-xs transition-colors cursor-pointer"
+                className="px-5 py-2 text-xs font-semibold rounded-xl bg-[#00C471] hover:bg-[#049856] disabled:opacity-50 text-white shadow-xs transition-colors cursor-pointer"
               >
                 {isSubmitting ? 'Submitting...' : 'Submit Leave Application'}
               </button>

@@ -77,13 +77,13 @@ export const OnLeaveModal = ({
     : `${formatDate(leave.startDate)} – ${formatDate(leave.endDate)}`;
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/15 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="relative w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl overflow-hidden p-6 sm:p-7 space-y-5 animate-in zoom-in-95 duration-200">
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 animate-in fade-in duration-200">
+      <div className="relative w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden p-6 sm:p-7 space-y-5 animate-in zoom-in-95 duration-200 shadow-[0_10px_40px_rgba(15,23,42,0.18)] dark:shadow-[0_10px_40px_rgba(0,0,0,0.55)]">
         {/* Close Button */}
         <button
           type="button"
           onClick={onClose}
-          className="absolute top-5 right-5 p-2 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+          className="absolute top-5 right-5 p-2 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#13221B] transition-colors cursor-pointer"
           title="Close"
           aria-label="Close modal"
         >
@@ -180,7 +180,7 @@ export const OnLeaveModal = ({
             type="button"
             onClick={handleCancelLeave}
             disabled={isCancelling}
-            className="w-full py-2.5 px-4 rounded-xl font-bold text-xs text-white bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 transition shadow-xs flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 active:scale-[0.99]"
+            className="w-full py-2.5 px-4 rounded-xl font-bold text-xs text-white bg-[#00C471] hover:bg-[#049856] active:bg-[#049856] transition shadow-xs flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 active:scale-[0.99]"
           >
             {isCancelling ? (
               <>
@@ -202,7 +202,7 @@ export const OnLeaveModal = ({
                 onClose();
                 navigate('/leaves/my');
               }}
-              className="py-2 px-3 rounded-xl font-semibold text-xs text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-200/80 dark:border-slate-700/80 transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+              className="py-2 px-3 rounded-xl font-semibold text-xs text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white bg-slate-100 hover:bg-slate-200 dark:bg-[#111D17] dark:hover:bg-[#13221B] border border-slate-200/80 dark:border-slate-700/80 transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <span>View My Leaves</span>
               <ArrowRight className="w-3.5 h-3.5 text-slate-400" />

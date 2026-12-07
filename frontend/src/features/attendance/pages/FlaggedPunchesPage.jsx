@@ -338,8 +338,8 @@ export const FlaggedPunchesPage = () => {
 
       {/* Review Modal */}
       {selectedPunch && (
-        <div role="dialog" aria-modal="true" onClick={handleCloseReview} className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/40 backdrop-blur-sm p-4">
-          <div onClick={(e) => e.stopPropagation()} className="bg-white dark:bg-slate-900 rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-[#EAECF0] dark:border-slate-800 space-y-4">
+        <div role="dialog" aria-modal="true" onClick={handleCloseReview} className="fixed inset-0 z-[100] flex items-center justify-center p-4">
+          <div onClick={(e) => e.stopPropagation()} className="bg-white dark:bg-slate-900 rounded-2xl max-w-lg w-full p-6 border border-[#EAECF0] dark:border-slate-800 space-y-4 shadow-[0_10px_40px_rgba(15,23,42,0.18)] dark:shadow-[0_10px_40px_rgba(0,0,0,0.55)]">
             <div className="flex items-center justify-between border-b pb-3 border-slate-100 dark:border-slate-800">
               <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
                 <AlertTriangle className="w-5 h-5 text-amber-500" />

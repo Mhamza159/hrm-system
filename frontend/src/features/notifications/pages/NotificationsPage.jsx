@@ -31,6 +31,7 @@ import {
 } from '../notificationsApi.js';
 import { NotificationItem } from '../components/NotificationItem.jsx';
 import { toast } from 'sonner';
+import { Select } from '../../../components/common/Select.jsx';
 
 const MODULE_FILTERS = [
   { value: 'all', label: 'All Modules' },
@@ -283,7 +284,7 @@ export const NotificationsPage = () => {
             )}
 
             {/* Priority Selector */}
-            <select
+            <Select
               value={selectedPriority}
               onChange={(e) => {
                 setSelectedPriority(e.target.value);
@@ -296,7 +297,7 @@ export const NotificationsPage = () => {
                   {opt.label}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
         </div>
 

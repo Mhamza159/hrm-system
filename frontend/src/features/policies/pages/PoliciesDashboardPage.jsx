@@ -39,6 +39,7 @@ import PolicyVersionHistoryModal from '../components/PolicyVersionHistoryModal.j
 import PolicyApprovalModal from '../components/PolicyApprovalModal.jsx';
 import PublishPolicyModal from '../components/PublishPolicyModal.jsx';
 import PolicyAcknowledgementRosterModal from '../components/PolicyAcknowledgementRosterModal.jsx';
+import { Select } from '../../../components/common/Select.jsx';
 
 export const PoliciesDashboardPage = () => {
   const navigate = useNavigate();
@@ -353,7 +354,7 @@ export const PoliciesDashboardPage = () => {
 
           <div className="flex items-center gap-2 flex-wrap">
             {/* Status Selector */}
-            <select
+            <Select
               value={selectedStatus}
               onChange={(e) => setSelectedStatus(e.target.value)}
               className="h-9 px-3 rounded-lg bg-slate-50 dark:bg-[#0C1712] border border-slate-200 dark:border-[#1A3125] text-xs text-slate-900 dark:text-white focus:outline-none focus:border-[#00C471]"
@@ -365,10 +366,10 @@ export const PoliciesDashboardPage = () => {
               <option value="Approved">Approved</option>
               <option value="Rejected">Rejected</option>
               <option value="Archived">Archived</option>
-            </select>
+            </Select>
 
             {/* Scope Selector */}
-            <select
+            <Select
               value={selectedScope}
               onChange={(e) => setSelectedScope(e.target.value)}
               className="h-9 px-3 rounded-lg bg-slate-50 dark:bg-[#0C1712] border border-slate-200 dark:border-[#1A3125] text-xs text-slate-900 dark:text-white focus:outline-none focus:border-[#00C471]"
@@ -378,7 +379,7 @@ export const PoliciesDashboardPage = () => {
               <option value="Department Specific">Department Specific</option>
               <option value="Role Specific">Role Specific</option>
               <option value="Management Only">Management Only</option>
-            </select>
+            </Select>
 
             {/* View Mode Toggle */}
             <div className="inline-flex rounded-lg border border-slate-200 dark:border-[#1A3125] p-0.5 bg-slate-50 dark:bg-[#0C1712]">

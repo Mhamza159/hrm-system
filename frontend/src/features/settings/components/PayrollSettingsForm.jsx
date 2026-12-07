@@ -7,6 +7,7 @@ import React, { useState, useEffect } from 'react';
 import { BadgeDollarSign, CalendarDays, CheckCircle2, Lock, ArrowRight, Banknote } from 'lucide-react';
 import { toast } from 'sonner';
 import { useUpdateSettingMutation } from '../settingsApi.js';
+import { Select } from '../../../components/common/Select.jsx';
 
 export function PayrollSettingsForm({ initialData = {}, onSaved }) {
   const [cycle, setCycle] = useState({
@@ -80,7 +81,7 @@ export function PayrollSettingsForm({ initialData = {}, onSaved }) {
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
               Cycle Calculation Methodology *
             </label>
-            <select
+            <Select
               name="cycleType"
               value={cycle.cycleType}
               onChange={handleChange}
@@ -88,7 +89,7 @@ export function PayrollSettingsForm({ initialData = {}, onSaved }) {
             >
               <option value="calendar_month">Calendar Month (1st to Last Day of Month)</option>
               <option value="custom_range">Custom Day Range (e.g. 26th to 25th)</option>
-            </select>
+            </Select>
           </div>
 
           <div>

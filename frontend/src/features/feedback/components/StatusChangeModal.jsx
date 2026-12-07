@@ -7,6 +7,7 @@ import React, { useState } from 'react';
 import { X, CheckCircle2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useUpdateFeedbackStatusMutation } from '../feedbackApi.js';
+import { Select } from '../../../components/common/Select.jsx';
 
 export default function StatusChangeModal({ isOpen, onClose, caseItem }) {
   const [updateStatus, { isLoading }] = useUpdateFeedbackStatusMutation();
@@ -35,8 +36,8 @@ export default function StatusChangeModal({ isOpen, onClose, caseItem }) {
   const isFinalState = ['Resolved', 'Dismissed'].includes(newStatus);
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/15 backdrop-blur-xs">
-      <div className="bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] rounded-2xl max-w-md w-full p-6 shadow-2xl animate-in fade-in zoom-in-95">
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
+      <div className="bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] rounded-2xl max-w-md w-full p-6 animate-in fade-in zoom-in-95 shadow-[0_10px_40px_rgba(15,23,42,0.18)] dark:shadow-[0_10px_40px_rgba(0,0,0,0.55)]">
         <div className="flex items-center justify-between pb-4 border-b border-slate-200 dark:border-[#1A3125] mb-4">
           <div>
             <h3 className="font-bold text-base text-slate-900 dark:text-[#F8FAFC]">
@@ -60,7 +61,7 @@ export default function StatusChangeModal({ isOpen, onClose, caseItem }) {
             <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-[#7E9E8F] mb-1.5">
               Select New Status
             </label>
-            <select
+            <Select
               value={newStatus}
               onChange={(e) => setNewStatus(e.target.value)}
               className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#0A110D] text-slate-900 dark:text-[#F8FAFC] text-xs sm:text-sm focus:outline-none focus:border-[#00C471] focus:ring-1 focus:ring-[#00C471] transition-all"
@@ -70,7 +71,7 @@ export default function StatusChangeModal({ isOpen, onClose, caseItem }) {
               <option value="In Investigation">In Investigation (Hearings / Active Evidence)</option>
               <option value="Resolved">Resolved (Corrective Action Taken)</option>
               <option value="Dismissed">Dismissed (No Action Required / Unfounded)</option>
-            </select>
+            </Select>
           </div>
 
           <div>

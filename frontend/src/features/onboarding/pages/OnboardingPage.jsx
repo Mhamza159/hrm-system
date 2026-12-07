@@ -21,6 +21,7 @@ import { ScreenSkeleton } from '../../../components/common/ScreenSkeleton.jsx';
 import { RefreshButton } from '../../../components/common/RefreshButton.jsx';
 import { EmptyState } from '../../../components/common/EmptyState.jsx';
 import { ErrorState } from '../../../components/common/ErrorState.jsx';
+import { Select } from '../../../components/common/Select.jsx';
 
 const TABS = [
   ['all', 'All'],
@@ -132,14 +133,14 @@ export const OnboardingPage = () => {
               </label>
               <label className="sm:w-52">
                 <span className="sr-only">Department</span>
-                <select value={dept} onChange={(e) => setDept(e.target.value)} className={inputCls}>
+                <Select value={dept} onChange={(e) => setDept(e.target.value)} className={inputCls}>
                   <option value="">All departments</option>
                   {departments.map((d) => (
                     <option key={d._id} value={d._id}>
                       {d.name}
                     </option>
                   ))}
-                </select>
+                </Select>
               </label>
               <ViewToggle asTable={asTable} onChange={setAsTable} icons={[LayoutGrid, Table2]} />
             </div>

@@ -26,6 +26,7 @@ import { ErrorState } from '../../../components/common/ErrorState.jsx';
 import { Dialog, Field, btn, cardCls, inputCls, textareaCls } from '../../../components/common/kit.jsx';
 import { KpiGrid, KpiTile, RadialGauge, fmtMoney, fmtMoneyFull, fmtDateTime } from '../../projects/components/reportKit.jsx';
 import { Chip, tabBarCls, tabCls, tintBtn } from '../../projects/components/projectParts.jsx';
+import { Select } from '../../../components/common/Select.jsx';
 
 const OPEN = ['pending', 'in_progress'];
 
@@ -528,22 +529,22 @@ function AddTaskDialog({ open, onClose, id, lwd, onDone }) {
           </Field>
         </div>
         <Field label="Category" htmlFor="ct-cat">
-          <select id="ct-cat" className={inputCls} value={v.category} onChange={set('category')}>
+          <Select id="ct-cat" className={inputCls} value={v.category} onChange={set('category')}>
             {CATEGORY_ORDER.map((k) => (
               <option key={k} value={k}>
                 {CATEGORIES[k].long}
               </option>
             ))}
-          </select>
+          </Select>
         </Field>
         <Field label="Owner" htmlFor="ct-owner">
-          <select id="ct-owner" className={inputCls} value={v.roleAssignee} onChange={set('roleAssignee')}>
+          <Select id="ct-owner" className={inputCls} value={v.roleAssignee} onChange={set('roleAssignee')}>
             {Object.entries(ASSIGNEES).map(([k, label]) => (
               <option key={k} value={k}>
                 {label}
               </option>
             ))}
-          </select>
+          </Select>
         </Field>
         <Field label="Due date" htmlFor="ct-due">
           <input id="ct-due" type="date" className={inputCls} value={v.dueDate} onChange={set('dueDate')} required />

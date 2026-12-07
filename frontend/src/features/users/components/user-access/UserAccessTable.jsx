@@ -25,6 +25,7 @@ import {
   get2faBadge,
 } from "./userAccessTheme.js";
 import { formatDate } from "../../../../lib/formatters.js";
+import { Select } from '../../../../components/common/Select.jsx';
 
 export function UserAccessTable({
   users = [],
@@ -361,7 +362,7 @@ export function UserAccessTable({
             </span>{" "}
             users
           </span>
-          <select
+          <Select
             value={limit}
             onChange={(e) => onLimitChange(Number(e.target.value))}
             className="px-2 py-1 rounded-lg border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#111D17] text-slate-700 dark:text-slate-300 text-xs focus:outline-none"
@@ -369,7 +370,7 @@ export function UserAccessTable({
             <option value={10}>10 per page</option>
             <option value={25}>25 per page</option>
             <option value={50}>50 per page</option>
-          </select>
+          </Select>
         </div>
 
         <div className="flex items-center gap-1">

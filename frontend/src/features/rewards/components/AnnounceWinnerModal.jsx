@@ -7,6 +7,7 @@ import React, { useState } from 'react';
 import { X, Trophy, AlertCircle, Sparkles, Gift } from 'lucide-react';
 import { useAnnounceWinnerMutation } from '../rewardsApi.js';
 import { toast } from 'sonner';
+import { Select } from '../../../components/common/Select.jsx';
 
 export const AnnounceWinnerModal = ({ isOpen, onClose, award }) => {
   const [winnerId, setWinnerId] = useState('');
@@ -63,8 +64,8 @@ export const AnnounceWinnerModal = ({ isOpen, onClose, award }) => {
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/15 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden">
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 animate-in fade-in duration-200">
+      <div className="bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] rounded-2xl w-full max-w-lg overflow-hidden shadow-[0_10px_40px_rgba(15,23,42,0.18)] dark:shadow-[0_10px_40px_rgba(0,0,0,0.55)]">
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 dark:border-[#1A3125] bg-amber-500/5 dark:bg-[#15231B]">
           <div className="flex items-center gap-3">
@@ -102,7 +103,7 @@ export const AnnounceWinnerModal = ({ isOpen, onClose, award }) => {
             <label className="block text-xs font-semibold text-slate-700 dark:text-[#CBD5E1] mb-1.5">
               Select Winner Candidate <span className="text-rose-500">*</span>
             </label>
-            <select
+            <Select
               required
               value={winnerId}
               onChange={(e) => {
@@ -121,7 +122,7 @@ export const AnnounceWinnerModal = ({ isOpen, onClose, award }) => {
                   {n.name} {n.designation ? `(${n.designation})` : ''}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
 
           <div>

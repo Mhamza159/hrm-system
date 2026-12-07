@@ -12,6 +12,7 @@ import {
   RotateCcw
 } from 'lucide-react';
 import { CATEGORY_CONFIG, STATUS_CONFIG } from './changeRequestTheme.js';
+import { Select } from '../../../../components/common/Select.jsx';
 
 export function ChangeRequestFilterBar({
   search,
@@ -70,7 +71,7 @@ export function ChangeRequestFilterBar({
 
         {/* Category Select (3 Cols) */}
         <div className="lg:col-span-3">
-          <select
+          <Select
             value={category}
             onChange={(e) => onCategoryChange(e.target.value)}
             className="w-full text-xs px-3 py-2 rounded-xl border border-slate-200 dark:border-[#1A3125] bg-slate-50 dark:bg-[#0A110D] text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-[#00C471]/30"
@@ -81,12 +82,12 @@ export function ChangeRequestFilterBar({
                 {cfg.label}
               </option>
             ))}
-          </select>
+          </Select>
         </div>
 
         {/* Department Select (2 Cols) */}
         <div className="lg:col-span-2">
-          <select
+          <Select
             value={departmentId}
             onChange={(e) => onDepartmentChange(e.target.value)}
             className="w-full text-xs px-3 py-2 rounded-xl border border-slate-200 dark:border-[#1A3125] bg-slate-50 dark:bg-[#0A110D] text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-[#00C471]/30"
@@ -97,12 +98,12 @@ export function ChangeRequestFilterBar({
                 {dept.name}
               </option>
             ))}
-          </select>
+          </Select>
         </div>
 
         {/* Priority Select (2 Cols) */}
         <div className="lg:col-span-2">
-          <select
+          <Select
             value={priority}
             onChange={(e) => onPriorityChange(e.target.value)}
             className="w-full text-xs px-3 py-2 rounded-xl border border-slate-200 dark:border-[#1A3125] bg-slate-50 dark:bg-[#0A110D] text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-[#00C471]/30"
@@ -111,7 +112,7 @@ export function ChangeRequestFilterBar({
             <option value="normal">Normal</option>
             <option value="high">High</option>
             <option value="urgent">Urgent</option>
-          </select>
+          </Select>
         </div>
       </div>
 

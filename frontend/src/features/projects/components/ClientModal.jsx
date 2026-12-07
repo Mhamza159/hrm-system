@@ -11,6 +11,7 @@ import { Building2, Loader2 } from 'lucide-react';
 import { useCreateClientMutation, useUpdateClientMutation } from '../projectsApi.js';
 import { toast } from 'sonner';
 import { Dialog, Field, btn, inputCls } from '../../../components/common/kit.jsx';
+import { Select } from '../../../components/common/Select.jsx';
 
 const EMPTY = { name: '', companyName: '', email: '', phone: '', address: '', currency: 'PKR' };
 
@@ -94,13 +95,13 @@ export const ClientModal = ({ isOpen, onClose, client = null }) => {
           <input id="client-phone" type="text" placeholder="+92 300 1234567" value={formData.phone} onChange={set('phone')} className={inputCls} />
         </Field>
         <Field label="Billing currency" htmlFor="client-currency">
-          <select id="client-currency" value={formData.currency} onChange={set('currency')} className={inputCls}>
+          <Select id="client-currency" value={formData.currency} onChange={set('currency')} className={inputCls}>
             <option value="PKR">PKR - Pakistani Rupee</option>
             <option value="USD">USD - US Dollar</option>
             <option value="EUR">EUR - Euro</option>
             <option value="GBP">GBP - British Pound</option>
             <option value="AED">AED - UAE Dirham</option>
-          </select>
+          </Select>
         </Field>
         <Field label="Billing address" htmlFor="client-address" optional>
           <input id="client-address" type="text" placeholder="Street, City, Country" value={formData.address} onChange={set('address')} className={inputCls} />

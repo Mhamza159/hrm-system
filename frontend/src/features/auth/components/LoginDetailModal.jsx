@@ -17,8 +17,6 @@ import {
   Clock,
   User,
   AlertTriangle,
-  ChevronDown,
-  ChevronUp,
   Key
 } from 'lucide-react';
 import { useGetLoginHistoryDetailQuery } from '../authApi.js';
@@ -28,8 +26,6 @@ import { PersonAvatar } from '../../../components/common/Person.jsx';
 
 export function LoginDetailModal({ isOpen, onClose, recordId, initialRecord = null }) {
   const [copiedIp, setCopiedIp] = useState(false);
-  const [copiedUa, setCopiedUa] = useState(false);
-  const [showTechnicalUa, setShowTechnicalUa] = useState(false);
 
   // Close on Escape key press
   useEffect(() => {
@@ -71,16 +67,11 @@ export function LoginDetailModal({ isOpen, onClose, recordId, initialRecord = nu
     }
   };
 
-  const handleCopy = (text, type) => {
+  const handleCopy = (text) => {
     if (!text) return;
     navigator.clipboard.writeText(text);
-    if (type === 'ip') {
-      setCopiedIp(true);
-      setTimeout(() => setCopiedIp(false), 2000);
-    } else {
-      setCopiedUa(true);
-      setTimeout(() => setCopiedUa(false), 2000);
-    }
+    setCopiedIp(true);
+    setTimeout(() => setCopiedIp(false), 2000);
   };
 
   const getStatusMapping = (status) => {
@@ -121,13 +112,13 @@ export function LoginDetailModal({ isOpen, onClose, recordId, initialRecord = nu
     <div
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/15 backdrop-blur-xs animate-in fade-in duration-200"
+      className="fixed inset-0 z-[100] flex items-center justify-center p-4 animate-in fade-in duration-200"
     >
       {/* Backdrop click */}
       <div className="fixed inset-0" onClick={onClose} aria-hidden="true" />
 
       {/* Modal Dialog Card */}
-      <div className="relative w-full max-w-2xl rounded-2xl border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#111D17] shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+      <div className="relative w-full max-w-2xl rounded-2xl border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#111D17] overflow-hidden flex flex-col max-h-[90vh] shadow-[0_10px_40px_rgba(15,23,42,0.18)] dark:shadow-[0_10px_40px_rgba(0,0,0,0.55)]">
         {/* Header */}
         <div className="px-6 py-4 border-b border-slate-100 dark:border-[#1A3125] flex items-center justify-between bg-slate-50/50 dark:bg-[#0E1712]/50">
           <div className="flex items-center gap-3">
@@ -281,7 +272,7 @@ export function LoginDetailModal({ isOpen, onClose, recordId, initialRecord = nu
                       </span>
                       <button
                         type="button"
-                        onClick={() => handleCopy(record?.ipAddress, 'ip')}
+                        onClick={() => handleCopy(record?.ipAddress)}
                         className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors cursor-pointer"
                         title="Copy IP"
                       >
@@ -315,31 +306,6 @@ export function LoginDetailModal({ isOpen, onClose, recordId, initialRecord = nu
                     </span>
                   </div>
                 </div>
-              </div>
-
-              {/* Collapsible Technical User-Agent */}
-              <div className="border border-slate-200 dark:border-[#1A3125] rounded-xl overflow-hidden">
-                <button
-                  type="button"
-                  onClick={() => setShowTechnicalUa(!showTechnicalUa)}
-                  className="w-full px-4 py-2.5 text-left text-[11px] font-semibold text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 bg-slate-50/50 dark:bg-[#0E1712]/50 flex items-center justify-between transition-colors cursor-pointer"
-                >
-                  <span>Raw User-Agent Header</span>
-                  {showTechnicalUa ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                </button>
-                {showTechnicalUa && (
-                  <div className="p-3 bg-slate-900 text-slate-200 font-mono text-[11px] break-all flex items-start justify-between gap-2">
-                    <span>{record?.userAgent || 'None'}</span>
-                    <button
-                      type="button"
-                      onClick={() => handleCopy(record?.userAgent, 'ua')}
-                      className="text-slate-400 hover:text-white shrink-0 p-1 cursor-pointer"
-                      title="Copy User-Agent"
-                    >
-                      {copiedUa ? <Check className="w-3.5 h-3.5 text-[#00C471]" /> : <Copy className="w-3.5 h-3.5" />}
-                    </button>
-                  </div>
-                )}
               </div>
             </>
           )}

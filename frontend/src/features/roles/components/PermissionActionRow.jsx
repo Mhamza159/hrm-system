@@ -10,6 +10,7 @@ import React, { memo } from 'react';
 import { Sliders } from 'lucide-react';
 import { Checkbox } from '../../../components/common/Checkbox.jsx';
 import { cn } from '../../../lib/utils.js';
+import { Select } from '../../../components/common/Select.jsx';
 
 export const PermissionActionRow = memo(function PermissionActionRow({
   moduleItem,
@@ -85,7 +86,7 @@ export const PermissionActionRow = memo(function PermissionActionRow({
           <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
             Scope:
           </span>
-          <select
+          <Select
             value={currentScope}
             disabled={!isChecked || readOnly}
             onChange={(e) => onScopeChange(actionItem.action, e.target.value)}
@@ -107,7 +108,7 @@ export const PermissionActionRow = memo(function PermissionActionRow({
                   : 'Self Only'}
               </option>
             ))}
-          </select>
+          </Select>
         </div>
 
         {/* Approval Threshold Limit (Slice 26.9) */}

@@ -26,6 +26,7 @@ import {
 import { toast } from 'sonner';
 import { useSubmitFeedbackMutation } from '../feedbackApi.js';
 import { useGetDepartmentsQuery } from '../../departments/departmentsApi.js';
+import { Select } from '../../../components/common/Select.jsx';
 
 export function SubmitFeedbackPage() {
   const navigate = useNavigate();
@@ -330,7 +331,7 @@ export function SubmitFeedbackPage() {
             <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-[#7E9E8F] mb-1.5">
               Target Department <span className="text-[10px] text-slate-400 font-normal lowercase">(optional)</span>
             </label>
-            <select
+            <Select
               value={formData.departmentId}
               onChange={(e) => setFormData({ ...formData, departmentId: e.target.value })}
               className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#0A110D] text-slate-900 dark:text-[#F8FAFC] text-xs sm:text-sm focus:outline-none focus:border-[#00C471] focus:ring-1 focus:ring-[#00C471] transition-all"
@@ -341,14 +342,14 @@ export function SubmitFeedbackPage() {
                   {d.name}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
 
           <div>
             <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-[#7E9E8F] mb-1.5">
               Severity / Priority
             </label>
-            <select
+            <Select
               value={formData.priority}
               onChange={(e) => setFormData({ ...formData, priority: e.target.value })}
               className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#0A110D] text-slate-900 dark:text-[#F8FAFC] text-xs sm:text-sm focus:outline-none focus:border-[#00C471] focus:ring-1 focus:ring-[#00C471] transition-all"
@@ -357,7 +358,7 @@ export function SubmitFeedbackPage() {
               <option value="Medium">Medium — Standard Workplace Matter</option>
               <option value="High">High — Operational Impediment or Dispute</option>
               <option value="Urgent">Urgent — Severe Safety or Regulatory Risk</option>
-            </select>
+            </Select>
           </div>
         </div>
 
@@ -459,8 +460,8 @@ export function SubmitFeedbackPage() {
 
       {/* Success / Tracking Code Dialog */}
       {isSuccessModalOpen && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/15 backdrop-blur-xs">
-          <div className="bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] rounded-2xl max-w-md w-full p-6 text-center shadow-2xl animate-in fade-in zoom-in-95">
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] rounded-2xl max-w-md w-full p-6 text-center animate-in fade-in zoom-in-95 shadow-[0_10px_40px_rgba(15,23,42,0.18)] dark:shadow-[0_10px_40px_rgba(0,0,0,0.55)]">
             <div className="w-14 h-14 rounded-2xl bg-[#00C471]/15 text-[#00C471] border border-[#00C471]/30 mx-auto flex items-center justify-center mb-4">
               <CheckCircle2 className="w-7 h-7" />
             </div>

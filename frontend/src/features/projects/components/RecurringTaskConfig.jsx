@@ -6,6 +6,7 @@
 import React from 'react';
 import { Repeat } from 'lucide-react';
 import { Field, inputCls } from '../../../components/common/kit.jsx';
+import { Select } from '../../../components/common/Select.jsx';
 
 export const RecurringTaskConfig = ({ isRecurring = false, onToggleRecurring, recurrence = {}, onChangeRecurrence }) => {
   const set = (patch) => onChangeRecurrence({ ...recurrence, ...patch });
@@ -31,12 +32,12 @@ export const RecurringTaskConfig = ({ isRecurring = false, onToggleRecurring, re
       {isRecurring && (
         <div className="grid grid-cols-1 gap-3 border-t border-slate-100 pt-3 sm:grid-cols-3 dark:border-[#1A3125]">
           <Field label="Frequency" htmlFor="rec-frequency">
-            <select id="rec-frequency" value={recurrence?.frequency || 'weekly'} onChange={(e) => set({ frequency: e.target.value })} className={inputCls}>
+            <Select id="rec-frequency" value={recurrence?.frequency || 'weekly'} onChange={(e) => set({ frequency: e.target.value })} className={inputCls}>
               <option value="daily">Daily</option>
               <option value="weekly">Weekly</option>
               <option value="biweekly">Every 2 weeks</option>
               <option value="monthly">Monthly</option>
-            </select>
+            </Select>
           </Field>
           <Field label="Repeat every" htmlFor="rec-interval">
             <input id="rec-interval" type="number" min="1" value={recurrence?.interval || 1} onChange={(e) => set({ interval: Math.max(1, parseInt(e.target.value, 10) || 1) })} className={inputCls} />

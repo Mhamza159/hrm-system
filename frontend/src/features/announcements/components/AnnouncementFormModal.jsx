@@ -22,6 +22,7 @@ import {
   useUpdateAnnouncementMutation
 } from '../announcementsApi.js';
 import { useGetDepartmentsQuery } from '../../departments/departmentsApi.js';
+import { Select } from '../../../components/common/Select.jsx';
 
 const todayIsoDate = new Date().toISOString().split('T')[0];
 
@@ -144,8 +145,8 @@ function AnnouncementFormModalContent({ onClose, initialData = null }) {
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/15 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="relative w-full max-w-2xl bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 animate-in fade-in duration-200">
+      <div className="relative w-full max-w-2xl bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] rounded-3xl overflow-hidden flex flex-col max-h-[90vh] shadow-[0_10px_40px_rgba(15,23,42,0.18)] dark:shadow-[0_10px_40px_rgba(0,0,0,0.55)]">
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-5 border-b border-slate-100 dark:border-[#1A3125] bg-slate-50/70 dark:bg-[#0C1712]/50">
           <div className="flex items-center gap-3">
@@ -229,7 +230,7 @@ function AnnouncementFormModalContent({ onClose, initialData = null }) {
               <label className="block font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
                 Notice Priority *
               </label>
-              <select
+              <Select
                 value={priority}
                 onChange={(e) => setPriority(e.target.value)}
                 className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#0C1712] text-slate-900 dark:text-white focus:outline-none focus:border-[#00C471]"
@@ -238,7 +239,7 @@ function AnnouncementFormModalContent({ onClose, initialData = null }) {
                 <option value="high">High Priority</option>
                 <option value="normal">Normal / Standard Broadcast</option>
                 <option value="low">Low Priority / FYI Bulletin</option>
-              </select>
+              </Select>
             </div>
           </div>
 
@@ -384,7 +385,7 @@ function AnnouncementFormModalContent({ onClose, initialData = null }) {
                     onChange={(e) => setNewAttachmentName(e.target.value)}
                     className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#162820] text-xs"
                   />
-                  <select
+                  <Select
                     value={newAttachmentType}
                     onChange={(e) => setNewAttachmentType(e.target.value)}
                     className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#162820] text-xs"
@@ -393,7 +394,7 @@ function AnnouncementFormModalContent({ onClose, initialData = null }) {
                     <option value="docx">Word / DOCX</option>
                     <option value="image">Image / Graphic</option>
                     <option value="sheet">Spreadsheet / Excel</option>
-                  </select>
+                  </Select>
                 </div>
                 <input
                   type="url"
@@ -413,7 +414,7 @@ function AnnouncementFormModalContent({ onClose, initialData = null }) {
                   <button
                     type="button"
                     onClick={handleAddAttachment}
-                    className="px-3 py-1 rounded-lg bg-[#00C471] text-slate-950 font-bold text-[11px]"
+                    className="px-3 py-1 rounded-lg bg-[#00C471] text-white font-bold text-[11px]"
                   >
                     Confirm Attachment
                   </button>
@@ -435,7 +436,7 @@ function AnnouncementFormModalContent({ onClose, initialData = null }) {
             <button
               type="submit"
               disabled={isSubmitting}
-              className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-[#00C471] hover:bg-emerald-600 text-slate-950 text-xs font-bold transition shadow-xs disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-[#00C471] hover:bg-[#049856] text-white text-xs font-bold transition shadow-xs disabled:opacity-50"
             >
               {isSubmitting ? (
                 <span className="w-3.5 h-3.5 border-2 border-slate-950 border-t-transparent rounded-full animate-spin" />

@@ -16,6 +16,7 @@ import {
   useUpdateDepartmentMutation
 } from '../departmentsApi.js';
 import { EmployeeSelectDropdown } from './EmployeeSelectDropdown.jsx';
+import { Select } from '../../../components/common/Select.jsx';
 
 export function DepartmentModal({
   isOpen,
@@ -109,8 +110,8 @@ export function DepartmentModal({
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/15 backdrop-blur-xs animate-in fade-in duration-150">
-      <div className="w-full max-w-lg bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] rounded-2xl shadow-2xl overflow-hidden flex flex-col">
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 animate-in fade-in duration-150">
+      <div className="w-full max-w-lg bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] rounded-2xl overflow-hidden flex flex-col shadow-[0_10px_40px_rgba(15,23,42,0.18)] dark:shadow-[0_10px_40px_rgba(0,0,0,0.55)]">
         {/* Modal Header */}
         <div className="flex items-center justify-between px-6 py-5 border-b border-slate-100 dark:border-[#1A3125]">
           <div className="flex items-center gap-3">
@@ -180,7 +181,7 @@ export function DepartmentModal({
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
               Parent Department
             </label>
-            <select
+            <Select
               value={formData.parentId}
               onChange={(e) => setFormData({ ...formData, parentId: e.target.value })}
               className="w-full px-3.5 py-2.5 text-xs rounded-xl bg-slate-50 dark:bg-[#0A120E] border border-slate-200 dark:border-[#1A3125] text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#00C471]/30 focus:border-[#00C471]"
@@ -191,7 +192,7 @@ export function DepartmentModal({
                   {dept.name} ({dept.code})
                 </option>
               ))}
-            </select>
+            </Select>
             <p className="mt-1 text-[11px] text-slate-400">
               Leave blank if this is an executive or top-level corporate division.
             </p>

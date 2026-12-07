@@ -19,6 +19,7 @@ import {
   useCreateDesignationMutation,
   useUpdateDesignationMutation
 } from '../departmentsApi.js';
+import { Select } from '../../../components/common/Select.jsx';
 
 const GRADE_TIER_CONFIG = [
   {
@@ -172,9 +173,9 @@ export function DesignationModal({
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/15 backdrop-blur-xs animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 animate-in fade-in duration-200">
       <div
-        className="w-full max-w-xl rounded-2xl border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#111D17] shadow-2xl overflow-hidden transition-all max-h-[90vh] flex flex-col"
+        className="w-full max-w-xl rounded-2xl border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#111D17] overflow-hidden transition-all max-h-[90vh] flex flex-col shadow-[0_10px_40px_rgba(15,23,42,0.18)] dark:shadow-[0_10px_40px_rgba(0,0,0,0.55)]"
         role="dialog"
         aria-modal="true"
         aria-labelledby="designation-modal-title"
@@ -262,7 +263,7 @@ export function DesignationModal({
               </span>
             </label>
             <div className="relative">
-              <select
+              <Select
                 value={formData.departmentId}
                 onChange={(e) => setFormData({ ...formData, departmentId: e.target.value })}
                 required
@@ -274,7 +275,7 @@ export function DesignationModal({
                     {dept.name} ({dept.code}) {dept.isArchived ? '— [ARCHIVED]' : ''}
                   </option>
                 ))}
-              </select>
+              </Select>
               <Building2 className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             </div>
           </div>

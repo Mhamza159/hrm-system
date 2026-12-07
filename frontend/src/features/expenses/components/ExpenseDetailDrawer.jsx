@@ -183,6 +183,7 @@ export default function ExpenseDetailDrawer({ expenseId, onClose, actions, onRev
       onClose={close}
       busy={cancelling}
       width="max-w-3xl"
+      height="h-[85vh]"
       title={claim ? `${claim.categoryId?.name || 'Expense'} claim` : 'Expense claim'}
       subtitle={
         claim && (

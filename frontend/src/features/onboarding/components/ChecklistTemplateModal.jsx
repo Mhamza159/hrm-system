@@ -16,6 +16,7 @@ import { Dialog, Field, btn, inputCls, textareaCls } from '../../../components/c
 import { tintBtn } from '../../projects/components/projectParts.jsx';
 import { ASSIGNEES, CATEGORIES, CATEGORY_ORDER } from './lifecycleKit.jsx';
 import { CategoryMixBar, OFFSET_MAX, OFFSET_MIN, TimelineByCategory, describeOffset, spanLabel } from './templateParts.jsx';
+import { Select } from '../../../components/common/Select.jsx';
 
 let seq = 0;
 const blankTask = (over = {}) => ({ key: `t${++seq}`, title: '', description: '', category: 'hr', roleAssignee: 'employee', dueDaysOffset: '0', isMandatory: true, ...over });
@@ -181,20 +182,20 @@ export const ChecklistTemplateModal = ({ isOpen, onClose, template }) => {
               />
             </Field>
             <Field label="Type" htmlFor="tpl-type" hint={form.type === 'offboarding' ? 'Due days count from the last working day.' : 'Due days count from the joining date.'}>
-              <select id="tpl-type" className={inputCls} value={form.type} onChange={(e) => set({ type: e.target.value })}>
+              <Select id="tpl-type" className={inputCls} value={form.type} onChange={(e) => set({ type: e.target.value })}>
                 <option value="onboarding">Onboarding</option>
                 <option value="offboarding">Offboarding (exit clearance)</option>
-              </select>
+              </Select>
             </Field>
             <Field label="Department" htmlFor="tpl-dept" hint="Company-wide applies to departments without their own active template.">
-              <select id="tpl-dept" className={inputCls} value={form.departmentId} onChange={(e) => set({ departmentId: e.target.value })}>
+              <Select id="tpl-dept" className={inputCls} value={form.departmentId} onChange={(e) => set({ departmentId: e.target.value })}>
                 <option value="">Company-wide</option>
                 {departments.map((d) => (
                   <option key={d._id} value={d._id}>
                     {d.name}
                   </option>
                 ))}
-              </select>
+              </Select>
             </Field>
             <div className="space-y-1.5">
               <span className="block text-xs font-semibold text-slate-700 dark:text-slate-200">Status</span>
@@ -258,22 +259,22 @@ export const ChecklistTemplateModal = ({ isOpen, onClose, template }) => {
 
                     <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                       <Field label="Category" htmlFor={`${id}-cat`}>
-                        <select id={`${id}-cat`} className={inputCls} value={t.category} onChange={(ev) => setTask(t.key, { category: ev.target.value })}>
+                        <Select id={`${id}-cat`} className={inputCls} value={t.category} onChange={(ev) => setTask(t.key, { category: ev.target.value })}>
                           {CATEGORY_ORDER.map((c) => (
                             <option key={c} value={c}>
                               {CATEGORIES[c].long}
                             </option>
                           ))}
-                        </select>
+                        </Select>
                       </Field>
                       <Field label="Owner" htmlFor={`${id}-role`}>
-                        <select id={`${id}-role`} className={inputCls} value={t.roleAssignee} onChange={(ev) => setTask(t.key, { roleAssignee: ev.target.value })}>
+                        <Select id={`${id}-role`} className={inputCls} value={t.roleAssignee} onChange={(ev) => setTask(t.key, { roleAssignee: ev.target.value })}>
                           {Object.entries(ASSIGNEES).map(([k, v]) => (
                             <option key={k} value={k}>
                               {v}
                             </option>
                           ))}
-                        </select>
+                        </Select>
                       </Field>
                       <Field label={offLabel} htmlFor={`${id}-off`} error={e.dueDaysOffset} hint={offsetError(t.dueDaysOffset) ? undefined : describeOffset(t.dueDaysOffset, form.type)}>
                         <input

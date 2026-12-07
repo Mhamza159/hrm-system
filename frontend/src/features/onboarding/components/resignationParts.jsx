@@ -30,6 +30,7 @@ import {
   fmtDate,
   daysUntil
 } from './lifecycleKit.jsx';
+import { Select } from '../../../components/common/Select.jsx';
 
 /** Local calendar date as YYYY-MM-DD (toISOString would shift it near midnight) */
 export const todayLocal = () => new Date().toLocaleDateString('en-CA');
@@ -215,13 +216,13 @@ export function SubmitResignationDialog({ open, onClose }) {
             <input id="rs-lwd" type="date" min={today} required className={inputCls} value={form.intendedLastWorkingDay} onChange={set('intendedLastWorkingDay')} />
           </Field>
           <Field label="Main reason" htmlFor="rs-reason">
-            <select id="rs-reason" className={inputCls} value={form.reason} onChange={set('reason')}>
+            <Select id="rs-reason" className={inputCls} value={form.reason} onChange={set('reason')}>
               {Object.entries(RESIGNATION_REASONS).map(([k, l]) => (
                 <option key={k} value={k}>
                   {l}
                 </option>
               ))}
-            </select>
+            </Select>
           </Field>
           <Field label="Comments" htmlFor="rs-comments" optional>
             <textarea id="rs-comments" rows={6} maxLength={1000} className={textareaCls} value={form.comments} onChange={set('comments')} placeholder="Anything you want your manager and HR to know" />

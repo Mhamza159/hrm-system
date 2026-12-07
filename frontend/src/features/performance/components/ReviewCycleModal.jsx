@@ -14,6 +14,7 @@ import { useCreateReviewCycleMutation, useUpdateReviewCycleMutation } from '../p
 import { useGetDepartmentsQuery } from '../../departments/departmentsApi.js';
 import { Dialog, Field, btn, inputCls, textareaCls } from '../../../components/common/kit.jsx';
 import { CycleTimeline, isoDate } from './cycleKit.jsx';
+import { Select } from '../../../components/common/Select.jsx';
 
 const DAY = 86400000;
 const plus = (days) => isoDate(new Date(Date.now() + days * DAY));
@@ -188,19 +189,19 @@ export const ReviewCycleModal = ({ isOpen, onClose, cycle = null }) => {
           </Field>
           <div className="grid gap-4 sm:grid-cols-3">
             <Field label="Period type" htmlFor="cy-type">
-              <select id="cy-type" className={inputCls} value={form.periodType} disabled={locked} onChange={(e) => setType(e.target.value)}>
+              <Select id="cy-type" className={inputCls} value={form.periodType} disabled={locked} onChange={(e) => setType(e.target.value)}>
                 <option value="quarterly">Quarterly</option>
                 <option value="annual">Annual</option>
-              </select>
+              </Select>
             </Field>
             <Field label="Quarter" htmlFor="cy-q" hint={form.periodType === 'annual' ? 'Not used for annual cycles.' : undefined}>
-              <select id="cy-q" className={inputCls} value={form.periodQuarter} disabled={locked || form.periodType === 'annual'} onChange={(e) => set('periodQuarter', e.target.value)}>
+              <Select id="cy-q" className={inputCls} value={form.periodQuarter} disabled={locked || form.periodType === 'annual'} onChange={(e) => set('periodQuarter', e.target.value)}>
                 {form.periodType === 'annual' && <option value="None">None</option>}
                 <option value="Q1">Q1 (Jan to Mar)</option>
                 <option value="Q2">Q2 (Apr to Jun)</option>
                 <option value="Q3">Q3 (Jul to Sep)</option>
                 <option value="Q4">Q4 (Oct to Dec)</option>
-              </select>
+              </Select>
             </Field>
             <Field label="Year" htmlFor="cy-year" error={err('periodYear')}>
               <input id="cy-year" type="number" min="2000" max="2100" className={inputCls} value={form.periodYear} disabled={locked} onChange={(e) => set('periodYear', e.target.value)} />

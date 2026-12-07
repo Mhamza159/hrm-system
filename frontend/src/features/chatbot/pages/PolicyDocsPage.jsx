@@ -22,6 +22,7 @@ import { ErrorState } from '../../../components/common/ErrorState.jsx';
 import { ScreenSkeleton } from '../../../components/common/ScreenSkeleton.jsx';
 import { RefreshButton } from '../../../components/common/RefreshButton.jsx';
 import { usePermission } from '../../../hooks/usePermission.js';
+import { Select } from '../../../components/common/Select.jsx';
 
 const LIMIT = 10;
 const LOW_TEXT = 200;
@@ -167,9 +168,9 @@ function EditDialog({ doc, onClose }) {
           <input id="pe-title" className={inputCls} value={form.title} maxLength={200} onChange={set('title')} />
         </Field>
         <Field label="Category" htmlFor="pe-category">
-          <select id="pe-category" className={inputCls} value={form.category} onChange={set('category')}>
+          <Select id="pe-category" className={inputCls} value={form.category} onChange={set('category')}>
             {POLICY_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
-          </select>
+          </Select>
         </Field>
         <Field label="Description" htmlFor="pe-desc" optional>
           <textarea id="pe-desc" rows={5} maxLength={1000} className={textareaCls} value={form.description} onChange={set('description')} />
@@ -286,7 +287,7 @@ export const PolicyDocsPage = () => {
             className={`${inputCls} pl-9`}
           />
         </div>
-        <select
+        <Select
           aria-label="Category"
           value={category}
           onChange={(e) => {
@@ -297,7 +298,7 @@ export const PolicyDocsPage = () => {
         >
           <option value="">All categories</option>
           {POLICY_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
-        </select>
+        </Select>
         <div className={tabBarCls} role="tablist" aria-label="Status">
           {STATES.map((s) => (
             <button

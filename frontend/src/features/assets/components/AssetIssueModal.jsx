@@ -11,6 +11,7 @@ import { useReportAssetIssueMutation } from '../assetApi.js';
 import { Dialog, Field, Choice, btn, inputCls, textareaCls } from '../../../components/common/kit.jsx';
 import { cn } from '../../../lib/utils.js';
 import { AssetTag, ISSUE_TYPES, SEVERITY } from './assetParts.jsx';
+import { Select } from '../../../components/common/Select.jsx';
 
 export default function AssetIssueModal({ isOpen, onClose, asset }) {
   const [issueType, setIssueType] = useState('hardware_failure');
@@ -67,13 +68,13 @@ export default function AssetIssueModal({ isOpen, onClose, asset }) {
     >
       <div className="space-y-5">
         <Field label="What kind of problem" htmlFor="issue-type">
-          <select id="issue-type" className={cn(inputCls, 'cursor-pointer')} value={issueType} onChange={(e) => setIssueType(e.target.value)}>
+          <Select id="issue-type" className={cn(inputCls, 'cursor-pointer')} value={issueType} onChange={(e) => setIssueType(e.target.value)}>
             {Object.entries(ISSUE_TYPES).map(([k, v]) => (
               <option key={k} value={k}>
                 {v}
               </option>
             ))}
-          </select>
+          </Select>
         </Field>
         <Field label="How bad is it">
           <Choice name="issue-severity" value={severity} onChange={setSeverity} options={Object.entries(SEVERITY).map(([value, s]) => ({ value, label: s.label, description: s.hint }))} />

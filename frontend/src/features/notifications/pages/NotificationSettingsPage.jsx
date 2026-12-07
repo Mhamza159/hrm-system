@@ -33,6 +33,7 @@ import {
   Bot
 } from 'lucide-react';
 import { PageHeader } from '../../../components/common/PageHeader.jsx';
+import { BackButton } from '../../../components/common/BackButton.jsx';
 import {
   useGetNotificationPreferencesQuery,
   useUpdateNotificationPreferencesMutation
@@ -212,6 +213,7 @@ export const NotificationSettingsPage = () => {
 
   return (
     <div className="space-y-6 max-w-5xl">
+      <BackButton />
       {/* Page Header */}
       <PageHeader
         title="Notification Settings"

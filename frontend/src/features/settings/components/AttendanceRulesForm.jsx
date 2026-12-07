@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useUpdateSettingMutation } from '../settingsApi.js';
+import { Select } from '../../../components/common/Select.jsx';
 
 export function AttendanceRulesForm({ initialData = {}, qrData = {}, faceData = {}, onSaved }) {
   const [faceSettings, setFaceSettings] = useState({
@@ -260,7 +261,7 @@ export function AttendanceRulesForm({ initialData = {}, qrData = {}, faceData = 
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
               QR Code Rotation Interval (Seconds) *
             </label>
-            <select
+            <Select
               value={qrSettings.rotationSeconds}
               disabled={!qrSettings.isEnabled}
               onChange={(e) => setQrSettings((prev) => ({ ...prev, rotationSeconds: parseInt(e.target.value, 10) }))}
@@ -270,7 +271,7 @@ export function AttendanceRulesForm({ initialData = {}, qrData = {}, faceData = 
               <option value={30}>30 Seconds (Standard / Recommended)</option>
               <option value={45}>45 Seconds (Moderate Network)</option>
               <option value={60}>60 Seconds (Extended Display Window)</option>
-            </select>
+            </Select>
             <span className="text-[11px] text-slate-400 mt-1 block">
               Kiosks automatically generate a new signed HMAC vector QR every cycle, invalidating screenshot replay attempts.
             </span>

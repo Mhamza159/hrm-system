@@ -21,6 +21,7 @@ import {
   Hash
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { Select } from '../../../components/common/Select.jsx';
 
 export function CompanyProfileEditModal({
   isOpen,
@@ -130,12 +131,12 @@ export function CompanyProfileEditModal({
   ];
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6 bg-slate-900/40 backdrop-blur-sm animate-in fade-in duration-150">
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6 animate-in fade-in duration-150">
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="company-edit-title"
-        className="w-full max-w-4xl h-[85vh] bg-white dark:bg-[#111D17] border border-[#EAECF0] dark:border-[#1A3125] rounded-2xl shadow-2xl overflow-hidden flex flex-col"
+        className="w-full max-w-4xl h-[85vh] bg-white dark:bg-[#111D17] border border-[#EAECF0] dark:border-[#1A3125] rounded-2xl overflow-hidden flex flex-col shadow-[0_10px_40px_rgba(15,23,42,0.18)] dark:shadow-[0_10px_40px_rgba(0,0,0,0.55)]"
       >
         {/* Modal Header */}
         <div className="px-6 pt-6 pb-4 flex items-center justify-between">
@@ -157,7 +158,7 @@ export function CompanyProfileEditModal({
             onClick={onClose}
             disabled={isLoading}
             aria-label="Close"
-            className="p-2 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/5 transition-colors cursor-pointer"
+            className="p-2 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#13221B] transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -251,7 +252,7 @@ export function CompanyProfileEditModal({
                   <label className="block text-slate-700 dark:text-slate-300 font-bold">
                     Business Entity Type
                   </label>
-                  <select
+                  <Select
                     name="businessType"
                     value={formData.businessType}
                     onChange={handleChange}
@@ -263,7 +264,7 @@ export function CompanyProfileEditModal({
                     <option value="Partnership / AOP">Partnership / Association of Persons</option>
                     <option value="Sole Proprietorship">Sole Proprietorship</option>
                     <option value="Non-Profit / NGO">Non-Profit Organization / NGO</option>
-                  </select>
+                  </Select>
                 </div>
 
                 <div className="space-y-1.5">
@@ -508,7 +509,7 @@ export function CompanyProfileEditModal({
                   <label className="block text-slate-700 dark:text-slate-300 font-bold">
                     System Timezone
                   </label>
-                  <select
+                  <Select
                     name="timezone"
                     value={formData.timezone}
                     onChange={handleChange}
@@ -518,14 +519,14 @@ export function CompanyProfileEditModal({
                     <option value="Asia/Dubai">Asia/Dubai (GST UTC+4)</option>
                     <option value="Europe/London">Europe/London (GMT UTC+0)</option>
                     <option value="America/New_York">America/New_York (EST UTC-5)</option>
-                  </select>
+                  </Select>
                 </div>
 
                 <div className="space-y-1.5">
                   <label className="block text-slate-700 dark:text-slate-300 font-bold">
                     Operating Currency
                   </label>
-                  <select
+                  <Select
                     name="currency"
                     value={formData.currency}
                     onChange={handleChange}
@@ -535,7 +536,7 @@ export function CompanyProfileEditModal({
                     <option value="USD">USD (US Dollar)</option>
                     <option value="AED">AED (UAE Dirham)</option>
                     <option value="GBP">GBP (British Pound)</option>
-                  </select>
+                  </Select>
                 </div>
               </div>
             </div>
@@ -548,7 +549,7 @@ export function CompanyProfileEditModal({
             type="button"
             onClick={onClose}
             disabled={isLoading}
-            className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-[#1A3125] text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/5 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
+            className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-[#1A3125] text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#13221B] text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
           >
             Cancel
           </button>
@@ -556,7 +557,7 @@ export function CompanyProfileEditModal({
             type="button"
             onClick={handleSubmit}
             disabled={isLoading}
-            className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-[#00C471] hover:bg-emerald-600 text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer disabled:opacity-50"
+            className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-[#00C471] hover:bg-[#049856] text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer disabled:opacity-50"
           >
             {isLoading ? (
               <>

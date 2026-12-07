@@ -87,11 +87,11 @@ export function HolidayModal({ isOpen, onClose, holiday }) {
       aria-modal="true"
       aria-labelledby="holiday-modal-title"
       onClick={() => !isSubmitting && onClose()}
-      className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-6 bg-slate-900/40 backdrop-blur-sm animate-in fade-in duration-150"
+      className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-6 animate-in fade-in duration-150"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-xl max-h-[calc(100vh-1.5rem)] sm:max-h-[calc(100vh-3rem)] flex flex-col rounded-2xl border border-[#EAECF0] dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150"
+        className="w-full max-w-xl max-h-[calc(100vh-1.5rem)] sm:max-h-[calc(100vh-3rem)] flex flex-col rounded-2xl border border-[#EAECF0] dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden animate-in zoom-in-95 duration-150 shadow-[0_10px_40px_rgba(15,23,42,0.18)] dark:shadow-[0_10px_40px_rgba(0,0,0,0.55)]"
       >
         <header className="flex items-start justify-between gap-4 px-6 pt-5 pb-4 border-b border-slate-100 dark:border-slate-800">
           <div className="flex items-start gap-3">
@@ -112,7 +112,7 @@ export function HolidayModal({ isOpen, onClose, holiday }) {
             onClick={onClose}
             disabled={isSubmitting}
             aria-label="Close"
-            className="p-2 -mr-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-50"
+            className="p-2 -mr-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:bg-[#13221B] cursor-pointer disabled:opacity-50"
           >
             <X className="w-5 h-5" />
           </button>
@@ -177,7 +177,7 @@ export function HolidayModal({ isOpen, onClose, holiday }) {
                       onClick={() => set({ type: id })}
                       className={cn(
                         'p-3 rounded-xl border text-left transition-colors cursor-pointer flex flex-col justify-start',
-                        on ? meta.pick : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'
+                        on ? meta.pick : 'border-slate-200 dark:border-[#1A3125] hover:border-slate-300 dark:hover:border-slate-600'
                       )}
                     >
                       <span className="flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-white">
@@ -233,7 +233,7 @@ export function HolidayModal({ isOpen, onClose, holiday }) {
               type="button"
               disabled={isSubmitting}
               onClick={onClose}
-              className="h-9 px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-50"
+              className="h-9 px-4 rounded-xl border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#111D17] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#13221B] cursor-pointer disabled:opacity-50"
             >
               Cancel
             </button>

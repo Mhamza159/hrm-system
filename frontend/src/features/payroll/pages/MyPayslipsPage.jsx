@@ -37,6 +37,7 @@ import { ScreenSkeleton } from '../../../components/common/ScreenSkeleton.jsx';
 import { RefreshButton } from '../../../components/common/RefreshButton.jsx';
 import { toast } from 'sonner';
 import { cn } from '../../../lib/utils.js';
+import { Select } from '../../../components/common/Select.jsx';
 
 export function MyPayslipsPage() {
   const { isSuperAdmin } = useAuth();
@@ -160,7 +161,7 @@ export function MyPayslipsPage() {
         <div className="flex items-center gap-2.5">
           <RefreshButton onRefresh={refetch} isFetching={isFetching} />
           
-          <select
+          <Select
             value={selectedYear}
             onChange={(e) => setSelectedYear(e.target.value)}
             className="h-9 px-3 bg-white dark:bg-[#15231C] border border-slate-200/80 dark:border-[#1A3125] rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-2 focus:ring-[#00C471]/30 shadow-xs cursor-pointer"
@@ -169,7 +170,7 @@ export function MyPayslipsPage() {
             <option value="2026">Tax Year 2026 (01-Jul-2025 – 30-Jun-2026)</option>
             <option value="2025">Tax Year 2025 (01-Jul-2024 – 30-Jun-2025)</option>
             <option value="2024">Tax Year 2024 (01-Jul-2023 – 30-Jun-2024)</option>
-          </select>
+          </Select>
 
           <button
             type="button"

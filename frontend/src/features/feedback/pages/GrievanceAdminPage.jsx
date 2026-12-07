@@ -24,6 +24,7 @@ import {
 } from '../feedbackApi.js';
 import CaseDetailsDrawer from '../components/CaseDetailsDrawer.jsx';
 import { usePermission } from '../../../hooks/usePermission.js';
+import { Select } from '../../../components/common/Select.jsx';
 
 export function GrievanceAdminPage() {
   const { can, isSuperAdmin } = usePermission();
@@ -197,7 +198,7 @@ export function GrievanceAdminPage() {
           </div>
 
           <div className="flex items-center gap-2">
-            <select
+            <Select
               value={selectedCategory}
               onChange={(e) => setSelectedCategory(e.target.value)}
               className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#0A110D] text-slate-700 dark:text-[#CBD5E1] text-xs focus:outline-none focus:border-[#00C471]"
@@ -208,9 +209,9 @@ export function GrievanceAdminPage() {
               <option value="Workplace Issue">Workplace Issues</option>
               <option value="Safety">Health & Safety</option>
               <option value="Other">Other Matters</option>
-            </select>
+            </Select>
 
-            <select
+            <Select
               value={selectedPriority}
               onChange={(e) => setSelectedPriority(e.target.value)}
               className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#0A110D] text-slate-700 dark:text-[#CBD5E1] text-xs focus:outline-none focus:border-[#00C471]"
@@ -220,7 +221,7 @@ export function GrievanceAdminPage() {
               <option value="Medium">Medium</option>
               <option value="High">High</option>
               <option value="Urgent">Urgent</option>
-            </select>
+            </Select>
           </div>
         </div>
 

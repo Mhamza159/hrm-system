@@ -23,6 +23,7 @@ import { Dialog, btn, cardCls, inputCls } from '../../../components/common/kit.j
 import { Empty } from '../../recruitment/components/recruitmentParts.jsx';
 import { useSafeMotion } from '../../../lib/motion.js';
 import { cn } from '../../../lib/utils.js';
+import { Select } from '../../../components/common/Select.jsx';
 
 const plural = (n) => `${n} ${n === 1 ? 'person' : 'people'}`;
 const chipCls = (on) =>
@@ -117,14 +118,14 @@ export const TimesheetCompliancePage = () => {
       <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
         <WeekSwitcher monday={monday} onChange={changeWeek} weekNumber={data.weekNumber} />
         <div className="flex flex-col gap-2 sm:flex-row">
-          <select aria-label="Department" value={deptId} onChange={(e) => changeDept(e.target.value)} className={`${inputCls} sm:w-48`}>
+          <Select aria-label="Department" value={deptId} onChange={(e) => changeDept(e.target.value)} className={`${inputCls} sm:w-48`}>
             <option value="">All departments</option>
             {departments.map((d) => (
               <option key={d._id} value={d._id}>
                 {d.name}
               </option>
             ))}
-          </select>
+          </Select>
           <div className="relative sm:w-64">
             <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" aria-hidden="true" />
             <input type="search" aria-label="Search people" placeholder="Search name, code or manager" value={search} onChange={(e) => setSearch(e.target.value)} className={`${inputCls} pl-9`} />

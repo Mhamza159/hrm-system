@@ -20,6 +20,7 @@ import { ProjectImportModal } from '../components/ProjectImportModal.jsx';
 import { useProjectAccess, PROJECT_STATUS, Chip, pct, hrs } from '../components/projectParts.jsx';
 import { Stat, Empty, Tabs, fmtDate } from '../../recruitment/components/recruitmentParts.jsx';
 import { StageChart, WorkloadChart, HoursPanel, MilestonePanel, RiskPanel, ProjectStatusPanel } from '../components/dashboardCharts.jsx';
+import { Select } from '../../../components/common/Select.jsx';
 
 // Backend windows: 7d, 30d, quarter = 90 days, year = 365 days (analytics.service.js)
 const TIMEFRAMES = [
@@ -94,12 +95,12 @@ export default function ProjectsDashboardPage() {
           <label className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
             <Building2 className="h-4 w-4" aria-hidden="true" />
             <span className="sr-only">Department</span>
-            <select value={department} onChange={(e) => setDepartment(e.target.value)} className={`${inputCls} h-9 w-auto min-w-44 text-xs`}>
+            <Select value={department} onChange={(e) => setDepartment(e.target.value)} className={`${inputCls} h-9 w-auto min-w-44 text-xs`}>
               <option value="">All departments</option>
               {departments.map((d) => (
                 <option key={d._id} value={d._id}>{d.name}</option>
               ))}
-            </select>
+            </Select>
           </label>
         )}
         <div className="ml-auto flex items-center gap-2">

@@ -25,6 +25,7 @@ import { RefreshButton } from '../../../components/common/RefreshButton.jsx';
 import { inputCls } from '../../../components/common/kit.jsx';
 import { Empty } from '../../recruitment/components/recruitmentParts.jsx';
 import { useSafeMotion, staggerList } from '../../../lib/motion.js';
+import { Select } from '../../../components/common/Select.jsx';
 
 const selectCls = `${inputCls} sm:w-44`;
 
@@ -200,18 +201,18 @@ export const ProjectProfitabilityPage = () => {
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden="true" />
             <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name, code or client" className={`${inputCls} pl-9`} />
           </label>
-          <select aria-label="Billing type" value={billing} onChange={(e) => setBilling(e.target.value)} className={selectCls}>
+          <Select aria-label="Billing type" value={billing} onChange={(e) => setBilling(e.target.value)} className={selectCls}>
             <option value="">All billing types</option>
             {Object.entries(BILLING).map(([v, m]) => <option key={v} value={v}>{m.label}</option>)}
-          </select>
-          <select aria-label="Result" value={result} onChange={(e) => setResult(e.target.value)} className={selectCls}>
+          </Select>
+          <Select aria-label="Result" value={result} onChange={(e) => setResult(e.target.value)} className={selectCls}>
             <option value="">All results</option>
             {Object.entries(STATE).map(([v, m]) => <option key={v} value={v}>{m.label}</option>)}
-          </select>
-          <select aria-label="Project status" value={status} onChange={(e) => setStatus(e.target.value)} className={selectCls}>
+          </Select>
+          <Select aria-label="Project status" value={status} onChange={(e) => setStatus(e.target.value)} className={selectCls}>
             <option value="">All project statuses</option>
             {statuses.map((s) => <option key={s} value={s}>{PROJECT_STATUS[s]?.label || s}</option>)}
-          </select>
+          </Select>
         </div>
         <StatusLegend
           items={[

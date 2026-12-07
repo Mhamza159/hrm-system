@@ -19,6 +19,7 @@ import { EmployeeOptionCard, getEmployeeRoleName, matchesEmployeeQuery } from '.
 import { TASK_PRIORITY } from './projectParts.jsx';
 import { Avatar, Dialog, Field, btn, inputCls, textareaCls } from '../../../components/common/kit.jsx';
 import { extractArray } from '../../../lib/utils.js';
+import { Select } from '../../../components/common/Select.jsx';
 
 const CLOSED_PROJECT = ['completed', 'archived', 'cancelled'];
 const toDay = (d) => (d ? new Date(d).toISOString().slice(0, 10) : '');
@@ -218,7 +219,7 @@ export const TaskModal = ({ isOpen, onClose, task = null, initialProjectId = '' 
             </div>
             <div className="grid gap-4 sm:grid-cols-3">
               <Field label="Project" htmlFor="task-project" hint={projects.length === 0 ? 'No open projects. Tasks can only be added to active projects.' : undefined}>
-                <select id="task-project" required value={formData.projectId} onChange={(e) => set({ projectId: e.target.value, milestoneId: '', dependencies: [] })} className={inputCls}>
+                <Select id="task-project" required value={formData.projectId} onChange={(e) => set({ projectId: e.target.value, milestoneId: '', dependencies: [] })} className={inputCls}>
                   <option value="">Choose a project</option>
                   {projects.map((p) => (
                     <option key={p._id} value={p._id}>
@@ -226,17 +227,17 @@ export const TaskModal = ({ isOpen, onClose, task = null, initialProjectId = '' 
                       {p.code ? ` (${p.code})` : ''}
                     </option>
                   ))}
-                </select>
+                </Select>
               </Field>
               <Field label="Milestone" optional htmlFor="task-milestone">
-                <select id="task-milestone" value={formData.milestoneId} onChange={(e) => set({ milestoneId: e.target.value })} disabled={!formData.projectId} className={`${inputCls} disabled:opacity-60`}>
+                <Select id="task-milestone" value={formData.milestoneId} onChange={(e) => set({ milestoneId: e.target.value })} disabled={!formData.projectId} className={`${inputCls} disabled:opacity-60`}>
                   <option value="">None</option>
                   {milestones.map((m) => (
                     <option key={m._id} value={m._id}>
                       {m.name} ({m.progress || 0}%)
                     </option>
                   ))}
-                </select>
+                </Select>
               </Field>
               <Field label="Task code" optional htmlFor="task-code" hint="Generated if left empty">
                 <div className="relative">
@@ -253,13 +254,13 @@ export const TaskModal = ({ isOpen, onClose, task = null, initialProjectId = '' 
             </Field>
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Priority" htmlFor="task-priority">
-                <select id="task-priority" value={formData.priority} onChange={(e) => set({ priority: e.target.value })} className={inputCls}>
+                <Select id="task-priority" value={formData.priority} onChange={(e) => set({ priority: e.target.value })} className={inputCls}>
                   {Object.entries(TASK_PRIORITY).map(([v, m]) => (
                     <option key={v} value={v}>
                       {m.label}
                     </option>
                   ))}
-                </select>
+                </Select>
               </Field>
               <Field label="Estimated hours" htmlFor="task-est">
                 <div className="relative">
@@ -316,14 +317,14 @@ export const TaskModal = ({ isOpen, onClose, task = null, initialProjectId = '' 
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                 <input type="search" value={assigneeSearch} onChange={(e) => setAssigneeSearch(e.target.value)} placeholder="Search by name, code, role or department" aria-label="Search employees" className={`${inputCls} pl-9`} />
               </div>
-              <select value={assigneeRoleFilter} onChange={(e) => setAssigneeRoleFilter(e.target.value)} aria-label="Filter by role" className={inputCls}>
+              <Select value={assigneeRoleFilter} onChange={(e) => setAssigneeRoleFilter(e.target.value)} aria-label="Filter by role" className={inputCls}>
                 <option value="">All roles</option>
                 {availableRoles.map((role) => (
                   <option key={role} value={role}>
                     {role}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
 
             <div className="max-h-56 space-y-2 overflow-y-auto rounded-xl border border-slate-100 p-2 dark:border-[#1A3125]">
@@ -357,7 +358,7 @@ export const TaskModal = ({ isOpen, onClose, task = null, initialProjectId = '' 
             </div>
 
             <Field label="Reviewer" optional htmlFor="task-reviewer" hint="Approves the work when it is submitted. Assignees can't review their own task.">
-              <select id="task-reviewer" value={formData.reviewerId} onChange={(e) => set({ reviewerId: e.target.value })} className={inputCls}>
+              <Select id="task-reviewer" value={formData.reviewerId} onChange={(e) => set({ reviewerId: e.target.value })} className={inputCls}>
                 <option value="">Anyone who manages tasks</option>
                 {formData.reviewerId && !reviewerOptions.some((e) => idOf(e.userId) === formData.reviewerId) && <option value={formData.reviewerId}>{task?.reviewerId?.name || 'Current reviewer'}</option>}
                 {reviewerOptions.map((e) => (
@@ -366,7 +367,7 @@ export const TaskModal = ({ isOpen, onClose, task = null, initialProjectId = '' 
                     {e.employeeCode ? ` (${e.employeeCode})` : ''}
                   </option>
                 ))}
-              </select>
+              </Select>
             </Field>
           </section>
 
@@ -379,7 +380,7 @@ export const TaskModal = ({ isOpen, onClose, task = null, initialProjectId = '' 
               {taskTemplates.length > 0 && (
                 <label className="flex items-center gap-1.5 text-xs text-slate-500">
                   <Sparkles className="h-3.5 w-3.5" />
-                  <select
+                  <Select
                     value=""
                     onChange={(e) => applyTemplate(e.target.value)}
                     aria-label="Add items from a template"
@@ -393,7 +394,7 @@ export const TaskModal = ({ isOpen, onClose, task = null, initialProjectId = '' 
                         {t.name}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </label>
               )}
             </div>

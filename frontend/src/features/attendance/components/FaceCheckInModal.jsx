@@ -319,7 +319,7 @@ export const FaceCheckInModal = ({
   // While checking status without any cached/prop value, display clean transient spinner
   if (isCheckingStatus) {
     return (
-      <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/15 backdrop-blur-xs p-4 animate-in fade-in duration-200">
+      <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 animate-in fade-in duration-200">
         <div className="bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] rounded-2xl p-6 shadow-2xl flex items-center gap-3">
           <div className="w-5 h-5 border-2 border-[#00C471] border-t-transparent rounded-full animate-spin" />
           <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
@@ -343,8 +343,8 @@ export const FaceCheckInModal = ({
   }
 
   return (
-    <div className="fixed inset-0 z-[100] bg-black/15 backdrop-blur-xs flex items-center justify-center p-4 selection:bg-emerald-500 selection:text-white">
-      <div className="relative bg-slate-950/95 border border-slate-800 text-slate-100 rounded-3xl max-w-lg w-full overflow-hidden shadow-2xl ring-1 ring-white/10 animate-in fade-in zoom-in-95 duration-200">
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 selection:bg-emerald-500 selection:text-white">
+      <div className="relative bg-slate-950/95 border border-slate-800 text-slate-100 rounded-3xl max-w-lg w-full overflow-hidden shadow-[0_10px_40px_rgba(15,23,42,0.18)] dark:shadow-[0_10px_40px_rgba(0,0,0,0.55)] ring-1 ring-white/10 animate-in fade-in zoom-in-95 duration-200">
         {/* Subtle Ambient Radial Lighting Glow */}
         <div className="absolute -top-24 -left-24 w-72 h-72 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none" />
         <div className="absolute -bottom-24 -right-24 w-72 h-72 bg-blue-500/10 rounded-full blur-3xl pointer-events-none" />
@@ -654,7 +654,7 @@ export const FaceCheckInModal = ({
               disabled={isSubmitting}
               className={`w-full py-3.5 px-4 rounded-xl font-bold text-xs text-white flex items-center justify-center gap-2 shadow-lg transition-all active:scale-[0.98] cursor-pointer ${
                 direction === "entry"
-                  ? "bg-emerald-600 hover:bg-emerald-500 shadow-emerald-600/30 ring-2 ring-emerald-400/40"
+                  ? "bg-[#00C471] hover:bg-[#049856] shadow-emerald-600/30 ring-2 ring-emerald-400/40"
                   : "bg-rose-600 hover:bg-rose-500 shadow-rose-600/30 ring-2 ring-rose-400/40"
               }`}
             >

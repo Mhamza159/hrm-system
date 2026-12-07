@@ -36,6 +36,7 @@ import {
 import { useGetPrePayrollAuditQuery, useGeneratePayrollRunMutation } from '../payrollApi.js';
 import { useLockMonthMutation } from '../../attendance/attendanceApi.js';
 import { toast } from 'sonner';
+import { Select } from '../../../components/common/Select.jsx';
 
 const pkr = (paisa) => `PKR ${Math.round((Number(paisa) || 0) / 100).toLocaleString('en-PK')}`;
 const sumOf = (list, key) => list.reduce((a, e) => a + (Number(e[key]) || 0), 0);
@@ -237,8 +238,8 @@ export function PrePayrollAuditModal({ isOpen, onClose, onSuccess }) {
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-4 bg-black/15 backdrop-blur-xs animate-in fade-in">
-      <div className="relative w-full max-w-6xl bg-white dark:bg-[#111D17] rounded-2xl shadow-2xl border border-slate-200 dark:border-[#1A3125] overflow-hidden flex flex-col max-h-[92vh]">
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-4 animate-in fade-in">
+      <div className="relative w-full max-w-6xl bg-white dark:bg-[#111D17] rounded-2xl border border-slate-200 dark:border-[#1A3125] overflow-hidden flex flex-col h-[85vh] shadow-[0_10px_40px_rgba(15,23,42,0.18)] dark:shadow-[0_10px_40px_rgba(0,0,0,0.55)]">
         
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-[#1A3125] bg-slate-50/80 dark:bg-[#15241C]/60 flex-shrink-0">
@@ -278,7 +279,7 @@ export function PrePayrollAuditModal({ isOpen, onClose, onSuccess }) {
                   <Calendar className="w-4 h-4 text-emerald-500" />
                   <span className="text-xs font-bold text-slate-700 dark:text-slate-300">Target Cycle:</span>
                 </div>
-                <select
+                <Select
                   value={selectedMonth}
                   onChange={(e) => setSelectedMonth(Number(e.target.value))}
                   className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-white dark:bg-[#111D17] border border-slate-300 dark:border-[#1A3125] text-slate-900 dark:text-white focus:ring-2 focus:ring-emerald-500"
@@ -301,9 +302,9 @@ export function PrePayrollAuditModal({ isOpen, onClose, onSuccess }) {
                       {mo.name}
                     </option>
                   ))}
-                </select>
+                </Select>
 
-                <select
+                <Select
                   value={selectedYear}
                   onChange={(e) => setSelectedYear(Number(e.target.value))}
                   className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-white dark:bg-[#111D17] border border-slate-300 dark:border-[#1A3125] text-slate-900 dark:text-white focus:ring-2 focus:ring-emerald-500"
@@ -313,7 +314,7 @@ export function PrePayrollAuditModal({ isOpen, onClose, onSuccess }) {
                       {yr}
                     </option>
                   ))}
-                </select>
+                </Select>
               </div>
 
               {/* Month Lock Guard Pill & Action */}
@@ -333,7 +334,7 @@ export function PrePayrollAuditModal({ isOpen, onClose, onSuccess }) {
                       type="button"
                       disabled={isLocking}
                       onClick={handleLockMonth}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-all shadow-sm cursor-pointer disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#00C471] hover:bg-[#049856] text-white text-xs font-bold transition-all shadow-sm cursor-pointer disabled:opacity-50"
                       title="Lock attendance to enable payroll generation"
                     >
                       {isLocking ? (
@@ -755,7 +756,7 @@ export function PrePayrollAuditModal({ isOpen, onClose, onSuccess }) {
                   type="button"
                   disabled={!isMonthLocked || employees.length === 0 || isLoading || isFetching}
                   onClick={() => setStep(2)}
-                  className="inline-flex items-center gap-1.5 px-5 py-2 text-xs font-bold rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white shadow-md transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="inline-flex items-center gap-1.5 px-5 py-2 text-xs font-bold rounded-xl bg-[#00C471] hover:bg-[#049856] text-white shadow-md transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   title={!isMonthLocked ? 'Please lock attendance for this month first' : 'Proceed to confirmation'}
                 >
                   <span>Continue</span>
@@ -779,7 +780,7 @@ export function PrePayrollAuditModal({ isOpen, onClose, onSuccess }) {
                 type="button"
                 disabled={isGenerating}
                 onClick={handleGenerate}
-                className="inline-flex items-center gap-2 px-6 py-2.5 text-xs font-bold rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white shadow-lg transition-all cursor-pointer disabled:opacity-50"
+                className="inline-flex items-center gap-2 px-6 py-2.5 text-xs font-bold rounded-xl bg-[#00C471] hover:bg-[#049856] text-white shadow-lg transition-all cursor-pointer disabled:opacity-50"
               >
                 {isGenerating ? (
                   <>

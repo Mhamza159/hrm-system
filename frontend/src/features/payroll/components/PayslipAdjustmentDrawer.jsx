@@ -11,6 +11,7 @@
 import React, { useState } from 'react';
 import { X, Plus, AlertCircle, DollarSign, Tag, FileText } from 'lucide-react';
 import { useAdjustPayslipMutation } from '../payrollApi.js';
+import { Select } from '../../../components/common/Select.jsx';
 
 export function PayslipAdjustmentDrawer({ isOpen, onClose, payslip, runId, onSuccess }) {
   const [formData, setFormData] = useState({
@@ -84,12 +85,12 @@ export function PayslipAdjustmentDrawer({ isOpen, onClose, payslip, runId, onSuc
     <div
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6 bg-black/15 backdrop-blur-xs animate-in fade-in duration-200"
+      className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6 animate-in fade-in duration-200"
       onClick={onClose}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="relative w-full max-w-xl max-h-[85vh] bg-white dark:bg-[#111D17] rounded-2xl border border-slate-200 dark:border-[#1A3125] shadow-2xl overflow-hidden flex flex-col animate-in zoom-in-95 duration-200"
+        className="relative w-full max-w-xl max-h-[85vh] bg-white dark:bg-[#111D17] rounded-2xl border border-slate-200 dark:border-[#1A3125] overflow-hidden flex flex-col animate-in zoom-in-95 duration-200 shadow-[0_10px_40px_rgba(15,23,42,0.18)] dark:shadow-[0_10px_40px_rgba(0,0,0,0.55)]"
       >
         <div className="flex-1 overflow-y-auto p-6 space-y-6">
           {/* Header */}
@@ -104,7 +105,7 @@ export function PayslipAdjustmentDrawer({ isOpen, onClose, payslip, runId, onSuc
             </div>
             <button
               onClick={onClose}
-              className="p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
+              className="p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-lg hover:bg-slate-100 dark:hover:bg-[#13221B]"
             >
               <X className="w-5 h-5" />
             </button>
@@ -146,7 +147,7 @@ export function PayslipAdjustmentDrawer({ isOpen, onClose, payslip, runId, onSuc
                   className={`py-2 text-sm font-semibold rounded-lg border transition-all ${
                     formData.type === 'earning'
                       ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-500 text-emerald-700 dark:text-emerald-300'
-                      : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600'
+                      : 'bg-white dark:bg-[#111D17] border-slate-200 dark:border-[#1A3125] text-slate-600'
                   }`}
                 >
                   + Add Earning
@@ -157,7 +158,7 @@ export function PayslipAdjustmentDrawer({ isOpen, onClose, payslip, runId, onSuc
                   className={`py-2 text-sm font-semibold rounded-lg border transition-all ${
                     formData.type === 'deduction'
                       ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-500 text-rose-700 dark:text-rose-300'
-                      : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600'
+                      : 'bg-white dark:bg-[#111D17] border-slate-200 dark:border-[#1A3125] text-slate-600'
                   }`}
                 >
                   − Add Deduction
@@ -170,7 +171,7 @@ export function PayslipAdjustmentDrawer({ isOpen, onClose, payslip, runId, onSuc
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                 Category <span className="text-red-500">*</span>
               </label>
-              <select
+              <Select
                 value={formData.category}
                 onChange={(e) => setFormData({ ...formData, category: e.target.value })}
                 className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
@@ -180,7 +181,7 @@ export function PayslipAdjustmentDrawer({ isOpen, onClose, payslip, runId, onSuc
                     {c.label}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
 
             {/* Line Item Name */}
@@ -234,14 +235,14 @@ export function PayslipAdjustmentDrawer({ isOpen, onClose, payslip, runId, onSuc
                 type="button"
                 onClick={onClose}
                 disabled={isLoading}
-                className="px-4 py-2 text-sm text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg"
+                className="px-4 py-2 text-sm text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-[#13221B] rounded-lg"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={isLoading}
-                className="px-5 py-2 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg disabled:opacity-50"
+                className="px-5 py-2 text-sm font-semibold text-white bg-[#00C471] hover:bg-[#049856] rounded-lg disabled:opacity-50"
               >
                 {isLoading ? 'Saving...' : 'Apply Adjustment'}
               </button>

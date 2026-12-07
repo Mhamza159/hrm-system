@@ -27,6 +27,7 @@ import {
   useUpdateShiftMutation,
   useGetDepartmentsQuery
 } from '../departmentsApi.js';
+import { Select } from '../../../components/common/Select.jsx';
 
 const DAYS_OF_WEEK = [
   'Monday',
@@ -237,8 +238,8 @@ export function ShiftModal({
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/15 backdrop-blur-xs animate-in fade-in duration-150">
-      <div className="w-full max-w-xl bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] rounded-2xl shadow-2xl overflow-hidden flex flex-col my-auto max-h-[92vh]">
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 animate-in fade-in duration-150">
+      <div className="w-full max-w-xl bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] rounded-2xl overflow-hidden flex flex-col my-auto max-h-[92vh] shadow-[0_10px_40px_rgba(15,23,42,0.18)] dark:shadow-[0_10px_40px_rgba(0,0,0,0.55)]">
         {/* Modal Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 dark:border-[#1A3125]">
           <div className="flex items-center gap-3">
@@ -318,7 +319,7 @@ export function ShiftModal({
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                 Shift Type
               </label>
-              <select
+              <Select
                 value={formData.type}
                 onChange={(e) => setFormData({ ...formData, type: e.target.value })}
                 className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-[#1A3125] bg-slate-50/50 dark:bg-[#0E1712] text-slate-700 dark:text-slate-300 focus:outline-none focus:border-[#00C471] transition-colors cursor-pointer"
@@ -326,14 +327,14 @@ export function ShiftModal({
                 <option value="fixed">Fixed Schedule (Standard)</option>
                 <option value="flexible">Flexible Hours</option>
                 <option value="night">Night / Rotational Shift</option>
-              </select>
+              </Select>
             </div>
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                 Department Restriction
               </label>
-              <select
+              <Select
                 value={formData.departmentId}
                 onChange={(e) => setFormData({ ...formData, departmentId: e.target.value })}
                 className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-[#1A3125] bg-slate-50/50 dark:bg-[#0E1712] text-slate-700 dark:text-slate-300 focus:outline-none focus:border-[#00C471] transition-colors cursor-pointer"
@@ -344,7 +345,7 @@ export function ShiftModal({
                     {dept.name} ({dept.code})
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
           </div>
 

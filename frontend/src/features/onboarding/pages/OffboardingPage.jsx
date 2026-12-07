@@ -22,6 +22,7 @@ import { btn, cardCls, inputCls } from '../../../components/common/kit.jsx';
 import { Explainer, KpiGrid, KpiTile, Meter } from '../../projects/components/reportKit.jsx';
 import { Chip, tabBarCls, tabCls, tintBtn } from '../../projects/components/projectParts.jsx';
 import { springs, staggerItem, staggerList } from '../../../lib/motion.js';
+import { Select } from '../../../components/common/Select.jsx';
 
 const OPEN = ['pending', 'in_progress'];
 const TABS = [
@@ -159,14 +160,14 @@ export const OffboardingPage = () => {
               </label>
               <label className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
                 Department
-                <select className={`${inputCls} h-9 w-44`} value={dept} onChange={(e) => setDept(e.target.value)}>
+                <Select className={`${inputCls} h-9 w-44`} value={dept} onChange={(e) => setDept(e.target.value)}>
                   <option value="">All departments</option>
                   {departments.map((d) => (
                     <option key={d} value={d}>
                       {d}
                     </option>
                   ))}
-                </select>
+                </Select>
               </label>
             </div>
           </div>

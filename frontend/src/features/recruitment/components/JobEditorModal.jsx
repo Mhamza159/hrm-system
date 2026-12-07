@@ -12,6 +12,7 @@ import { useGetDepartmentsQuery, useGetDesignationsQuery } from '../../departmen
 import { Dialog, Field, Choice, btn, inputCls, textareaCls } from '../../../components/common/kit.jsx';
 import { cn } from '../../../lib/utils.js';
 import { ChipsInput, EMPLOYMENT_TYPES } from './recruitmentParts.jsx';
+import { Select } from '../../../components/common/Select.jsx';
 
 const blank = {
   title: '', departmentId: '', designationId: '', employmentType: 'Full-time', location: 'Islamabad, Pakistan',
@@ -128,21 +129,21 @@ export function JobEditorModal({ open, onClose, job }) {
 
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Department" htmlFor="job-dept">
-            <select id="job-dept" className={inputCls} value={f.departmentId} onChange={(e) => setF((s) => ({ ...s, departmentId: e.target.value, designationId: '' }))}>
+            <Select id="job-dept" className={inputCls} value={f.departmentId} onChange={(e) => setF((s) => ({ ...s, departmentId: e.target.value, designationId: '' }))}>
               <option value="">Choose…</option>
               {departments.map((d) => <option key={d._id} value={d._id}>{d.name}</option>)}
-            </select>
+            </Select>
           </Field>
           <Field label="Designation" htmlFor="job-des">
-            <select id="job-des" className={inputCls} value={f.designationId} onChange={set('designationId')} disabled={!f.departmentId}>
+            <Select id="job-des" className={inputCls} value={f.designationId} onChange={set('designationId')} disabled={!f.departmentId}>
               <option value="">{f.departmentId ? 'Choose…' : 'Choose a department first'}</option>
               {designations.map((d) => <option key={d._id} value={d._id}>{d.title}</option>)}
-            </select>
+            </Select>
           </Field>
           <Field label="Type" htmlFor="job-type">
-            <select id="job-type" className={inputCls} value={f.employmentType} onChange={set('employmentType')}>
+            <Select id="job-type" className={inputCls} value={f.employmentType} onChange={set('employmentType')}>
               {EMPLOYMENT_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
-            </select>
+            </Select>
           </Field>
           <Field label="Location" htmlFor="job-loc">
             <input id="job-loc" className={inputCls} value={f.location} onChange={set('location')} placeholder="Lahore, hybrid" />

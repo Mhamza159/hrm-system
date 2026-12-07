@@ -37,6 +37,7 @@ import {
   periodLabel,
   STAGE_LABEL
 } from '../components/myReviewKit.jsx';
+import { Select } from '../../../components/common/Select.jsx';
 
 const cn = (...c) => c.filter(Boolean).join(' ');
 const idOf = (v) => (v && typeof v === 'object' ? v._id || v.id : v);
@@ -92,13 +93,13 @@ export const MyReviewPage = () => {
           {reviews.length > 1 && (
             <label className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
               <span className="whitespace-nowrap">Cycle</span>
-              <select className={cn(inputCls, 'h-9 w-56 text-xs')} value={review?._id || ''} onChange={(e) => setSelectedId(e.target.value)}>
+              <Select className={cn(inputCls, 'h-9 w-56 text-xs')} value={review?._id || ''} onChange={(e) => setSelectedId(e.target.value)}>
                 {reviews.map((r) => (
                   <option key={r._id} value={r._id}>
                     {r.cycleId?.title || 'Untitled cycle'} · {STAGE_LABEL[r.status] || r.status}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
           )}
           <RefreshButton onRefresh={refetch} isFetching={isFetching} />

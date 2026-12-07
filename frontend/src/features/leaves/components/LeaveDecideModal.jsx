@@ -78,8 +78,8 @@ export function LeaveDecideModal({ isOpen, onClose, leave, initialAction = 'appr
   };
 
   return (
-    <div role="dialog" aria-modal="true" aria-labelledby="leave-review-title" onClick={onClose} className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/40 backdrop-blur-sm p-3 sm:p-6">
-      <div onClick={(e) => e.stopPropagation()} className="w-full max-w-4xl max-h-[calc(100vh-1.5rem)] sm:max-h-[calc(100vh-3rem)] flex flex-col rounded-2xl border border-[#EAECF0] dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden">
+    <div role="dialog" aria-modal="true" aria-labelledby="leave-review-title" onClick={onClose} className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-6">
+      <div onClick={(e) => e.stopPropagation()} className="w-full max-w-4xl max-h-[calc(100vh-1.5rem)] sm:max-h-[calc(100vh-3rem)] flex flex-col rounded-2xl border border-[#EAECF0] dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden shadow-[0_10px_40px_rgba(15,23,42,0.18)] dark:shadow-[0_10px_40px_rgba(0,0,0,0.55)]">
         {/* Header: who */}
         <header className="flex items-start justify-between gap-4 px-6 pt-5 pb-4 border-b border-slate-100 dark:border-slate-800">
           <div className="flex items-center gap-3 min-w-0">
@@ -93,7 +93,7 @@ export function LeaveDecideModal({ isOpen, onClose, leave, initialAction = 'appr
               </p>
             </div>
           </div>
-          <button type="button" onClick={onClose} aria-label="Close" className="p-2 -mr-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer">
+          <button type="button" onClick={onClose} aria-label="Close" className="p-2 -mr-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:bg-[#13221B] cursor-pointer">
             <X className="w-5 h-5" />
           </button>
         </header>
@@ -228,7 +228,7 @@ export function LeaveDecideModal({ isOpen, onClose, leave, initialAction = 'appr
                   {action === 'approve' && nextStep ? `. Next: ${nextStep.approverRole}.` : '.'}
                 </p>
                 <div className="flex items-center gap-2">
-                  <button type="button" onClick={onClose} disabled={isLoading} className="h-9 px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800 cursor-pointer">
+                  <button type="button" onClick={onClose} disabled={isLoading} className="h-9 px-4 rounded-xl border border-slate-200 dark:border-[#1A3125] text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-white dark:hover:bg-[#13221B] cursor-pointer">
                     Cancel
                   </button>
                   <button
@@ -251,7 +251,7 @@ export function LeaveDecideModal({ isOpen, onClose, leave, initialAction = 'appr
                   ? `View only. This request is waiting for Step ${currentStep?.step}: ${currentStep?.approverRole}. You can act once it reaches your step.`
                   : `This request was ${full.status}${full.decisionBy?.name ? ` by ${full.decisionBy.name}` : ''}${full.decisionAt ? ` on ${formatDateTime(full.decisionAt)}` : ''}.`}
               </p>
-              <button type="button" onClick={onClose} className="h-9 px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800 cursor-pointer self-end sm:self-auto">
+              <button type="button" onClick={onClose} className="h-9 px-4 rounded-xl border border-slate-200 dark:border-[#1A3125] text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-white dark:hover:bg-[#13221B] cursor-pointer self-end sm:self-auto">
                 Close
               </button>
             </div>

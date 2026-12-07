@@ -39,6 +39,7 @@ import { useGetPendingApprovalsQuery } from "../leavesApi.js";
 import { usePermission } from "../../../hooks/usePermission.js";
 import { cn } from "../../../lib/utils.js";
 import { openSecureFile } from "../../../utils/fileHelper.js";
+import { Select } from '../../../components/common/Select.jsx';
 
 const asDate = (d) => (d ? new Date(`${String(d).slice(0, 10)}T12:00:00Z`) : null);
 const fmtDay = (d) => asDate(d)?.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) || "—";
@@ -462,7 +463,7 @@ export function LeaveApprovalsPage() {
                 >
                   View per page:
                 </label>
-                <select
+                <Select
                   id="leave-page-limit"
                   value={limit}
                   onChange={(e) => {
@@ -475,7 +476,7 @@ export function LeaveApprovalsPage() {
                   <option value={25}>25 per page</option>
                   <option value={50}>50 per page</option>
                   <option value={100}>100 per page</option>
-                </select>
+                </Select>
               </div>
             </div>
 

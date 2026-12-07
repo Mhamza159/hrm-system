@@ -22,8 +22,8 @@ export const EmployeeAttendanceInspectionModal = ({ isOpen, onClose, employeeId,
   const punches = data.punches || [];
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/15 backdrop-blur-xs">
-      <div className="relative w-full max-w-4xl max-h-[90vh] bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] rounded-3xl shadow-2xl flex flex-col overflow-hidden">
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
+      <div className="relative w-full max-w-4xl max-h-[90vh] bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] rounded-3xl flex flex-col overflow-hidden shadow-[0_10px_40px_rgba(15,23,42,0.18)] dark:shadow-[0_10px_40px_rgba(0,0,0,0.55)]">
         {/* Modal Header */}
         <div className="flex items-center justify-between p-6 border-b border-slate-100 dark:border-[#1A3125]">
           <div className="flex items-center gap-3">

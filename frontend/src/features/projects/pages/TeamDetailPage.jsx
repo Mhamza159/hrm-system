@@ -34,6 +34,7 @@ import { useSafeMotion } from '../../../lib/motion.js';
 import { ScreenSkeleton } from '../../../components/common/ScreenSkeleton.jsx';
 import { RefreshButton } from '../../../components/common/RefreshButton.jsx';
 import { BackButton } from '../../../components/common/BackButton.jsx';
+import { Select } from '../../../components/common/Select.jsx';
 
 const TEAM_ROLES = ['Member', 'Senior', 'Specialist', 'Lead'];
 const idOf = (v) => String(v?._id || v || '');
@@ -155,7 +156,7 @@ function MemberRow({ member, isLeader, canManage, busy, onRole, onRemove }) {
       <span className="shrink-0 text-xs text-slate-400">Joined {fmtDate(member.joinedAt)}</span>
       <div className="flex shrink-0 items-center gap-2">
         {canManage ? (
-          <select
+          <Select
             aria-label={`Team role for ${emp.name}`}
             value={member.role || 'Member'}
             disabled={busy}
@@ -163,7 +164,7 @@ function MemberRow({ member, isLeader, canManage, busy, onRole, onRemove }) {
             className={`${inputCls} !h-8 !w-32 !text-xs`}
           >
             {TEAM_ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
-          </select>
+          </Select>
         ) : (
           <Chip meta={{ label: member.role || 'Member', tone: 'slate' }} />
         )}

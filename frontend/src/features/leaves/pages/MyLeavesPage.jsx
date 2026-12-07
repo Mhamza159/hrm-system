@@ -60,6 +60,7 @@ import { useAuth } from '../../../hooks/useAuth.js';
 import { cn } from '../../../lib/utils.js';
 import { formatDate } from '../../../lib/formatters.js';
 import { openSecureFile } from '../../../utils/fileHelper.js';
+import { Select } from '../../../components/common/Select.jsx';
 
 const STATUS_BADGES = {
   approved: {
@@ -210,7 +211,7 @@ export function MyLeavesPage() {
 
             {/* Year Selector */}
             <div className="relative">
-              <select
+              <Select
                 value={selectedYear}
                 onChange={(e) => setSelectedYear(Number(e.target.value))}
                 aria-label="Filter by Year"
@@ -221,7 +222,7 @@ export function MyLeavesPage() {
                     Year {yr}
                   </option>
                 ))}
-              </select>
+              </Select>
               <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             </div>
 

@@ -52,6 +52,7 @@ import { PageHeader } from '../../../components/common/PageHeader.jsx';
 import { BackButton } from '../../../components/common/BackButton.jsx';
 import { Card } from '../../../components/common/Card.jsx';
 import { cn } from '../../../lib/utils.js';
+import { Select } from '../../../components/common/Select.jsx';
 
 const STEPS = [
   { id: 1, title: 'Personal Details', icon: User },
@@ -601,14 +602,14 @@ export default function EmployeeFormPage() {
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Gender
                 </label>
-                <select
+                <Select
                   {...register('gender')}
                   className="w-full text-xs px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-[#1A3125] bg-slate-50 dark:bg-[#0A110D] text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#00C471]/25 focus:border-[#00C471]"
                 >
                   <option value="Male">Male</option>
                   <option value="Female">Female</option>
                   <option value="Other">Other</option>
-                </select>
+                </Select>
               </div>
             </div>
           </Card>
@@ -718,7 +719,7 @@ export default function EmployeeFormPage() {
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Department
                 </label>
-                <select
+                <Select
                   {...register('departmentId')}
                   className="w-full text-xs px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-[#1A3125] bg-slate-50 dark:bg-[#0A110D] text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#00C471]/25 focus:border-[#00C471]"
                 >
@@ -728,14 +729,14 @@ export default function EmployeeFormPage() {
                       {dept.name} ({dept.code})
                     </option>
                   ))}
-                </select>
+                </Select>
               </div>
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Designation
                 </label>
-                <select
+                <Select
                   {...register('designationId')}
                   disabled={!selectedDepartmentId}
                   className="w-full text-xs px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-[#1A3125] bg-slate-50 dark:bg-[#0A110D] text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#00C471]/25 focus:border-[#00C471] disabled:opacity-50 disabled:cursor-not-allowed"
@@ -752,7 +753,7 @@ export default function EmployeeFormPage() {
                       {desig.title} [{desig.grade}]
                     </option>
                   ))}
-                </select>
+                </Select>
                 {!selectedDepartmentId && (
                   <p className="text-[11px] text-amber-600 dark:text-amber-400 font-medium mt-1">
                     ⚠️ Select a Department first to load matching designations.
@@ -764,7 +765,7 @@ export default function EmployeeFormPage() {
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Work Shift Roster
                 </label>
-                <select
+                <Select
                   {...register('shiftId')}
                   className="w-full text-xs px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-[#1A3125] bg-slate-50 dark:bg-[#0A110D] text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#00C471]/25 focus:border-[#00C471]"
                 >
@@ -774,7 +775,7 @@ export default function EmployeeFormPage() {
                       {shift.name} ({shift.startTime} - {shift.endTime})
                     </option>
                   ))}
-                </select>
+                </Select>
               </div>
 
               <div>
@@ -796,7 +797,7 @@ export default function EmployeeFormPage() {
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Employment Contract Type
                 </label>
-                <select
+                <Select
                   {...register('employmentType')}
                   className="w-full text-xs px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-[#1A3125] bg-slate-50 dark:bg-[#0A110D] text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#00C471]/25 focus:border-[#00C471]"
                 >
@@ -804,14 +805,14 @@ export default function EmployeeFormPage() {
                   <option value="Contract">Contract</option>
                   <option value="Intern">Intern</option>
                   <option value="Probation">Probation</option>
-                </select>
+                </Select>
               </div>
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Lifecycle Status
                 </label>
-                <select
+                <Select
                   {...register('status')}
                   className="w-full text-xs px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-[#1A3125] bg-slate-50 dark:bg-[#0A110D] text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#00C471]/25 focus:border-[#00C471]"
                 >
@@ -821,7 +822,7 @@ export default function EmployeeFormPage() {
                   <option value="Resigned">Resigned</option>
                   <option value="Terminated">Terminated</option>
                   <option value="Suspended">Suspended</option>
-                </select>
+                </Select>
               </div>
 
               <div>
@@ -1070,8 +1071,8 @@ export default function EmployeeFormPage() {
 
       {/* Onboarding Credentials Modal */}
       {createdAccountModal && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/15 backdrop-blur-xs p-4">
-          <div className="bg-[#0B261D] border border-emerald-500/30 rounded-2xl p-6 max-w-md w-full shadow-2xl text-white space-y-4">
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
+          <div className="bg-[#0B261D] border border-emerald-500/30 rounded-2xl p-6 max-w-md w-full text-white space-y-4 shadow-[0_10px_40px_rgba(15,23,42,0.18)] dark:shadow-[0_10px_40px_rgba(0,0,0,0.55)]">
             <div className="flex items-center gap-3 text-emerald-400">
               <CheckCircle2 className="w-6 h-6 shrink-0" />
               <h3 className="text-lg font-bold">Employee Onboarded!</h3>

@@ -95,6 +95,7 @@ export function NewGroupModal({ isOpen, onClose, onSelect }) {
       subtitle={step === 1 ? 'Step 1 of 2 · Name your group' : `Step 2 of 2 · Add members to ${name.trim()}`}
       icon={Users}
       width="max-w-md"
+      height="h-[min(85vh,36rem)]"
       footer={footer}
     >
       {step === 1 ? (

@@ -80,8 +80,8 @@ export function BalanceAdjustmentModal({ isOpen, onClose, balanceDoc, employeeNa
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/15 backdrop-blur-xs">
-      <div className="bg-[#0F111A] border border-[#1E2235] w-full max-w-2xl rounded-2xl p-6 shadow-2xl animate-in fade-in zoom-in-95 duration-150 max-h-[90vh] flex flex-col">
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
+      <div className="bg-[#0F111A] border border-[#1E2235] w-full max-w-2xl rounded-2xl p-6 animate-in fade-in zoom-in-95 duration-150 max-h-[90vh] flex flex-col shadow-[0_10px_40px_rgba(15,23,42,0.18)] dark:shadow-[0_10px_40px_rgba(0,0,0,0.55)]">
         {/* Header */}
         <div className="flex items-center justify-between pb-4 border-b border-[#1E2235] shrink-0">
           <div className="flex items-center gap-2 text-white font-semibold text-sm">

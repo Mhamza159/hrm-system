@@ -43,6 +43,7 @@ import { StatusBadge } from '../../../components/common/StatusBadge.jsx';
 import { EmployeeOptionCard, getEmployeeRoleName, matchesEmployeeQuery } from './EmployeeOptionCard.jsx';
 import { SUPPORTED_CURRENCIES, getCurrencyMeta } from '../currencyConfig.js';
 import { toast } from 'sonner';
+import { Select } from '../../../components/common/Select.jsx';
 
 const PROJECT_ROLES = ['Developer', 'Lead', 'QA', 'Designer', 'DevOps', 'Consultant'];
 
@@ -623,27 +624,27 @@ export const ProjectModal = ({ isOpen, onClose, project = null }) => {
             </div>
             <div className="grid gap-4 sm:grid-cols-3">
               <Field label="Status" htmlFor="prj-status">
-                <select id="prj-status" value={status} onChange={dirty(setStatus)} className={inputCls}>
+                <Select id="prj-status" value={status} onChange={dirty(setStatus)} className={inputCls}>
                   {PROJECT_STATUSES.map(([v, l]) => (
                     <option key={v} value={v}>
                       {l}
                     </option>
                   ))}
-                </select>
+                </Select>
               </Field>
               <Field label="Priority" htmlFor="prj-priority">
-                <select id="prj-priority" value={priority} onChange={dirty(setPriority)} className={inputCls}>
+                <Select id="prj-priority" value={priority} onChange={dirty(setPriority)} className={inputCls}>
                   <option value="low">Low</option>
                   <option value="medium">Medium</option>
                   <option value="high">High</option>
                   <option value="urgent">Urgent</option>
-                </select>
+                </Select>
               </Field>
               <Field label="Progress" htmlFor="prj-progress">
-                <select id="prj-progress" value={progressMode} onChange={dirty(setProgressMode)} className={inputCls}>
+                <Select id="prj-progress" value={progressMode} onChange={dirty(setProgressMode)} className={inputCls}>
                   <option value="auto">Automatic, from tasks</option>
                   <option value="manual">Set manually</option>
-                </select>
+                </Select>
               </Field>
             </div>
             <Field label="Description" optional htmlFor="prj-desc">
@@ -757,7 +758,7 @@ export const ProjectModal = ({ isOpen, onClose, project = null }) => {
               error={errors.departmentId}
               hint={deptLocked ? 'You can only create projects in your own department' : undefined}
             >
-              <select
+              <Select
                 id="prj-dept"
                 disabled={deptLocked}
                 value={departmentId}
@@ -775,7 +776,7 @@ export const ProjectModal = ({ isOpen, onClose, project = null }) => {
                     {d.name} {d.code ? `(${d.code})` : ''}
                   </option>
                 ))}
-              </select>
+              </Select>
             </Field>
 
             {/* Project manager */}
@@ -965,7 +966,7 @@ export const ProjectModal = ({ isOpen, onClose, project = null }) => {
                         selected
                         rightSlot={
                           <div className="flex items-center gap-1.5">
-                            <select
+                            <Select
                               value={m.projectRole}
                               onChange={(e) => handleMemberRoleChange(m.employeeId, e.target.value)}
                               aria-label={`Role for ${emp.name}`}
@@ -976,7 +977,7 @@ export const ProjectModal = ({ isOpen, onClose, project = null }) => {
                                   {r}
                                 </option>
                               ))}
-                            </select>
+                            </Select>
                             <button
                               type="button"
                               onClick={() => handleToggleMember(m.employeeId)}
@@ -1005,14 +1006,14 @@ export const ProjectModal = ({ isOpen, onClose, project = null }) => {
                     className={`${inputCls} pl-9`}
                   />
                 </div>
-                <select aria-label="Filter by role" value={memberRoleFilter} onChange={(e) => setMemberRoleFilter(e.target.value)} className={inputCls}>
+                <Select aria-label="Filter by role" value={memberRoleFilter} onChange={(e) => setMemberRoleFilter(e.target.value)} className={inputCls}>
                   <option value="">All roles</option>
                   {availableRoleFilters.map((role) => (
                     <option key={role} value={role}>
                       {role}
                     </option>
                   ))}
-                </select>
+                </Select>
               </div>
 
               {filteredMembers.length === 0 ? (
@@ -1108,14 +1109,14 @@ export const ProjectModal = ({ isOpen, onClose, project = null }) => {
               </div>
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field label="Billing" htmlFor="prj-billing">
-                  <select id="prj-billing" value={billingType} onChange={dirty(setBillingType)} className={inputCls}>
+                  <Select id="prj-billing" value={billingType} onChange={dirty(setBillingType)} className={inputCls}>
                     <option value="hourly">Hourly rate</option>
                     <option value="fixed">Fixed price</option>
                     <option value="non_billable">Internal, not billable</option>
-                  </select>
+                  </Select>
                 </Field>
                 <Field label="Currency" htmlFor="prj-currency">
-                  <select
+                  <Select
                     id="prj-currency"
                     value={currency}
                     onChange={(e) => {
@@ -1130,7 +1131,7 @@ export const ProjectModal = ({ isOpen, onClose, project = null }) => {
                         {c.code} ({c.symbol}) — {c.name}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </Field>
                 <Field
                   label={`Hourly rate (${currencyMeta.code} / hr)`}

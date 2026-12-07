@@ -12,6 +12,7 @@ import { Download, FileSpreadsheet, FileText, Layers, CheckCircle2, Loader2 } fr
 import { toast } from 'sonner';
 import { getApiBaseUrl } from '../../../lib/baseApi.js';
 import { Dialog, Field, Choice, btn, inputCls } from '../../../components/common/kit.jsx';
+import { Select } from '../../../components/common/Select.jsx';
 
 export function ProjectExportModal({ isOpen, onClose }) {
   const [entity, setEntity] = useState('projects'); // 'projects' | 'tasks'
@@ -122,7 +123,7 @@ export function ProjectExportModal({ isOpen, onClose }) {
         </Field>
 
         <Field label="Status" htmlFor="export-status" optional>
-          <select id="export-status" value={status} onChange={(e) => setStatus(e.target.value)} className={inputCls}>
+          <Select id="export-status" value={status} onChange={(e) => setStatus(e.target.value)} className={inputCls}>
             <option value="">All statuses</option>
             {entity === 'projects' ? (
               <>
@@ -141,7 +142,7 @@ export function ProjectExportModal({ isOpen, onClose }) {
                 <option value="completed">Completed</option>
               </>
             )}
-          </select>
+          </Select>
         </Field>
       </div>
     </Dialog>

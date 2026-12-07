@@ -39,6 +39,7 @@ import { RoleCloneModal } from '../components/RoleCloneModal.jsx';
 import { RoleDeleteModal } from '../components/RoleDeleteModal.jsx';
 import { UserRoleAssignModal } from '../components/UserRoleAssignModal.jsx';
 import { cn } from '../../../lib/utils.js';
+import { Select } from '../../../components/common/Select.jsx';
 
 export default function RolesListPage() {
   const navigate = useNavigate();
@@ -509,7 +510,7 @@ export default function RolesListPage() {
           </div>
 
           <div className="flex items-center gap-2">
-            <select
+            <Select
               value={limit}
               onChange={(e) => {
                 setLimit(Number(e.target.value));
@@ -521,7 +522,7 @@ export default function RolesListPage() {
               <option value={15}>15 per page</option>
               <option value={25}>25 per page</option>
               <option value={50}>50 per page</option>
-            </select>
+            </Select>
 
             <button
               type="button"

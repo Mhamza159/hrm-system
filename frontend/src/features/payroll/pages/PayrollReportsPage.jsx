@@ -20,6 +20,7 @@ import { usePermission } from '../../../hooks/usePermission.js';
 import { periodPresets, ym, rangeLabel } from '../reports/reportParts.jsx';
 import { SummaryTab, DepartmentsTab, RunsTab, RegisterTab, StatutoryTab, Loading } from '../reports/reportTabs.jsx';
 import { cn } from '../../../lib/utils.js';
+import { Select } from '../../../components/common/Select.jsx';
 
 const TABS = [
   { id: 'summary', label: 'Summary', icon: LayoutDashboard },
@@ -73,7 +74,7 @@ function PayrollReportsView() {
         actions={
           <div className="flex items-center gap-2 flex-wrap print:hidden">
             <div className="relative">
-              <select
+              <Select
                 aria-label="Report period"
                 value={preset ? presetId : 'custom'}
                 onChange={(e) =>
@@ -89,7 +90,7 @@ function PayrollReportsView() {
                   </option>
                 ))}
                 <option value="custom">Custom range…</option>
-              </select>
+              </Select>
               <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             </div>
             {!preset && (
@@ -100,14 +101,14 @@ function PayrollReportsView() {
               </>
             )}
             <div className="relative">
-              <select aria-label="Department" value={departmentId} onChange={(e) => set({ dept: e.target.value })} className={cn(control, 'appearance-none pl-3 pr-8 cursor-pointer max-w-[12rem]')}>
+              <Select aria-label="Department" value={departmentId} onChange={(e) => set({ dept: e.target.value })} className={cn(control, 'appearance-none pl-3 pr-8 cursor-pointer max-w-[12rem]')}>
                 <option value="">All departments</option>
                 {departments.map((d) => (
                   <option key={d._id} value={d._id}>
                     {d.name}
                   </option>
                 ))}
-              </select>
+              </Select>
               <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             </div>
             {needsSummary && <RefreshButton onRefresh={refetch} isFetching={isFetching} />}

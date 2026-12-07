@@ -8,6 +8,7 @@ import { X, Award, AlertCircle, UserCheck } from 'lucide-react';
 import { useNominateCandidateMutation } from '../rewardsApi.js';
 import { useGetEmployeesQuery } from '../../employees/employeesApi.js';
 import { toast } from 'sonner';
+import { Select } from '../../../components/common/Select.jsx';
 
 export const NominateModal = ({ isOpen, onClose, award }) => {
   const [employeeId, setEmployeeId] = useState('');
@@ -66,8 +67,8 @@ export const NominateModal = ({ isOpen, onClose, award }) => {
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/15 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden">
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 animate-in fade-in duration-200">
+      <div className="bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] rounded-2xl w-full max-w-lg overflow-hidden shadow-[0_10px_40px_rgba(15,23,42,0.18)] dark:shadow-[0_10px_40px_rgba(0,0,0,0.55)]">
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 dark:border-[#1A3125] bg-slate-50/50 dark:bg-[#0C1712]">
           <div className="flex items-center gap-3">
@@ -114,7 +115,7 @@ export const NominateModal = ({ isOpen, onClose, award }) => {
                 All eligible active employees have already been nominated for this cycle.
               </div>
             ) : (
-              <select
+              <Select
                 required
                 value={employeeId}
                 onChange={(e) => setEmployeeId(e.target.value)}
@@ -126,7 +127,7 @@ export const NominateModal = ({ isOpen, onClose, award }) => {
                     {emp.name || `${emp.firstName || ''} ${emp.lastName || ''}`.trim()} • {emp.designation || 'Team Member'} {emp.employeeId ? `(${emp.employeeId})` : ''}
                   </option>
                 ))}
-              </select>
+              </Select>
             )}
           </div>
 

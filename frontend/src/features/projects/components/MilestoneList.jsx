@@ -27,6 +27,7 @@ import { useDeleteMilestoneMutation, useUpdateMilestoneMutation } from '../miles
 import { PersonAvatar } from '../../../components/common/Person.jsx';
 import { useProjectAccess, Chip, TONE_CLS } from './projectParts.jsx';
 import { toast } from 'sonner';
+import { Select } from '../../../components/common/Select.jsx';
 
 /** Milestone statuses; missed is set by the hourly job once the due date passes unachieved */
 export const MILESTONE_STATUS = {
@@ -190,7 +191,7 @@ export const MilestoneList = ({
 
                 <div className="flex items-center gap-2 shrink-0 self-start sm:self-center">
                   {canManageProjects ? (
-                    <select
+                    <Select
                       value={m.status}
                       onChange={(e) => handleStatusChange(m, e.target.value)}
                       aria-label={`Status for ${m.name}`}
@@ -199,7 +200,7 @@ export const MilestoneList = ({
                       {Object.entries(MILESTONE_STATUS).map(([v, meta]) => (
                         <option key={v} value={v}>{meta.label}</option>
                       ))}
-                    </select>
+                    </Select>
                   ) : (
                     <Chip meta={MILESTONE_STATUS[m.status]} />
                   )}

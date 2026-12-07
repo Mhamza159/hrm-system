@@ -48,7 +48,7 @@ export function RoleBadge({ role, className = '', size = 'sm' }) {
   return (
     <span
       className={cn(
-        'inline-flex items-center gap-1 font-semibold rounded-full border shadow-2xs leading-none select-none',
+        'inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap font-semibold rounded-full border shadow-2xs leading-none select-none',
         isLarge ? 'px-2.5 py-1 text-xs' : 'px-2 py-0.5 text-[10px]',
         config.color,
         className

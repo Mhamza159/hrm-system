@@ -16,6 +16,7 @@ import { useSelector } from 'react-redux';
 import { X, FileSpreadsheet, Download, AlertCircle, Loader2 } from 'lucide-react';
 import { useGetDepartmentsQuery } from '../../departments/departmentsApi.js';
 import { usePermission } from '../../../hooks/usePermission.js';
+import { Select } from '../../../components/common/Select.jsx';
 
 export function ExportLeaveModal({ isOpen, onClose }) {
   const currentYear = new Date().getFullYear();
@@ -75,8 +76,8 @@ export function ExportLeaveModal({ isOpen, onClose }) {
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/15 backdrop-blur-xs p-4">
-      <div className="bg-[#0F111A] border border-[#1E2235] rounded-2xl max-w-md w-full p-6 shadow-2xl relative animate-in fade-in zoom-in-95 duration-200">
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
+      <div className="bg-[#0F111A] border border-[#1E2235] rounded-2xl max-w-md w-full p-6 relative animate-in fade-in zoom-in-95 duration-200 shadow-[0_10px_40px_rgba(15,23,42,0.18)] dark:shadow-[0_10px_40px_rgba(0,0,0,0.55)]">
         {/* Header */}
         <div className="flex items-center justify-between pb-4 border-b border-[#1E2235]">
           <div className="flex items-center gap-3">
@@ -109,7 +110,7 @@ export function ExportLeaveModal({ isOpen, onClose }) {
             <label className="block text-xs font-semibold text-slate-300 mb-1.5">
               Calendar Year
             </label>
-            <select
+            <Select
               value={year}
               onChange={(e) => setYear(e.target.value)}
               className="w-full bg-[#090A0F] border border-[#1E2235] rounded-xl px-3.5 py-2.5 text-sm text-slate-200 focus:outline-hidden focus:border-[#5E6AD2] transition-colors"
@@ -119,7 +120,7 @@ export function ExportLeaveModal({ isOpen, onClose }) {
                   {yr}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
 
           {canFilterAllDepartments && (
@@ -127,7 +128,7 @@ export function ExportLeaveModal({ isOpen, onClose }) {
               <label className="block text-xs font-semibold text-slate-300 mb-1.5">
                 Department (Optional)
               </label>
-              <select
+              <Select
                 value={selectedDeptId}
                 onChange={(e) => setSelectedDeptId(e.target.value)}
                 className="w-full bg-[#090A0F] border border-[#1E2235] rounded-xl px-3.5 py-2.5 text-sm text-slate-200 focus:outline-hidden focus:border-[#5E6AD2] transition-colors"
@@ -138,7 +139,7 @@ export function ExportLeaveModal({ isOpen, onClose }) {
                     {d.name}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
           )}
 
@@ -146,7 +147,7 @@ export function ExportLeaveModal({ isOpen, onClose }) {
             <label className="block text-xs font-semibold text-slate-300 mb-1.5">
               Status Filter (Optional)
             </label>
-            <select
+            <Select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
               className="w-full bg-[#090A0F] border border-[#1E2235] rounded-xl px-3.5 py-2.5 text-sm text-slate-200 focus:outline-hidden focus:border-[#5E6AD2] transition-colors"
@@ -156,7 +157,7 @@ export function ExportLeaveModal({ isOpen, onClose }) {
               <option value="pending">Pending</option>
               <option value="rejected">Rejected</option>
               <option value="cancelled">Cancelled</option>
-            </select>
+            </Select>
           </div>
 
           <div className="pt-3 flex items-center justify-end gap-3 border-t border-[#1E2235]">

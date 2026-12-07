@@ -10,6 +10,7 @@ import { toast } from 'sonner';
 import { useSubmitReferralMutation, useGetInternalJobsQuery } from '../recruitmentApi.js';
 import { Dialog, Field, btn, inputCls, textareaCls } from '../../../components/common/kit.jsx';
 import { cn } from '../../../lib/utils.js';
+import { Select } from '../../../components/common/Select.jsx';
 
 const RELATIONSHIPS = ['Former colleague', 'Friend or family', 'Worked with on a project', 'Met through work or events', 'Studied together', 'Other'];
 const OK_EXT = ['pdf', 'doc', 'docx', 'txt'];
@@ -87,10 +88,10 @@ export const EmployeeReferralModal = ({ isOpen, onClose, defaultJob }) => {
         {error && <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">{error}</p>}
         {!defaultJob && (
           <Field label="Role" htmlFor="ref-job">
-            <select id="ref-job" className={inputCls} value={f.jobId || ''} onChange={set('jobId')}>
+            <Select id="ref-job" className={inputCls} value={f.jobId || ''} onChange={set('jobId')}>
               <option value="">Choose an open role…</option>
               {jobs.map((j) => <option key={j._id} value={j._id}>{j.title}{j.departmentId?.name ? ` · ${j.departmentId.name}` : ''}</option>)}
-            </select>
+            </Select>
           </Field>
         )}
         <div className="grid gap-4 sm:grid-cols-2">

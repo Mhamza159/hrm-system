@@ -7,6 +7,7 @@
 
 import React from 'react';
 import { Search, X, RotateCcw, Filter, Users, UserCheck, FolderMinus, UserX } from 'lucide-react';
+import { Select } from '../../../components/common/Select.jsx';
 
 export function DepartmentFilterBar({
   search = '',
@@ -61,7 +62,7 @@ export function DepartmentFilterBar({
           {/* Parent Division Selector */}
           <div className="flex items-center gap-1.5">
             <span className="text-[11px] font-medium text-slate-400 hidden sm:inline">Division:</span>
-            <select
+            <Select
               value={parentId}
               onChange={(e) => onParentChange(e.target.value)}
               className="px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-[#1A3125] bg-slate-50/50 dark:bg-[#0E1712] text-slate-700 dark:text-slate-300 focus:outline-hidden focus:ring-2 focus:ring-[#00C471]/30 cursor-pointer"
@@ -73,14 +74,14 @@ export function DepartmentFilterBar({
                   {p.name} ({p.code})
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
 
           {/* Headcount Filter Selector */}
           {onHeadcountFilterChange && (
             <div className="flex items-center gap-1.5">
               <span className="text-[11px] font-medium text-slate-400 hidden sm:inline">Staff:</span>
-              <select
+              <Select
                 value={headcountFilter}
                 onChange={(e) => onHeadcountFilterChange(e.target.value)}
                 className="px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-[#1A3125] bg-slate-50/50 dark:bg-[#0E1712] text-slate-700 dark:text-slate-300 focus:outline-hidden focus:ring-2 focus:ring-[#00C471]/30 cursor-pointer"
@@ -88,7 +89,7 @@ export function DepartmentFilterBar({
                 <option value="ALL">All Headcount</option>
                 <option value="STAFFED">Staffed (≥1 member)</option>
                 <option value="EMPTY">Empty (0 members)</option>
-              </select>
+              </Select>
             </div>
           )}
 
@@ -96,7 +97,7 @@ export function DepartmentFilterBar({
           {onLeadershipFilterChange && (
             <div className="flex items-center gap-1.5">
               <span className="text-[11px] font-medium text-slate-400 hidden sm:inline">Leader:</span>
-              <select
+              <Select
                 value={leadershipFilter}
                 onChange={(e) => onLeadershipFilterChange(e.target.value)}
                 className="px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-[#1A3125] bg-slate-50/50 dark:bg-[#0E1712] text-slate-700 dark:text-slate-300 focus:outline-hidden focus:ring-2 focus:ring-[#00C471]/30 cursor-pointer"
@@ -104,7 +105,7 @@ export function DepartmentFilterBar({
                 <option value="ALL">All Leadership</option>
                 <option value="HEAD_ASSIGNED">Head Appointed</option>
                 <option value="NO_HEAD">Head Unassigned</option>
-              </select>
+              </Select>
             </div>
           )}
 

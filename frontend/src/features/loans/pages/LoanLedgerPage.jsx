@@ -36,6 +36,7 @@ import {
   day,
   personName
 } from '../components/loanParts.jsx';
+import { Select } from '../../../components/common/Select.jsx';
 
 const LIMIT = 20;
 const selectCls = cn(inputCls, 'h-9 w-auto cursor-pointer pr-8 text-[13px]');
@@ -240,12 +241,12 @@ export function LoanLedgerPage() {
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
               <input type="search" aria-label="Search the ledger" placeholder="Name, code or loan ID" value={search} onChange={(e) => setSearch(e.target.value)} className={cn(inputCls, 'h-9 pl-9 text-[13px]')} />
             </div>
-            <select aria-label="Type" value={type} onChange={(e) => (setType(e.target.value), setPage(1))} className={selectCls}>
+            <Select aria-label="Type" value={type} onChange={(e) => (setType(e.target.value), setPage(1))} className={selectCls}>
               <option value="">All types</option>
               <option value="loan">Loans</option>
               <option value="advance">Salary advances</option>
-            </select>
-            <select aria-label="Status" value={status} onChange={(e) => (setStatus(e.target.value), setPage(1))} className={selectCls}>
+            </Select>
+            <Select aria-label="Status" value={status} onChange={(e) => (setStatus(e.target.value), setPage(1))} className={selectCls}>
               <option value="">All statuses</option>
               {Object.entries(STATUS)
                 .filter(([k]) => k !== 'approved')
@@ -254,15 +255,15 @@ export function LoanLedgerPage() {
                     {v.label}
                   </option>
                 ))}
-            </select>
-            <select aria-label="Department" value={departmentId} onChange={(e) => (setDepartmentId(e.target.value), setPage(1))} className={selectCls}>
+            </Select>
+            <Select aria-label="Department" value={departmentId} onChange={(e) => (setDepartmentId(e.target.value), setPage(1))} className={selectCls}>
               <option value="">All departments</option>
               {departments.map((d) => (
                 <option key={d._id} value={d._id}>
                   {d.name}
                 </option>
               ))}
-            </select>
+            </Select>
             {anyFilter && (
               <button
                 type="button"

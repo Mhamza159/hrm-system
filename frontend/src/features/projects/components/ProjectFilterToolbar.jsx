@@ -8,6 +8,7 @@ import React from 'react';
 import { Search, X, RotateCcw, AlertCircle, Command, LayoutGrid, List } from 'lucide-react';
 import { inputCls } from '../../../components/common/kit.jsx';
 import { PROJECT_STATUS, TASK_PRIORITY } from './projectParts.jsx';
+import { Select } from '../../../components/common/Select.jsx';
 
 const selectCls = 'h-9 rounded-lg border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#0A110D] px-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-[#00C471]/30 cursor-pointer';
 const pill = (on) =>
@@ -42,22 +43,22 @@ export const ProjectFilterToolbar = ({ filters, onChange, onOpenGlobalSearch, vi
       </div>
 
       {!hideStatus && (
-        <select value={status} onChange={(e) => set('status', e.target.value)} aria-label="Status" className={selectCls}>
+        <Select value={status} onChange={(e) => set('status', e.target.value)} aria-label="Status" className={selectCls}>
           <option value="">Any status</option>
           {Object.entries(PROJECT_STATUS)
             .filter(([k]) => k !== 'archived')
             .map(([k, m]) => (
               <option key={k} value={k}>{m.label}</option>
             ))}
-        </select>
+        </Select>
       )}
 
-      <select value={priority} onChange={(e) => set('priority', e.target.value)} aria-label="Priority" className={selectCls}>
+      <Select value={priority} onChange={(e) => set('priority', e.target.value)} aria-label="Priority" className={selectCls}>
         <option value="">Any priority</option>
         {Object.entries(TASK_PRIORITY).map(([k, m]) => (
           <option key={k} value={k}>{m.label}</option>
         ))}
-      </select>
+      </Select>
 
       <button type="button" onClick={() => set('overdue', !overdue)} aria-pressed={overdue} className={pill(overdue)}>
         <AlertCircle className="h-3.5 w-3.5" />

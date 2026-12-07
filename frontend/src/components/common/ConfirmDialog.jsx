@@ -55,7 +55,7 @@ export function ConfirmDialog({
 
   return (
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/15 p-4 backdrop-blur-xs animate-in fade-in duration-150"
+      className="fixed inset-0 z-[100] flex items-center justify-center p-4 animate-in fade-in duration-150"
       onClick={() => !isLoading && handleClose?.()}
     >
       <div
@@ -63,7 +63,7 @@ export function ConfirmDialog({
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={descId}
-        className="w-full max-w-md overflow-hidden rounded-2xl border border-[#EAECF0] bg-white shadow-2xl animate-in zoom-in-95 duration-150 dark:border-[#1A3125] dark:bg-[#111D17]"
+        className="w-full max-w-md overflow-hidden rounded-2xl border border-[#EAECF0] bg-white animate-in zoom-in-95 duration-150 dark:border-[#1A3125] dark:bg-[#111D17] shadow-[0_10px_40px_rgba(15,23,42,0.18)] dark:shadow-[0_10px_40px_rgba(0,0,0,0.55)]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="space-y-4 p-6">
@@ -124,7 +124,7 @@ export function ConfirmDialog({
             type="button"
             onClick={handleClose}
             disabled={isLoading}
-            className="rounded-xl border border-[#E2E8F0] bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50 dark:border-[#1A3125] dark:bg-[#13221B] dark:text-slate-200 dark:hover:bg-white/5"
+            className="rounded-xl border border-[#E2E8F0] bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50 dark:border-[#1A3125] dark:bg-[#13221B] dark:text-slate-200 dark:hover:bg-[#13221B]"
           >
             {cancelText}
           </button>
@@ -133,7 +133,7 @@ export function ConfirmDialog({
             onClick={onConfirm}
             disabled={isLoading || !textOk}
             className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold text-white shadow-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
-              isDanger ? 'bg-red-600 hover:bg-red-700' : isWarning ? 'bg-amber-500 hover:bg-amber-600' : 'bg-[#00C471] hover:bg-[#049856]'
+              isDanger ? 'bg-rose-600 hover:bg-rose-700' : isWarning ? 'bg-amber-500 hover:bg-amber-600' : 'bg-[#00C471] hover:bg-[#049856]'
             }`}
           >
             {isLoading && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}

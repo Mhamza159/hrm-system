@@ -8,6 +8,7 @@ import React from 'react';
 import { Link2, Plus, Trash2 } from 'lucide-react';
 import { btn, inputCls } from '../../../components/common/kit.jsx';
 import { TASK_STATUS } from './projectParts.jsx';
+import { Select } from '../../../components/common/Select.jsx';
 
 const TYPES = [
   { value: 'FS', label: 'Finish to start' },
@@ -51,7 +52,7 @@ export const TaskDependencySelector = ({ dependencies = [], onChange, availableT
             const selected = idOf(dep);
             return (
               <li key={idx} className="flex flex-col gap-2 rounded-lg border border-slate-200 p-2 sm:flex-row sm:items-center dark:border-[#1A3125]">
-                <select value={selected} onChange={(e) => update(idx, { taskId: e.target.value })} aria-label="Task this one depends on" className={`${inputCls} h-9 flex-1 text-xs`}>
+                <Select value={selected} onChange={(e) => update(idx, { taskId: e.target.value })} aria-label="Task this one depends on" className={`${inputCls} h-9 flex-1 text-xs`}>
                   <option value="">Choose a task…</option>
                   {candidateTasks
                     .filter((t) => String(t._id) === selected || !used.has(String(t._id)))
@@ -60,15 +61,15 @@ export const TaskDependencySelector = ({ dependencies = [], onChange, availableT
                         {t.taskCode} · {t.title} ({TASK_STATUS[t.status]?.label || t.status})
                       </option>
                     ))}
-                </select>
+                </Select>
                 <div className="flex items-center gap-2">
-                  <select value={dep.type || 'FS'} onChange={(e) => update(idx, { type: e.target.value })} aria-label="Dependency type" className={`${inputCls} h-9 w-40 text-xs`}>
+                  <Select value={dep.type || 'FS'} onChange={(e) => update(idx, { type: e.target.value })} aria-label="Dependency type" className={`${inputCls} h-9 w-40 text-xs`}>
                     {TYPES.map((t) => (
                       <option key={t.value} value={t.value}>
                         {t.label}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                   <button type="button" onClick={() => onChange(dependencies.filter((_, i) => i !== idx))} aria-label="Remove dependency" className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/10 cursor-pointer">
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>

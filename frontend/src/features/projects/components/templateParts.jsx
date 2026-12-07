@@ -14,6 +14,7 @@ import { useGetProjectsQuery } from '../projectsApi.js';
 import { useGetMilestonesQuery } from '../milestonesApi.js';
 import { useInstantiateTaskMutation } from '../templatesApi.js';
 import { Chip, TASK_PRIORITY, PROJECT_STATUS, hrs, useProjectAccess } from './projectParts.jsx';
+import { Select } from '../../../components/common/Select.jsx';
 
 export const DAY = 86400000;
 export const today = () => new Date().toISOString().slice(0, 10);
@@ -199,27 +200,27 @@ export function AddTemplateToProjectModal({ template, onClose }) {
       }>
       <form id="tpl-add-task" onSubmit={submit} className="space-y-4">
         <Field label="Project" htmlFor="tpl-project" hint={!loadingProjects && !projects.length ? 'No open projects you can manage. Completed, cancelled and archived projects take no new tasks.' : 'Only open projects are listed'}>
-          <select id="tpl-project" className={inputCls} value={form.projectId || ''} onChange={(e) => setForm((s) => ({ ...s, projectId: e.target.value, milestoneId: '' }))} required>
+          <Select id="tpl-project" className={inputCls} value={form.projectId || ''} onChange={(e) => setForm((s) => ({ ...s, projectId: e.target.value, milestoneId: '' }))} required>
             <option value="">{loadingProjects ? 'Loading projects…' : 'Choose a project'}</option>
             {projects.map((p) => (
               <option key={p._id} value={p._id}>{p.name} ({p.code}) · {PROJECT_STATUS[p.status]?.label || p.status}</option>
             ))}
-          </select>
+          </Select>
         </Field>
         <Field label="Task title" htmlFor="tpl-title" optional>
           <input id="tpl-title" className={inputCls} value={form.title || ''} onChange={set('title')} maxLength={150} />
         </Field>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Milestone" htmlFor="tpl-ms" optional>
-            <select id="tpl-ms" className={inputCls} value={form.milestoneId || ''} onChange={set('milestoneId')} disabled={!form.projectId}>
+            <Select id="tpl-ms" className={inputCls} value={form.milestoneId || ''} onChange={set('milestoneId')} disabled={!form.projectId}>
               <option value="">None</option>
               {milestones.map((m) => <option key={m._id} value={m._id}>{m.name}</option>)}
-            </select>
+            </Select>
           </Field>
           <Field label="Priority" htmlFor="tpl-prio">
-            <select id="tpl-prio" className={inputCls} value={form.priority || 'medium'} onChange={set('priority')}>
+            <Select id="tpl-prio" className={inputCls} value={form.priority || 'medium'} onChange={set('priority')}>
               {Object.entries(TASK_PRIORITY).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
-            </select>
+            </Select>
           </Field>
           <Field label="Start" htmlFor="tpl-start">
             <input id="tpl-start" type="date" className={inputCls} value={form.startDate || ''} onChange={set('startDate')} />

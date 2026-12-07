@@ -33,6 +33,7 @@ import {
   useGetDesignationsQuery
 } from '../../../departments/departmentsApi.js';
 import { CATEGORY_CONFIG } from './changeRequestTheme.js';
+import { Select } from '../../../../components/common/Select.jsx';
 
 export function ChangeRequestSubmitModal({ isOpen, onClose, currentEmployee }) {
   const [category, setCategory] = useState('bank_details');
@@ -256,8 +257,8 @@ export function ChangeRequestSubmitModal({ isOpen, onClose, currentEmployee }) {
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/15 backdrop-blur-xs p-4 animate-in fade-in duration-200">
-      <div className="bg-white dark:bg-[#111D17] rounded-3xl max-w-2xl w-full shadow-2xl border border-slate-200 dark:border-[#1A3125] max-h-[92vh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200">
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 animate-in fade-in duration-200">
+      <div className="bg-white dark:bg-[#111D17] rounded-3xl max-w-2xl w-full border border-slate-200 dark:border-[#1A3125] max-h-[92vh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200 shadow-[0_10px_40px_rgba(15,23,42,0.18)] dark:shadow-[0_10px_40px_rgba(0,0,0,0.55)]">
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 dark:border-[#1A3125] bg-slate-50/50 dark:bg-[#0A110D]">
           <div className="flex items-center gap-2.5">
@@ -290,7 +291,7 @@ export function ChangeRequestSubmitModal({ isOpen, onClose, currentEmployee }) {
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                 Change Category <span className="text-rose-500">*</span>
               </label>
-              <select
+              <Select
                 value={category}
                 onChange={(e) => setCategory(e.target.value)}
                 className="w-full text-xs px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-[#1A3125] bg-slate-50 dark:bg-[#0A110D] text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#00C471]/30 font-medium"
@@ -300,14 +301,14 @@ export function ChangeRequestSubmitModal({ isOpen, onClose, currentEmployee }) {
                     {cfg.label}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                 Priority Tier
               </label>
-              <select
+              <Select
                 value={priority}
                 onChange={(e) => setPriority(e.target.value)}
                 className="w-full text-xs px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-[#1A3125] bg-slate-50 dark:bg-[#0A110D] text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#00C471]/30 font-medium"
@@ -315,7 +316,7 @@ export function ChangeRequestSubmitModal({ isOpen, onClose, currentEmployee }) {
                 <option value="normal">Normal</option>
                 <option value="high">High Priority</option>
                 <option value="urgent">Urgent</option>
-              </select>
+              </Select>
             </div>
           </div>
 
@@ -497,7 +498,7 @@ export function ChangeRequestSubmitModal({ isOpen, onClose, currentEmployee }) {
                 </div>
                 <div>
                   <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-0.5">Gender</label>
-                  <select
+                  <Select
                     value={gender}
                     onChange={(e) => setGender(e.target.value)}
                     className="w-full text-xs px-3 py-2 rounded-xl border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#111D17] text-slate-900 dark:text-white"
@@ -505,11 +506,11 @@ export function ChangeRequestSubmitModal({ isOpen, onClose, currentEmployee }) {
                     <option value="male">Male</option>
                     <option value="female">Female</option>
                     <option value="other">Other</option>
-                  </select>
+                  </Select>
                 </div>
                 <div>
                   <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-0.5">Marital Status</label>
-                  <select
+                  <Select
                     value={maritalStatus}
                     onChange={(e) => setMaritalStatus(e.target.value)}
                     className="w-full text-xs px-3 py-2 rounded-xl border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#111D17] text-slate-900 dark:text-white"
@@ -518,7 +519,7 @@ export function ChangeRequestSubmitModal({ isOpen, onClose, currentEmployee }) {
                     <option value="married">Married</option>
                     <option value="divorced">Divorced</option>
                     <option value="widowed">Widowed</option>
-                  </select>
+                  </Select>
                 </div>
               </div>
             </div>
@@ -531,7 +532,7 @@ export function ChangeRequestSubmitModal({ isOpen, onClose, currentEmployee }) {
               </h4>
               <div>
                 <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-0.5">Proposed Department</label>
-                <select
+                <Select
                   value={targetDepartmentId}
                   onChange={(e) => setTargetDepartmentId(e.target.value)}
                   className="w-full text-xs px-3 py-2 rounded-xl border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#111D17] text-slate-900 dark:text-white"
@@ -542,7 +543,7 @@ export function ChangeRequestSubmitModal({ isOpen, onClose, currentEmployee }) {
                       {d.name} ({d.code})
                     </option>
                   ))}
-                </select>
+                </Select>
               </div>
             </div>
           )}
@@ -554,7 +555,7 @@ export function ChangeRequestSubmitModal({ isOpen, onClose, currentEmployee }) {
               </h4>
               <div>
                 <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-0.5">Target Designation</label>
-                <select
+                <Select
                   value={targetDesignationId}
                   onChange={(e) => setTargetDesignationId(e.target.value)}
                   className="w-full text-xs px-3 py-2 rounded-xl border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#111D17] text-slate-900 dark:text-white"
@@ -565,7 +566,7 @@ export function ChangeRequestSubmitModal({ isOpen, onClose, currentEmployee }) {
                       {d.title} ({d.code})
                     </option>
                   ))}
-                </select>
+                </Select>
               </div>
             </div>
           )}
@@ -577,7 +578,7 @@ export function ChangeRequestSubmitModal({ isOpen, onClose, currentEmployee }) {
               </h4>
               <div>
                 <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-0.5">Target Manager</label>
-                <select
+                <Select
                   value={targetManagerId}
                   onChange={(e) => setTargetManagerId(e.target.value)}
                   className="w-full text-xs px-3 py-2 rounded-xl border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#111D17] text-slate-900 dark:text-white"
@@ -590,7 +591,7 @@ export function ChangeRequestSubmitModal({ isOpen, onClose, currentEmployee }) {
                         {emp.name} ({emp.employeeCode})
                       </option>
                     ))}
-                </select>
+                </Select>
               </div>
             </div>
           )}
@@ -659,7 +660,7 @@ export function ChangeRequestSubmitModal({ isOpen, onClose, currentEmployee }) {
               type="button"
               onClick={onClose}
               disabled={isSubmitting}
-              className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-white/5 cursor-pointer transition-colors"
+              className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-[#13221B] cursor-pointer transition-colors"
             >
               Cancel
             </button>

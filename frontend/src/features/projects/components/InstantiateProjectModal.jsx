@@ -18,6 +18,7 @@ import { useGetTeamsQuery } from '../teamsApi.js';
 import { useGetEmployeesQuery } from '../../employees/employeesApi.js';
 import { TASK_PRIORITY, hrs } from './projectParts.jsx';
 import { addDays, fmtDate, templateFacts, today, useMyDepartment } from './templateParts.jsx';
+import { Select } from '../../../components/common/Select.jsx';
 
 const STEPS = ['Details', 'Dates and team', 'Review'];
 const personName = (e) => e?.name || [e?.firstName, e?.lastName].filter(Boolean).join(' ') || e?.email || 'Unnamed';
@@ -157,15 +158,15 @@ export const InstantiateProjectModal = ({ isOpen, onClose, template }) => {
                     <input id="ip-code" className={cn(inputCls, 'font-mono uppercase')} value={form.code || ''} onChange={set('code')} maxLength={30} placeholder="PRJ-0042" />
                   </Field>
                   <Field label="Client" htmlFor="ip-client">
-                    <select id="ip-client" className={inputCls} value={form.clientId || ''} onChange={set('clientId')}>
+                    <Select id="ip-client" className={inputCls} value={form.clientId || ''} onChange={set('clientId')}>
                       <option value="">Choose a client</option>
                       {clients.map((c) => <option key={c._id} value={c._id}>{c.companyName || c.name}</option>)}
-                    </select>
+                    </Select>
                   </Field>
                   <Field label="Priority" htmlFor="ip-prio">
-                    <select id="ip-prio" className={inputCls} value={form.priority || 'medium'} onChange={set('priority')}>
+                    <Select id="ip-prio" className={inputCls} value={form.priority || 'medium'} onChange={set('priority')}>
                       {Object.entries(TASK_PRIORITY).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
-                    </select>
+                    </Select>
                   </Field>
                   <div className="sm:col-span-2">
                     <Field label="Description" htmlFor="ip-desc" optional>
@@ -186,26 +187,26 @@ export const InstantiateProjectModal = ({ isOpen, onClose, template }) => {
                         <Lock className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" /> {myDept.name || 'No department on your profile'}
                       </div>
                     ) : (
-                      <select id="ip-dept" className={inputCls} value={form.departmentId || ''} onChange={(e) => setForm((s) => ({ ...s, departmentId: e.target.value, teamId: '' }))}>
+                      <Select id="ip-dept" className={inputCls} value={form.departmentId || ''} onChange={(e) => setForm((s) => ({ ...s, departmentId: e.target.value, teamId: '' }))}>
                         <option value="">Choose a department</option>
                         {departments.map((d) => <option key={d._id} value={d._id}>{d.name}</option>)}
-                      </select>
+                      </Select>
                     )}
                   </Field>
                   <Field label="Team" htmlFor="ip-team" optional hint={departmentId ? 'Teams in this department' : 'Choose a department first'}>
-                    <select id="ip-team" className={inputCls} value={form.teamId || ''} onChange={set('teamId')} disabled={!departmentId}>
+                    <Select id="ip-team" className={inputCls} value={form.teamId || ''} onChange={set('teamId')} disabled={!departmentId}>
                       <option value="">No team yet</option>
                       {teams.map((t) => <option key={t._id} value={t._id}>{t.name}{t.code ? ` (${t.code})` : ''}</option>)}
-                    </select>
+                    </Select>
                   </Field>
                   <Field label="Project manager" htmlFor="ip-mgr" hint="People with a user account">
-                    <select id="ip-mgr" className={inputCls} value={form.managerId || ''} onChange={set('managerId')}>
+                    <Select id="ip-mgr" className={inputCls} value={form.managerId || ''} onChange={set('managerId')}>
                       <option value="">Choose a manager</option>
                       {managers.map((e) => {
                         const uid = String(e.userId?._id || e.userId);
                         return <option key={e._id} value={uid}>{personName(e)}{e.employeeCode ? ` (${e.employeeCode})` : ''}</option>;
                       })}
-                    </select>
+                    </Select>
                   </Field>
                 </div>
               )}

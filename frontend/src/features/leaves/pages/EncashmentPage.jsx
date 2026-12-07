@@ -50,6 +50,7 @@ import { cn } from '../../../lib/utils.js';
 import { EncashmentRequestModal } from '../components/EncashmentRequestModal.jsx';
 import { EncashmentDossierModal } from '../components/EncashmentDossierModal.jsx';
 import { EncashmentCancelModal } from '../components/EncashmentCancelModal.jsx';
+import { Select } from '../../../components/common/Select.jsx';
 
 const STATUS_TABS = [
   { id: 'all', label: 'All Claims', icon: Coins },
@@ -385,7 +386,7 @@ export function EncashmentPage() {
             </div>
 
             {/* Year Selector */}
-            <select
+            <Select
               value={selectedYear}
               onChange={(e) => {
                 setSelectedYear(Number(e.target.value));
@@ -398,7 +399,7 @@ export function EncashmentPage() {
                   FY {yr}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
         </div>
 
@@ -640,7 +641,7 @@ export function EncashmentPage() {
                 <label htmlFor="encashment-page-limit" className="font-medium">
                   View per page:
                 </label>
-                <select
+                <Select
                   id="encashment-page-limit"
                   value={limit}
                   onChange={(e) => {
@@ -653,7 +654,7 @@ export function EncashmentPage() {
                   <option value={25}>25 per page</option>
                   <option value={50}>50 per page</option>
                   <option value={100}>100 per page</option>
-                </select>
+                </Select>
               </div>
             </div>
 

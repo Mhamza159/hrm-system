@@ -28,6 +28,7 @@ import { STAGES, StagePill, ScoreRing, EngineBadge, engineInfo, daysAgo, Stat, E
 import { FunnelChart, ApplicationsTrend, ScoreBands, EngineSplit, SourceSplit, TopJobs } from '../components/recruitmentCharts.jsx';
 import { CandidateDetailModal } from '../components/CandidateDetailModal.jsx';
 import { RejectDialog } from '../components/candidateActions.jsx';
+import { Select } from '../../../components/common/Select.jsx';
 
 const selectCls = 'h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 focus:border-[#00C471] focus:outline-none focus:ring-2 focus:ring-[#00C471]/30 dark:border-[#1A3125] dark:bg-[#111D17] dark:text-slate-200 cursor-pointer';
 
@@ -288,24 +289,24 @@ export const CandidatePipelinePage = () => {
         />
         <div className="flex flex-wrap items-center gap-2">
           <label className="sr-only" htmlFor="pipe-job">Opening</label>
-          <select id="pipe-job" className={selectCls} value={jobId} onChange={(e) => setParam('jobId', e.target.value)}>
+          <Select id="pipe-job" className={selectCls} value={jobId} onChange={(e) => setParam('jobId', e.target.value)}>
             <option value="">All openings</option>
             {jobs.map((j) => <option key={j._id} value={j._id}>{j.title}{j.departmentId?.name ? ` · ${j.departmentId.name}` : ''}</option>)}
-          </select>
+          </Select>
           {view !== 'insights' && (
             <>
               <label className="sr-only" htmlFor="pipe-fit">Fit score</label>
-              <select id="pipe-fit" className={selectCls} value={minScore} onChange={(e) => setMinScore(e.target.value)}>
+              <Select id="pipe-fit" className={selectCls} value={minScore} onChange={(e) => setMinScore(e.target.value)}>
                 <option value="">Any fit</option>
                 <option value="70">Strong fit (70+)</option>
                 <option value="40">Partial or better (40+)</option>
-              </select>
+              </Select>
               <label className="sr-only" htmlFor="pipe-source">Source</label>
-              <select id="pipe-source" className={selectCls} value={source} onChange={(e) => setSource(e.target.value)}>
+              <Select id="pipe-source" className={selectCls} value={source} onChange={(e) => setSource(e.target.value)}>
                 <option value="">Any source</option>
                 <option value="portal">Careers page</option>
                 <option value="referral">Referrals</option>
-              </select>
+              </Select>
               <div className="relative">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                 <input type="search" aria-label="Search candidates" placeholder="Name, email or phone" value={search} onChange={(e) => setSearch(e.target.value)} className={cn(inputCls, 'h-9 w-56 pl-9 text-xs')} />

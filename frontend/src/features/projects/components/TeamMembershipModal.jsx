@@ -14,6 +14,7 @@ import { extractArray } from '../../../lib/utils.js';
 import { Dialog, Field, Avatar, btn, inputCls, textareaCls } from '../../../components/common/kit.jsx';
 import { fmtDate } from '../../recruitment/components/recruitmentParts.jsx';
 import { useProjectAccess, Chip, tabBarCls, tabCls } from './projectParts.jsx';
+import { Select } from '../../../components/common/Select.jsx';
 
 const ROLES = ['Member', 'Senior', 'Specialist', 'Lead'];
 const idOf = (v) => String(v?._id || v || '');
@@ -150,7 +151,7 @@ export const TeamMembershipModal = ({ isOpen, onClose, teamId, initialTab = 'ros
                           <p className="truncate text-xs text-slate-500 dark:text-slate-400">{subtitleOf(emp)}</p>
                         </div>
                         {canEdit ? (
-                          <select
+                          <Select
                             aria-label={`Team role for ${emp.name}`}
                             value={m.role || 'Member'}
                             disabled={busy}
@@ -158,7 +159,7 @@ export const TeamMembershipModal = ({ isOpen, onClose, teamId, initialTab = 'ros
                             className={`${inputCls} !h-8 !w-32 !text-xs`}
                           >
                             {ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
-                          </select>
+                          </Select>
                         ) : (
                           <Chip meta={{ label: m.role || 'Member', tone: 'slate' }} />
                         )}

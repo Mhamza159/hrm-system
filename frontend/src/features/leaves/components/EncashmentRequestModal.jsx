@@ -22,6 +22,7 @@ import {
   useGetLeaveTypesQuery
 } from '../leavesApi.js';
 import { cn } from '../../../lib/utils.js';
+import { Select } from '../../../components/common/Select.jsx';
 
 export function EncashmentRequestModal({ isOpen, onClose, selectedYear = new Date().getFullYear(), onSuccess }) {
   const [selectedTypeId, setSelectedTypeId] = useState('');
@@ -114,8 +115,8 @@ export function EncashmentRequestModal({ isOpen, onClose, selectedYear = new Dat
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/40 backdrop-blur-xs">
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 w-full max-w-lg rounded-2xl shadow-2xl flex flex-col max-h-[92vh] overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 w-full max-w-lg rounded-2xl flex flex-col max-h-[92vh] overflow-hidden animate-in fade-in zoom-in-95 duration-150 shadow-[0_10px_40px_rgba(15,23,42,0.18)] dark:shadow-[0_10px_40px_rgba(0,0,0,0.55)]">
         {/* Header (Pinned) */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30">
           <div className="flex items-center gap-2.5">
@@ -132,7 +133,7 @@ export function EncashmentRequestModal({ isOpen, onClose, selectedYear = new Dat
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+            className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#13221B] transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -145,7 +146,7 @@ export function EncashmentRequestModal({ isOpen, onClose, selectedYear = new Dat
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
               Eligible Paid Category <span className="text-rose-500">*</span>
             </label>
-            <select
+            <Select
               value={selectedTypeId}
               onChange={(e) => setSelectedTypeId(e.target.value)}
               disabled={isLoadingTypes || paidTypes.length === 0}
@@ -156,7 +157,7 @@ export function EncashmentRequestModal({ isOpen, onClose, selectedYear = new Dat
                   {t.name} ({t.code})
                 </option>
               ))}
-            </select>
+            </Select>
             <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
               <span>Unutilized Available Quota:</span>
               <span className="font-bold text-slate-900 dark:text-white">{availableDays} day(s)</span>
@@ -265,7 +266,7 @@ export function EncashmentRequestModal({ isOpen, onClose, selectedYear = new Dat
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+            className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#13221B] transition-colors cursor-pointer"
           >
             Cancel
           </button>

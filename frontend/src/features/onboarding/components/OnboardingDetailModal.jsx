@@ -22,6 +22,7 @@ import { Dialog, Avatar, btn, inputCls, textareaCls, Field } from '../../../comp
 import { Can } from '../../../components/common/Can.jsx';
 import { ConfirmDialog } from '../../../components/common/ConfirmDialog.jsx';
 import { ErrorState } from '../../../components/common/ErrorState.jsx';
+import { Select } from '../../../components/common/Select.jsx';
 
 const OPEN = ['pending', 'in_progress'];
 const TABS = [
@@ -183,22 +184,22 @@ export const OnboardingDetailModal = ({ isOpen, onClose, checklistId, initialChe
                       <input id="ob-task-due" type="date" min={isoDate(new Date())} value={draft.dueDate} onChange={set('dueDate')} className={inputCls} />
                     </Field>
                     <Field label="Category" htmlFor="ob-task-cat">
-                      <select id="ob-task-cat" value={draft.category} onChange={set('category')} className={inputCls}>
+                      <Select id="ob-task-cat" value={draft.category} onChange={set('category')} className={inputCls}>
                         {CATEGORY_ORDER.map((c) => (
                           <option key={c} value={c}>
                             {CATEGORIES[c].long}
                           </option>
                         ))}
-                      </select>
+                      </Select>
                     </Field>
                     <Field label="Assigned to" htmlFor="ob-task-role" hint="The owner is picked from this role.">
-                      <select id="ob-task-role" value={draft.roleAssignee} onChange={set('roleAssignee')} className={inputCls}>
+                      <Select id="ob-task-role" value={draft.roleAssignee} onChange={set('roleAssignee')} className={inputCls}>
                         {Object.entries(ASSIGNEES).map(([k, l]) => (
                           <option key={k} value={k}>
                             {l}
                           </option>
                         ))}
-                      </select>
+                      </Select>
                     </Field>
                   </div>
                   <Field label="Description" htmlFor="ob-task-desc" optional>

@@ -132,11 +132,11 @@ export function EmployeeDetailModal({
       aria-modal="true"
       aria-labelledby="employee-detail-title"
       onClick={onClose}
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/40 backdrop-blur-sm p-3 sm:p-6 animate-in fade-in duration-150"
+      className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-6 animate-in fade-in duration-150"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="bg-white dark:bg-[#111D17] rounded-2xl w-full max-w-5xl h-[min(880px,calc(100vh-1.5rem))] sm:h-[min(880px,calc(100vh-3rem))] shadow-2xl border border-[#EAECF0] dark:border-[#1A3125] overflow-hidden flex flex-col animate-in zoom-in-95 duration-200"
+        className="bg-white dark:bg-[#111D17] rounded-2xl w-full max-w-5xl h-[min(880px,calc(100vh-1.5rem))] sm:h-[min(880px,calc(100vh-3rem))] border border-[#EAECF0] dark:border-[#1A3125] overflow-hidden flex flex-col animate-in zoom-in-95 duration-200 shadow-[0_10px_40px_rgba(15,23,42,0.18)] dark:shadow-[0_10px_40px_rgba(0,0,0,0.55)]"
       >
         {/* Header */}
         <div className="px-5 sm:px-6 pt-5 pb-4 border-b border-slate-100 dark:border-[#1A3125] shrink-0">
@@ -166,7 +166,7 @@ export function EmployeeDetailModal({
               type="button"
               onClick={onClose}
               aria-label="Close"
-              className="p-2 -mr-2 rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/10 transition-colors cursor-pointer"
+              className="p-2 -mr-2 rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#13221B] transition-colors cursor-pointer"
             >
               <X className="w-5 h-5" />
             </button>
@@ -721,7 +721,7 @@ export function EmployeeDetailModal({
             <button
               type="button"
               onClick={onClose}
-              className="h-9 px-4 rounded-xl text-slate-500 hover:text-slate-800 dark:hover:text-white hover:bg-slate-200/50 dark:hover:bg-white/10 font-semibold transition-colors cursor-pointer"
+              className="h-9 px-4 rounded-xl text-slate-500 hover:text-slate-800 dark:hover:text-white hover:bg-slate-200/50 dark:hover:bg-[#13221B] font-semibold transition-colors cursor-pointer"
             >
               Close
             </button>

@@ -8,6 +8,7 @@ import React, { useState } from 'react';
 import { Search, Download, RotateCcw, Calendar, Monitor, Filter, Loader2 } from 'lucide-react';
 import { useSelector } from 'react-redux';
 import { toast } from 'sonner';
+import { Select } from '../../../components/common/Select.jsx';
 
 export function LoginHistoryFilterBar({
   filters,
@@ -125,7 +126,7 @@ export function LoginHistoryFilterBar({
           {/* Device Type Select */}
           <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#111D17] text-xs">
             <Monitor className="w-3.5 h-3.5 text-slate-400" />
-            <select
+            <Select
               value={filters.deviceType || 'ALL'}
               onChange={(e) => onFilterChange({ deviceType: e.target.value })}
               className="bg-transparent text-slate-700 dark:text-slate-300 font-medium text-xs focus:outline-none cursor-pointer"
@@ -135,7 +136,7 @@ export function LoginHistoryFilterBar({
                   {opt.label}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
 
           {/* Date Presets Group */}

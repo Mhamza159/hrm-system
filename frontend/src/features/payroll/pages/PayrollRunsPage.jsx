@@ -25,6 +25,7 @@ import { RefreshButton } from '../../../components/common/RefreshButton.jsx';
 import { usePermission } from '../../../hooks/usePermission.js';
 import { PermissionDeniedState } from '../../../components/common/PermissionDeniedState.jsx';
 import { cn } from '../../../lib/utils.js';
+import { Select } from '../../../components/common/Select.jsx';
 
 const LIMIT = 12;
 
@@ -134,7 +135,7 @@ function PayrollRunsView() {
         actions={
           <div className="flex items-center gap-2 flex-wrap">
             <div className="relative">
-              <select
+              <Select
                 value={year}
                 onChange={(e) => {
                   setYear(Number(e.target.value));
@@ -148,7 +149,7 @@ function PayrollRunsView() {
                     Year {y}
                   </option>
                 ))}
-              </select>
+              </Select>
               <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             </div>
             <RefreshButton onRefresh={refetch} isFetching={isFetching} />

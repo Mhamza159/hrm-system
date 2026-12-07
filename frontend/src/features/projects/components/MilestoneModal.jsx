@@ -13,6 +13,7 @@ import { ConfirmDialog } from '../../../components/common/ConfirmDialog.jsx';
 import { Dialog, Field, btn, inputCls, textareaCls } from '../../../components/common/kit.jsx';
 import { EmployeeOptionCard, matchesEmployeeQuery } from './EmployeeOptionCard.jsx';
 import { toast } from 'sonner';
+import { Select } from '../../../components/common/Select.jsx';
 
 const toInputDate = (val) => {
   if (!val) return '';
@@ -317,21 +318,21 @@ export const MilestoneModal = ({ isOpen, onClose, projectId, milestone = null })
             </div>
             <div className="grid gap-4 sm:grid-cols-3">
               <Field label="Status" htmlFor="ms-status">
-                <select id="ms-status" value={status} onChange={dirty(setStatus)} className={inputCls}>
+                <Select id="ms-status" value={status} onChange={dirty(setStatus)} className={inputCls}>
                   {STATUS_OPTIONS.map(([v, l]) => (
                     <option key={v} value={v}>
                       {l}
                     </option>
                   ))}
-                </select>
+                </Select>
               </Field>
               <Field label="Priority" htmlFor="ms-priority">
-                <select id="ms-priority" value={priority} onChange={dirty(setPriority)} className={inputCls}>
+                <Select id="ms-priority" value={priority} onChange={dirty(setPriority)} className={inputCls}>
                   <option value="low">Low</option>
                   <option value="medium">Medium</option>
                   <option value="high">High</option>
                   <option value="urgent">Urgent</option>
-                </select>
+                </Select>
               </Field>
               <Field label="Order" htmlFor="ms-order" hint="Position in the delivery sequence">
                 <input id="ms-order" type="number" min="0" value={order} onChange={dirty(setOrder)} className={`${inputCls} tabular-nums`} />

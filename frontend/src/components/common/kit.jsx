@@ -151,7 +151,7 @@ function DialogPanel({ onClose, title, subtitle, icon: Icon, width = 'max-w-lg',
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{ duration: motionTokens.duration.fast }}
-      className="fixed inset-0 z-[100] overflow-y-auto bg-slate-950/40 backdrop-blur-[2px]"
+      className="fixed inset-0 z-[100] overflow-y-auto"
       onMouseDown={(e) => e.target === e.currentTarget && !busy && onClose()}
     >
       <div className="flex min-h-full items-center justify-center p-4" onMouseDown={(e) => e.target === e.currentTarget && !busy && onClose()}>
@@ -165,7 +165,7 @@ function DialogPanel({ onClose, title, subtitle, icon: Icon, width = 'max-w-lg',
           animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={{ opacity: 0, y: reduce ? 0 : motionTokens.distance.sm, scale: reduce ? 1 : motionTokens.scale.subtle }}
           transition={reduce ? { duration: motionTokens.duration.fast } : springs.snappy}
-          className={cn('flex max-h-[92vh] w-full flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl outline-none dark:border-[#1A3125] dark:bg-[#111D17]', width, height)}
+          className={cn('flex max-h-[92vh] w-full flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_10px_40px_rgba(15,23,42,0.18)] dark:shadow-[0_10px_40px_rgba(0,0,0,0.55)] outline-none dark:border-[#1A3125] dark:bg-[#111D17]', width, height)}
         >
           <header className="flex shrink-0 items-start gap-3 border-b border-slate-100 px-5 py-4 dark:border-[#1A3125]">
             {Icon && (

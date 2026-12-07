@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { PageHeader } from '../../../components/common/PageHeader.jsx';
+import { BackButton } from '../../../components/common/BackButton.jsx';
 import { useAuth } from '../../../hooks/useAuth.js';
 import { useGetUsersQuery } from '../../users/usersApi.js';
 import {
@@ -28,6 +29,7 @@ import {
   useCreateDelegationMutation,
   useCancelDelegationMutation
 } from '../rolesApi.js';
+import { Select } from '../../../components/common/Select.jsx';
 
 export default function DelegationPage() {
   const { user: currentUser } = useAuth();
@@ -118,6 +120,7 @@ export default function DelegationPage() {
 
   return (
     <div className="space-y-6 max-w-5xl">
+      <BackButton fallback="/roles" />
       <PageHeader
         title="Approvals Delegation"
         description="Temporarily transfer your departmental sign-off privileges to a designated colleague during scheduled absences."
@@ -136,7 +139,7 @@ export default function DelegationPage() {
               <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                 Delegate Recipient <span className="text-rose-500">*</span>
               </label>
-              <select
+              <Select
                 required
                 value={toUserId}
                 onChange={(e) => setToUserId(e.target.value)}
@@ -148,7 +151,7 @@ export default function DelegationPage() {
                     {u.email} ({u.roles?.map((r) => r.name || r).join(', ') || 'Staff'})
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
 
             <div className="grid grid-cols-2 gap-2.5">

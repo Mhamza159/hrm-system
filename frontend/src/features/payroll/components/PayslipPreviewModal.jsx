@@ -41,7 +41,7 @@ export function PayslipPreviewModal({ isOpen, onClose, payslip, view: givenView,
 
   return (
     <div
-      className="fixed inset-0 z-[100] bg-slate-900/40 backdrop-blur-[2px] overflow-y-auto"
+      className="fixed inset-0 z-[100] overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-label={`Salary slip ${title}`}
@@ -72,7 +72,7 @@ export function PayslipPreviewModal({ isOpen, onClose, payslip, view: givenView,
                 type="button"
                 onClick={() => window.print()}
                 disabled={!view}
-                className={`${btn} border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800`}
+                className={`${btn} border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#111D17] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#13221B]`}
               >
                 <Printer className="w-3.5 h-3.5" />
                 Print
@@ -81,7 +81,7 @@ export function PayslipPreviewModal({ isOpen, onClose, payslip, view: givenView,
                 type="button"
                 onClick={onClose}
                 aria-label="Close"
-                className="w-9 h-9 grid place-items-center rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 dark:hover:text-white cursor-pointer"
+                className="w-9 h-9 grid place-items-center rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:bg-[#13221B] dark:hover:text-white cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>

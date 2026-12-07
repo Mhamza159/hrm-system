@@ -84,8 +84,8 @@ export function BankAdviceExportModal({ isOpen, onClose, runId, periodLabel }) {
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/15 backdrop-blur-xs animate-fade-in">
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 sm:p-8 max-w-lg w-full shadow-2xl relative space-y-6">
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 animate-fade-in">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 sm:p-8 max-w-lg w-full relative space-y-6 shadow-[0_10px_40px_rgba(15,23,42,0.18)] dark:shadow-[0_10px_40px_rgba(0,0,0,0.55)]">
         
         {/* Header */}
         <div className="flex items-center justify-between">
@@ -170,7 +170,7 @@ export function BankAdviceExportModal({ isOpen, onClose, runId, periodLabel }) {
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 text-sm font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors"
+            className="px-4 py-2 text-sm font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#13221B] rounded-xl transition-colors"
           >
             Cancel
           </button>
@@ -178,7 +178,7 @@ export function BankAdviceExportModal({ isOpen, onClose, runId, periodLabel }) {
             type="button"
             onClick={handleDownload}
             disabled={isExporting}
-            className="inline-flex items-center gap-2 px-5 py-2 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 rounded-xl shadow-sm transition-colors"
+            className="inline-flex items-center gap-2 px-5 py-2 text-sm font-semibold text-white bg-[#00C471] hover:bg-[#049856] disabled:opacity-50 rounded-xl shadow-sm transition-colors"
           >
             <Download className="w-4 h-4" />
             {isExporting ? 'Generating Sheet...' : 'Download .XLSX Advice'}

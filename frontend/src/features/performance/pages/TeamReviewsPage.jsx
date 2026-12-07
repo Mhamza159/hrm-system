@@ -23,6 +23,7 @@ import { KpiTile, KpiGrid, ChartCard, Explainer, Donut, ChartEmpty, StatusPill, 
 import { tabBarCls, tabCls, tintBtn } from '../../projects/components/projectParts.jsx';
 import { ChartTooltip, ChartLegend, ViewToggle } from '../../projects/components/timesheetParts.jsx';
 import { STAGES, STAGE, stageOf, StagePill, StageStepper, ScoreBadge, RatingStars, deadlineInfo, reviewDeadline, fmtScore } from '../components/reviewKit.jsx';
+import { Select } from '../../../components/common/Select.jsx';
 
 const ALL = 'all';
 const TABS = [
@@ -137,17 +138,17 @@ export const TeamReviewsPage = () => {
       <div className={`${cardCls} grid gap-3 p-3 sm:grid-cols-2 lg:grid-cols-[1.2fr_1fr_1.4fr]`}>
         <div>
           <label htmlFor="tr-cycle" className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">Review cycle</label>
-          <select id="tr-cycle" value={cycleId} onChange={(e) => setCyclePick(e.target.value)} className={inputCls}>
+          <Select id="tr-cycle" value={cycleId} onChange={(e) => setCyclePick(e.target.value)} className={inputCls}>
             <option value={ALL}>All cycles</option>
             {cycles.map((c) => <option key={c._id} value={c._id}>{c.title} ({c.status})</option>)}
-          </select>
+          </Select>
         </div>
         <div>
           <label htmlFor="tr-dept" className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">Department</label>
-          <select id="tr-dept" value={dept} onChange={(e) => setDept(e.target.value)} className={inputCls}>
+          <Select id="tr-dept" value={dept} onChange={(e) => setDept(e.target.value)} className={inputCls}>
             <option value={ALL}>All departments</option>
             {departments.map((d) => <option key={d} value={d}>{d}</option>)}
-          </select>
+          </Select>
         </div>
         <div className="sm:col-span-2 lg:col-span-1">
           <label htmlFor="tr-search" className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">Search</label>

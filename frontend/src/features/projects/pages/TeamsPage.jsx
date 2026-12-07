@@ -21,6 +21,7 @@ import { Avatar, btn, inputCls, cardCls, CountUp, StaggerList, StaggerItem } fro
 import { useSafeMotion } from '../../../lib/motion.js';
 import { ScreenSkeleton } from '../../../components/common/ScreenSkeleton.jsx';
 import { RefreshButton } from '../../../components/common/RefreshButton.jsx';
+import { Select } from '../../../components/common/Select.jsx';
 
 const iconBtn = 'rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-[#13221B] dark:hover:text-white cursor-pointer';
 const activeOf = (team) => (team.members || []).filter((m) => m.status === 'active');
@@ -124,7 +125,7 @@ export const TeamsPage = () => {
             className={`${inputCls} pl-9`}
           />
         </div>
-        <select
+        <Select
           value={departmentFilter}
           onChange={(e) => { setDepartmentFilter(e.target.value); setPage(1); }}
           aria-label="Filter by department"
@@ -132,7 +133,7 @@ export const TeamsPage = () => {
         >
           <option value="">All departments</option>
           {departments.map((d) => <option key={d._id} value={d._id}>{d.name}</option>)}
-        </select>
+        </Select>
         <div className="flex shrink-0 rounded-lg border border-slate-200 p-0.5 dark:border-[#1A3125]" role="group" aria-label="Layout">
           {[['cards', LayoutGrid, 'Cards'], ['table', List, 'Table']].map(([v, Icon, l]) => (
             <button

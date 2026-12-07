@@ -49,6 +49,7 @@ import {
   btn
 } from '../settlement/settlementParts.jsx';
 import { cn } from '../../../lib/utils.js';
+import { Select } from '../../../components/common/Select.jsx';
 
 const today = () => new Date().toISOString().slice(0, 10);
 const ACTION_TEXT = {
@@ -140,10 +141,10 @@ function AdjustmentForm({ onAdd, busy }) {
     >
       <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">Add an adjustment</p>
       <div className="grid sm:grid-cols-[8rem_minmax(0,1fr)_9rem] gap-2">
-        <select aria-label="Type" className={inputCls} value={f.kind} onChange={set('kind')}>
+        <Select aria-label="Type" className={inputCls} value={f.kind} onChange={set('kind')}>
           <option value="earning">Earning</option>
           <option value="deduction">Deduction</option>
-        </select>
+        </Select>
         <input aria-label="Name" className={inputCls} placeholder="e.g. Income tax on gratuity" value={f.label} onChange={set('label')} maxLength={80} />
         <input aria-label="Amount in PKR" className={inputCls} type="number" min="1" step="1" placeholder="Amount (PKR)" value={f.amount} onChange={set('amount')} />
       </div>
@@ -580,13 +581,13 @@ export function FinalSettlementDetailPage() {
             <div className="grid sm:grid-cols-2 gap-3">
               <label className="text-xs font-semibold text-slate-700 dark:text-slate-200 space-y-1">
                 <span>Exit type</span>
-                <select className={inputCls} value={recalc.exitType} onChange={(ev) => setRecalc((r) => ({ ...r, exitType: ev.target.value }))}>
+                <Select className={inputCls} value={recalc.exitType} onChange={(ev) => setRecalc((r) => ({ ...r, exitType: ev.target.value }))}>
                   {Object.entries(EXIT_TYPES).map(([v, l]) => (
                     <option key={v} value={v}>
                       {l}
                     </option>
                   ))}
-                </select>
+                </Select>
               </label>
               <label className="text-xs font-semibold text-slate-700 dark:text-slate-200 space-y-1">
                 <span>Last working date</span>

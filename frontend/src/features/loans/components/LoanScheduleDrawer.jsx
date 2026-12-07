@@ -186,6 +186,7 @@ export function LoanScheduleDrawer({ loanId, onClose, onPrepayClick, onReview })
       onClose={close}
       busy={cancelling}
       width="max-w-3xl"
+      height="h-[85vh]"
       title={loan ? name : 'Loan details'}
       subtitle={
         loan && (

@@ -14,6 +14,7 @@ import React, { useState } from 'react';
 import { toast } from 'sonner';
 import { ShieldAlert, AlertTriangle, X, Loader2 } from 'lucide-react';
 import { useUpdateEmployeeStatusMutation } from '../employeesApi.js';
+import { Select } from '../../../components/common/Select.jsx';
 
 export function StatusChangeModal({ isOpen, onClose, employeeId, currentStatus }) {
   const [overrideStatus, setOverrideStatus] = useState(null);
@@ -54,8 +55,8 @@ export function StatusChangeModal({ isOpen, onClose, employeeId, currentStatus }
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/15 backdrop-blur-xs p-4">
-      <div className="bg-white dark:bg-[#111D17] rounded-2xl max-w-md w-full shadow-2xl border border-slate-200 dark:border-[#1A3125] overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
+      <div className="bg-white dark:bg-[#111D17] rounded-2xl max-w-md w-full border border-slate-200 dark:border-[#1A3125] overflow-hidden animate-in fade-in zoom-in-95 duration-200 shadow-[0_10px_40px_rgba(15,23,42,0.18)] dark:shadow-[0_10px_40px_rgba(0,0,0,0.55)]">
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 dark:border-[#1A3125]">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-xl bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 flex items-center justify-center border border-amber-200/60 dark:border-amber-900/40">
@@ -77,7 +78,7 @@ export function StatusChangeModal({ isOpen, onClose, employeeId, currentStatus }
             <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
               New Lifecycle Status <span className="text-rose-500">*</span>
             </label>
-            <select
+            <Select
               value={status}
               onChange={(e) => setOverrideStatus(e.target.value)}
               className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-[#1A3125] bg-slate-50 dark:bg-[#0A110D] text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#00C471]/30 font-medium"
@@ -88,7 +89,7 @@ export function StatusChangeModal({ isOpen, onClose, employeeId, currentStatus }
               <option value="Resigned">Resigned</option>
               <option value="Terminated">Terminated</option>
               <option value="Suspended">Suspended</option>
-            </select>
+            </Select>
           </div>
 
           {isCriticalStatus && (

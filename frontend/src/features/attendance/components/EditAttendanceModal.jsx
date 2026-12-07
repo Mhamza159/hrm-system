@@ -9,6 +9,7 @@
 import React, { useState } from 'react';
 import { X, Edit3, History, AlertCircle, TrendingUp } from 'lucide-react';
 import { useUpdateAttendanceMutation } from '../attendanceApi.js';
+import { Select } from '../../../components/common/Select.jsx';
 
 export const EditAttendanceModal = ({ isOpen, onClose, attendance, onSuccess }) => {
   // Hooks first: returning before them (when closed) changes the hook count once the modal opens and crashes the page.
@@ -82,8 +83,8 @@ export const EditAttendanceModal = ({ isOpen, onClose, attendance, onSuccess }) 
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/15 backdrop-blur-xs p-4">
-      <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-lg w-full p-6 shadow-xl border border-slate-200 dark:border-slate-800 max-h-[90vh] overflow-y-auto">
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-lg w-full p-6 border border-slate-200 dark:border-slate-800 max-h-[90vh] overflow-y-auto shadow-[0_10px_40px_rgba(15,23,42,0.18)] dark:shadow-[0_10px_40px_rgba(0,0,0,0.55)]">
         <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-800">
           <h3 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
             <Edit3 className="w-5 h-5 text-amber-600" />
@@ -143,7 +144,7 @@ export const EditAttendanceModal = ({ isOpen, onClose, attendance, onSuccess }) 
             <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">
               Attendance Status
             </label>
-            <select
+            <Select
               value={status}
               onChange={(e) => setStatus(e.target.value)}
               className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
@@ -154,7 +155,7 @@ export const EditAttendanceModal = ({ isOpen, onClose, attendance, onSuccess }) 
               <option value="absent">Absent</option>
               <option value="on_leave">On Leave</option>
               <option value="holiday">Holiday</option>
-            </select>
+            </Select>
           </div>
 
           {/* Overtime Approval Toggle */}
@@ -229,7 +230,7 @@ export const EditAttendanceModal = ({ isOpen, onClose, attendance, onSuccess }) 
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 text-sm font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl"
+              className="px-4 py-2 text-sm font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#13221B] rounded-xl"
             >
               Cancel
             </button>

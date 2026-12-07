@@ -48,6 +48,7 @@ import {
   daysUntil
 } from '../components/HolidayParts.jsx';
 import { cn } from '../../../lib/utils.js';
+import { Select } from '../../../components/common/Select.jsx';
 
 const LUNAR_DATES_YEAR = 2026; // keep in sync with backend seed/holidays.seed.js
 
@@ -247,7 +248,7 @@ export function HolidaysPage() {
         actions={
           <div className="flex items-center gap-2 flex-wrap">
             <div className="relative">
-              <select
+              <Select
                 value={selectedYear}
                 onChange={(e) => setSelectedYear(Number(e.target.value))}
                 aria-label="Year"
@@ -256,7 +257,7 @@ export function HolidaysPage() {
                 {[currentYear - 1, currentYear, currentYear + 1].map((yr) => (
                   <option key={yr} value={yr}>Year {yr}</option>
                 ))}
-              </select>
+              </Select>
               <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             </div>
             <button

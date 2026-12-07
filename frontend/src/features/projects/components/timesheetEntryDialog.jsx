@@ -12,6 +12,7 @@ import { useLogTimeEntryMutation, useUpdateTimesheetMutation, useDeleteTimesheet
 import { useGetTasksQuery } from '../tasksApi.js';
 import { Chip } from './projectParts.jsx';
 import { ENTRY_STATUS, isEditable, isoDay, weekDays, dayName, dayNum, r2, todayIso, isFutureDay } from './timesheetParts.jsx';
+import { Select } from '../../../components/common/Select.jsx';
 
 const idOf = (v) => (v && typeof v === 'object' ? v._id : v) || '';
 const CLOSED = ['completed', 'archived', 'cancelled'];
@@ -169,18 +170,18 @@ export function TimesheetEntryDialog({ open, onClose, entry = null, preset = nul
             {editing ? (
               <p className="flex h-10 items-center text-sm text-slate-700 dark:text-slate-200">{project ? `${project.code} · ${project.name}` : '—'}</p>
             ) : (
-              <select id="ts-project" className={inputCls} value={form.projectId || ''} onChange={(e) => setForm((f) => ({ ...f, projectId: e.target.value, taskId: '' }))}>
+              <Select id="ts-project" className={inputCls} value={form.projectId || ''} onChange={(e) => setForm((f) => ({ ...f, projectId: e.target.value, taskId: '' }))}>
                 <option value="">Choose a project</option>
                 {openProjects.map((p) => (
                   <option key={p._id} value={p._id}>
                     {p.code} · {p.name}
                   </option>
                 ))}
-              </select>
+              </Select>
             )}
           </Field>
           <Field label="Task" htmlFor="ts-task" error={form.projectId && form.taskId === '' && !tasksLoading ? errors.taskId : null} hint={form.projectId && !tasksLoading && tasks.length === 0 ? 'This project has no tasks yet. Ask the project manager to add one.' : null}>
-            <select id="ts-task" className={inputCls} value={form.taskId || ''} onChange={set('taskId')} disabled={!form.projectId || tasksLoading}>
+            <Select id="ts-task" className={inputCls} value={form.taskId || ''} onChange={set('taskId')} disabled={!form.projectId || tasksLoading}>
               <option value="">{tasksLoading ? 'Loading tasks…' : 'Choose a task'}</option>
               {tasks.map((t) => (
                 <option key={t._id} value={t._id}>
@@ -188,18 +189,18 @@ export function TimesheetEntryDialog({ open, onClose, entry = null, preset = nul
                   {t.title}
                 </option>
               ))}
-            </select>
+            </Select>
           </Field>
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Day" htmlFor="ts-date" error={errors.date}>
-              <select id="ts-date" className={inputCls} value={form.date || ''} onChange={set('date')}>
+              <Select id="ts-date" className={inputCls} value={form.date || ''} onChange={set('date')}>
                 {weekDays(monday).map((d) => (
                   <option key={isoDay(d)} value={isoDay(d)} disabled={isFutureDay(isoDay(d))}>
                     {dayName(d)} {dayNum(d)}{isFutureDay(isoDay(d)) ? ' (future)' : ''}
                   </option>
                 ))}
                 {form.date && !weekDays(monday).some((d) => isoDay(d) === form.date) && <option value={form.date}>{form.date}</option>}
-              </select>
+              </Select>
             </Field>
             <Field label="Hours" htmlFor="ts-hours" error={form.hours !== '' ? errors.hours : null}>
               <input id="ts-hours" type="number" inputMode="decimal" step="0.25" min="0.25" max="24" className={`${inputCls} tabular-nums`} value={form.hours ?? ''} onChange={set('hours')} />

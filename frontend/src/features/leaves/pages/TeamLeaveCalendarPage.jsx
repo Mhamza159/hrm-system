@@ -42,6 +42,7 @@ import { useGetPublicPoliciesQuery } from '../../settings/settingsApi.js';
 import { ExportLeaveModal } from '../components/ExportLeaveModal.jsx';
 import { usePermission } from '../../../hooks/usePermission.js';
 import { cn } from '../../../lib/utils.js';
+import { Select } from '../../../components/common/Select.jsx';
 
 const getEmployeeRole = (emp) => {
   if (!emp) return 'Employee';
@@ -224,7 +225,7 @@ export function TeamLeaveCalendarPage() {
             {canFilterAllDepartments && (
               <div className="relative">
                 <Filter className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <select
+                <Select
                   value={selectedDeptId}
                   onChange={(e) => setSelectedDeptId(e.target.value)}
                   aria-label="Filter by department"
@@ -236,7 +237,7 @@ export function TeamLeaveCalendarPage() {
                       {d.name}
                     </option>
                   ))}
-                </select>
+                </Select>
                 <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               </div>
             )}
@@ -473,8 +474,8 @@ export function TeamLeaveCalendarPage() {
 
       {/* Employee Leave Profile Details Modal */}
       {profileModalLeave && (
-        <div className="fixed inset-0 z-[100] bg-black/15 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-[#111D17] border border-slate-200 dark:border-emerald-950/80 rounded-3xl max-w-md w-full p-6 space-y-5 shadow-2xl animate-in fade-in zoom-in-95">
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-[#111D17] border border-slate-200 dark:border-emerald-950/80 rounded-3xl max-w-md w-full p-6 space-y-5 animate-in fade-in zoom-in-95 shadow-[0_10px_40px_rgba(15,23,42,0.18)] dark:shadow-[0_10px_40px_rgba(0,0,0,0.55)]">
             {/* Header with Avatar & Close */}
             <div className="flex items-start justify-between border-b border-slate-100 dark:border-slate-800 pb-4">
               <div className="flex items-center gap-3.5">

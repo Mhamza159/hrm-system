@@ -21,6 +21,7 @@ import {
   GitBranch,
   ShieldAlert
 } from 'lucide-react';
+import { Select } from '../../../components/common/Select.jsx';
 
 export const OrgChartFilterBar = ({
   searchTerm = '',
@@ -107,7 +108,7 @@ export const OrgChartFilterBar = ({
         <div className="flex items-center gap-2 flex-wrap">
           {/* Department Dropdown */}
           <div className="relative">
-            <select
+            <Select
               value={selectedDept}
               onChange={(e) => onChangeDept && onChangeDept(e.target.value)}
               className="appearance-none pl-3 pr-8 py-2 text-xs font-medium rounded-xl bg-slate-50 dark:bg-[#061A14] border border-slate-200 dark:border-[#1A3125] text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-[#00C471]/25 focus:border-[#00C471] cursor-pointer"
@@ -118,13 +119,13 @@ export const OrgChartFilterBar = ({
                   {dept}
                 </option>
               ))}
-            </select>
+            </Select>
             <Building className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           </div>
 
           {/* Status Dropdown */}
           <div className="relative">
-            <select
+            <Select
               value={statusFilter}
               onChange={(e) => onChangeStatus && onChangeStatus(e.target.value)}
               className="appearance-none pl-3 pr-8 py-2 text-xs font-medium rounded-xl bg-slate-50 dark:bg-[#061A14] border border-slate-200 dark:border-[#1A3125] text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-[#00C471]/25 focus:border-[#00C471] cursor-pointer"
@@ -132,7 +133,7 @@ export const OrgChartFilterBar = ({
               <option value="active">Active Staff Only</option>
               <option value="probation">Probationary Staff</option>
               <option value="all">Include Inactive / All</option>
-            </select>
+            </Select>
             <Users className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           </div>
 

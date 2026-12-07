@@ -32,6 +32,7 @@ import { btn, cardCls, inputCls } from '../../../components/common/kit.jsx';
 import { Explainer, KpiGrid, KpiTile, Section } from '../../projects/components/reportKit.jsx';
 import { Chip, tabBarCls, tabCls, tintBtn } from '../../projects/components/projectParts.jsx';
 import { springs, staggerItem, staggerList } from '../../../lib/motion.js';
+import { Select } from '../../../components/common/Select.jsx';
 
 const TYPE_TABS = [
   { key: 'all', label: 'All' },
@@ -265,7 +266,7 @@ export const ChecklistTemplatesPage = () => {
           <label className="sr-only" htmlFor="tpl-dept-filter">
             Department
           </label>
-          <select id="tpl-dept-filter" className={`${inputCls} h-9 sm:w-48`} value={deptFilter} onChange={(e) => setDeptFilter(e.target.value)}>
+          <Select id="tpl-dept-filter" className={`${inputCls} h-9 sm:w-48`} value={deptFilter} onChange={(e) => setDeptFilter(e.target.value)}>
             <option value="">All departments</option>
             <option value="company">Company-wide only</option>
             {departments.map((d) => (
@@ -273,15 +274,15 @@ export const ChecklistTemplatesPage = () => {
                 {d.name}
               </option>
             ))}
-          </select>
+          </Select>
           <label className="sr-only" htmlFor="tpl-status-filter">
             Status
           </label>
-          <select id="tpl-status-filter" className={`${inputCls} h-9 sm:w-36`} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+          <Select id="tpl-status-filter" className={`${inputCls} h-9 sm:w-36`} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
             <option value="">Any status</option>
             <option value="active">Active</option>
             <option value="inactive">Inactive</option>
-          </select>
+          </Select>
         </div>
       </div>
 

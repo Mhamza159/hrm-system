@@ -120,14 +120,14 @@ export function ChangePasswordModal({ isOpen, onClose }) {
 
   return (
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-[100] flex items-center justify-center p-4"
       onKeyDown={(e) => e.key === 'Escape' && !isLoading && handleClose()}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="change-password-title"
-        className="w-full max-w-lg overflow-hidden rounded-2xl border border-[#EAECF0] bg-white shadow-2xl dark:border-[#1A3125] dark:bg-[#111D17]"
+        className="w-full max-w-lg overflow-hidden rounded-2xl border border-[#EAECF0] bg-white shadow-[0_10px_40px_rgba(15,23,42,0.18)] dark:shadow-[0_10px_40px_rgba(0,0,0,0.55)] dark:border-[#1A3125] dark:bg-[#111D17]"
       >
         {/* Header */}
         <div className="flex items-start justify-between gap-4 px-6 pb-2 pt-6">

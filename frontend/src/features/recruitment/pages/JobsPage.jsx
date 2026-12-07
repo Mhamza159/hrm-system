@@ -30,6 +30,7 @@ import { JobEditorModal } from '../components/JobEditorModal.jsx';
 import { RequisitionModal } from '../components/RequisitionModal.jsx';
 import { RequisitionDetailModal, REQ_STATUS } from '../components/RequisitionDetailModal.jsx';
 import { JobArchiveDetailModal } from '../components/JobArchiveDetailModal.jsx';
+import { Select } from '../../../components/common/Select.jsx';
 
 const JOB_STATUS = {
   Published: { label: 'Published', cls: 'bg-emerald-50 text-emerald-800 dark:bg-[#00C471]/10 dark:text-emerald-200', dot: 'bg-[#00C471]' },
@@ -213,19 +214,19 @@ export const JobsPage = () => {
             {tab === 'openings' && (
               <>
                 <label className="sr-only" htmlFor="job-status-filter">Status</label>
-                <select id="job-status-filter" className={selectCls} value={status} onChange={(e) => setStatus(e.target.value)}>
+                <Select id="job-status-filter" className={selectCls} value={status} onChange={(e) => setStatus(e.target.value)}>
                   <option value="all">Any status</option>
                   <option value="Published">Published</option>
                   <option value="Draft">Draft</option>
                   <option value="Closed">Closed</option>
-                </select>
+                </Select>
               </>
             )}
             <label className="sr-only" htmlFor="job-type-filter">Type</label>
-            <select id="job-type-filter" className={selectCls} value={type} onChange={(e) => setType(e.target.value)}>
+            <Select id="job-type-filter" className={selectCls} value={type} onChange={(e) => setType(e.target.value)}>
               <option value="all">Any type</option>
               {EMPLOYMENT_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
-            </select>
+            </Select>
             <div className="relative">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
               <input type="search" aria-label="Search openings" placeholder="Title, location or keyword" value={search} onChange={(e) => setSearch(e.target.value)} className={cn(inputCls, 'h-9 w-60 pl-9 text-xs')} />

@@ -13,6 +13,7 @@ import { Dialog, Field, btn, inputCls, textareaCls, cardCls } from '../../../com
 import { Meter, StatusPill } from '../../projects/components/reportKit.jsx';
 import { tintBtn } from '../../projects/components/projectParts.jsx';
 import { LIMITS, splitEvenly, validateTemplate, weightState } from './templateKit.jsx';
+import { Select } from '../../../components/common/Select.jsx';
 
 const FORM_ID = 'kpi-template-form';
 
@@ -157,7 +158,7 @@ export const KpiTemplateModal = ({ isOpen, onClose, template, defaultDesignation
             <input id="tpl-name" className={inputCls} value={form.name} maxLength={LIMITS.nameMax} placeholder="e.g. Software engineer KPIs" onChange={(e) => set({ name: e.target.value })} onBlur={() => touch('name')} />
           </Field>
           <Field label="Designation" htmlFor="tpl-desig" error={show('desig', errors.designationId)} hint="Employees with this designation get these KPIs.">
-            <select id="tpl-desig" className={inputCls} value={form.designationId} onChange={(e) => set({ designationId: e.target.value })} onBlur={() => touch('desig')}>
+            <Select id="tpl-desig" className={inputCls} value={form.designationId} onChange={(e) => set({ designationId: e.target.value })} onBlur={() => touch('desig')}>
               <option value="">Select a designation</option>
               {designations.map((d) => (
                 <option key={d._id} value={d._id}>
@@ -165,7 +166,7 @@ export const KpiTemplateModal = ({ isOpen, onClose, template, defaultDesignation
                   {d.departmentId?.name ? ` · ${d.departmentId.name}` : ''}
                 </option>
               ))}
-            </select>
+            </Select>
           </Field>
           <div className="md:col-span-2">
             <Field label="Description" optional htmlFor="tpl-desc" error={show('desc', errors.description)}>

@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import { useGetPublicJobsQuery } from '../recruitmentApi.js';
 import { useGetPublicBrandingQuery } from '../../settings/settingsApi.js';
+import { Select } from '../../../components/common/Select.jsx';
 
 export const CareersPublicPage = () => {
   const navigate = useNavigate();
@@ -114,7 +115,7 @@ export const CareersPublicPage = () => {
               />
             </div>
 
-            <select
+            <Select
               value={selectedDept}
               onChange={(e) => setSelectedDept(e.target.value)}
               className="px-3 py-2.5 rounded-xl text-xs bg-[#111D17] border border-[#1A3125] text-white focus:outline-hidden focus:border-[#00C471] cursor-pointer"
@@ -125,9 +126,9 @@ export const CareersPublicPage = () => {
                   {d.name}
                 </option>
               ))}
-            </select>
+            </Select>
 
-            <select
+            <Select
               value={selectedType}
               onChange={(e) => setSelectedType(e.target.value)}
               className="px-3 py-2.5 rounded-xl text-xs bg-[#111D17] border border-[#1A3125] text-white focus:outline-hidden focus:border-[#00C471] cursor-pointer"
@@ -138,7 +139,7 @@ export const CareersPublicPage = () => {
               <option value="Contract">Contract</option>
               <option value="Remote">Remote</option>
               <option value="Internship">Internship</option>
-            </select>
+            </Select>
           </div>
         </div>
       </section>
@@ -250,8 +251,8 @@ export const CareersPublicPage = () => {
 
       {/* Job Details Modal Drawer */}
       {selectedJob && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/15 backdrop-blur-xs animate-in fade-in duration-150">
-          <div className="bg-[#111D17] border border-[#1A3125] w-full max-w-2xl rounded-2xl p-6 space-y-5 max-h-[85vh] overflow-y-auto shadow-2xl">
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 animate-in fade-in duration-150">
+          <div className="bg-[#111D17] border border-[#1A3125] w-full max-w-2xl rounded-2xl p-6 space-y-5 max-h-[85vh] overflow-y-auto shadow-[0_10px_40px_rgba(15,23,42,0.18)] dark:shadow-[0_10px_40px_rgba(0,0,0,0.55)]">
             <div className="flex items-start justify-between">
               <div>
                 <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-[#162820] text-[#00C471] border border-[#1A3125]">

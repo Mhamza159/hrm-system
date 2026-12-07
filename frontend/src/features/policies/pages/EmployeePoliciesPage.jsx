@@ -4,7 +4,8 @@
  */
 
 import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
+import { BackButton } from '../../../components/common/BackButton.jsx';
 import {
   ShieldCheck,
   CheckCircle2,
@@ -24,6 +25,8 @@ import PolicyAcknowledgementModal from '../components/PolicyAcknowledgementModal
 
 export const EmployeePoliciesPage = () => {
   const navigate = useNavigate();
+  // Same page is the /policies home for employees; only the HR-opened /policies/my-policies copy needs a way back
+  const openedFromDashboard = useLocation().pathname.startsWith("/policies/my-policies");
   const { user, isHR, isSuperAdmin } = useAuth();
   const canAdmin = isHR || isSuperAdmin;
 
@@ -85,6 +88,7 @@ export const EmployeePoliciesPage = () => {
 
   return (
     <div className="space-y-6 max-w-6xl mx-auto pb-12">
+      {openedFromDashboard && <BackButton fallback="/policies" />}
       {/* Header Banner */}
       <div className="bg-gradient-to-r from-emerald-950 via-[#0C1712] to-[#111D17] border border-[#1A3125] rounded-3xl p-6 sm:p-8 text-white relative overflow-hidden shadow-sm">
         <div className="relative z-10 max-w-2xl space-y-2">

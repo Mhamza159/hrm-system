@@ -64,19 +64,19 @@ export const AuditExportModal = ({ isOpen, onClose, filters = {} }) => {
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-5 bg-black/15 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="bg-card border border-border rounded-2xl w-full max-w-md shadow-2xl overflow-hidden space-y-0">
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-5 animate-in fade-in duration-200">
+      <div className="bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] rounded-2xl w-full max-w-md overflow-hidden space-y-0 shadow-[0_10px_40px_rgba(15,23,42,0.18)] dark:shadow-[0_10px_40px_rgba(0,0,0,0.55)]">
         {/* Header */}
-        <div className="flex items-center justify-between p-5 border-b border-border bg-slate-50/50 dark:bg-slate-900/40">
+        <div className="flex items-center justify-between p-5 border-b border-slate-200 dark:border-[#1A3125] bg-slate-50/50 dark:bg-slate-900/40">
           <div className="flex items-center gap-3">
             <div className="p-2.5 bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400 rounded-2xl border border-emerald-200 dark:border-emerald-500/20">
               <Download className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="font-bold text-base text-foreground tracking-tight">
+              <h3 className="font-bold text-base text-slate-900 dark:text-slate-100 tracking-tight">
                 Export Audit Records
               </h3>
-              <p className="text-xs text-muted-foreground">
+              <p className="text-xs text-slate-500 dark:text-slate-400">
                 Download compliance-ready forensic audit trail
               </p>
             </div>
@@ -84,7 +84,7 @@ export const AuditExportModal = ({ isOpen, onClose, filters = {} }) => {
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-xl text-muted-foreground hover:bg-muted hover:text-foreground transition cursor-pointer"
+            className="p-2 rounded-xl text-slate-400 hover:bg-slate-100 dark:hover:bg-[#13221B] hover:text-slate-700 dark:hover:text-slate-200 transition cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -92,15 +92,15 @@ export const AuditExportModal = ({ isOpen, onClose, filters = {} }) => {
 
         {/* Content */}
         <div className="p-5 sm:p-6 space-y-4 text-xs">
-          <div className="p-3.5 bg-muted/40 border border-border rounded-2xl space-y-1">
-            <span className="font-bold text-foreground block">Active Filter Scope:</span>
-            <p className="text-muted-foreground leading-relaxed">
+          <div className="p-3.5 bg-slate-50/40 dark:bg-[#0A110D]/40 border border-slate-200 dark:border-[#1A3125] rounded-2xl space-y-1">
+            <span className="font-bold text-slate-900 dark:text-slate-100 block">Active Filter Scope:</span>
+            <p className="text-slate-500 dark:text-slate-400 leading-relaxed">
               Filtered records (Module: {filters.module || 'All'}, Category: {filters.category || 'All'}, Status: {filters.status || 'All'}, Time Window: {filters.startDate ? `${filters.startDate} to ${filters.endDate || 'now'}` : 'All time'}) will be streamed.
             </p>
           </div>
 
           <div className="space-y-2">
-            <label className="font-semibold text-foreground">Output Format:</label>
+            <label className="font-semibold text-slate-900 dark:text-slate-100">Output Format:</label>
             <div className="grid grid-cols-2 gap-3">
               <button
                 type="button"
@@ -108,7 +108,7 @@ export const AuditExportModal = ({ isOpen, onClose, filters = {} }) => {
                 className={`p-3 border rounded-xl flex items-center justify-center gap-2 font-medium transition cursor-pointer ${
                   format === 'csv'
                     ? 'border-[#00C471] bg-emerald-50/50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 font-bold'
-                    : 'border-border text-muted-foreground hover:bg-muted'
+                    : 'border-slate-200 dark:border-[#1A3125] text-slate-400 hover:bg-slate-100 dark:hover:bg-[#13221B]'
                 }`}
               >
                 <FileSpreadsheet className="w-4 h-4" />
@@ -120,7 +120,7 @@ export const AuditExportModal = ({ isOpen, onClose, filters = {} }) => {
                 className={`p-3 border rounded-xl flex items-center justify-center gap-2 font-medium transition cursor-pointer ${
                   format === 'excel'
                     ? 'border-[#00C471] bg-emerald-50/50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 font-bold'
-                    : 'border-border text-muted-foreground hover:bg-muted'
+                    : 'border-slate-200 dark:border-[#1A3125] text-slate-400 hover:bg-slate-100 dark:hover:bg-[#13221B]'
                 }`}
               >
                 <FileSpreadsheet className="w-4 h-4" />
@@ -136,7 +136,7 @@ export const AuditExportModal = ({ isOpen, onClose, filters = {} }) => {
         </div>
 
         {/* Actions */}
-        <div className="p-4 sm:p-5 border-t border-border bg-slate-50/50 dark:bg-slate-900/40 flex items-center justify-end gap-2.5 text-xs">
+        <div className="p-4 sm:p-5 border-t border-slate-200 dark:border-[#1A3125] bg-slate-50/50 dark:bg-slate-900/40 flex items-center justify-end gap-2.5 text-xs">
           <button
             type="button"
             onClick={onClose}

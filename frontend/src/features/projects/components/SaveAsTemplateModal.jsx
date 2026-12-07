@@ -11,6 +11,7 @@ import { BookmarkPlus, Loader2 } from 'lucide-react';
 import { useSaveProjectAsTemplateMutation, useSaveTaskAsTemplateMutation } from '../templatesApi.js';
 import { toast } from 'sonner';
 import { Dialog, Field, btn, inputCls, textareaCls } from '../../../components/common/kit.jsx';
+import { Select } from '../../../components/common/Select.jsx';
 
 export const SaveAsTemplateModal = ({
   isOpen,
@@ -84,21 +85,21 @@ export const SaveAsTemplateModal = ({
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Field label="Category" htmlFor="sat-category">
-            <select id="sat-category" value={category} onChange={(e) => setCategory(e.target.value)} className={inputCls}>
+            <Select id="sat-category" value={category} onChange={(e) => setCategory(e.target.value)} className={inputCls}>
               <option value="Software Development">Software Development</option>
               <option value="Design Sprint">Design Sprint</option>
               <option value="HR Onboarding">HR Onboarding</option>
               <option value="Marketing">Marketing</option>
               <option value="Infrastructure">Infrastructure</option>
               <option value="General">General</option>
-            </select>
+            </Select>
           </Field>
           <Field label="Who can use it" htmlFor="sat-scope">
-            <select id="sat-scope" value={scope} onChange={(e) => setScope(e.target.value)} className={inputCls}>
+            <Select id="sat-scope" value={scope} onChange={(e) => setScope(e.target.value)} className={inputCls}>
               <option value="global">Everyone</option>
               <option value="department">My department</option>
               <option value="team">My team</option>
-            </select>
+            </Select>
           </Field>
         </div>
 

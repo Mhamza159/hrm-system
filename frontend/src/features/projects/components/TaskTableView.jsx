@@ -20,6 +20,7 @@ import {
   TaskBadges,
   AssigneeStack
 } from './tasksParts.jsx';
+import { Select } from '../../../components/common/Select.jsx';
 
 const PRIORITY_RANK = { urgent: 0, high: 1, medium: 2, low: 3 };
 const SORTERS = {
@@ -39,7 +40,7 @@ function StatusSelect({ task, access, onMoved }) {
   const targets = allowedTargets(task, access);
   if (!targets.length) return <StatusChip status={task.status} />;
   return (
-    <select
+    <Select
       value={task.status}
       disabled={busy}
       aria-label={`Status of ${task.title}`}
@@ -58,7 +59,7 @@ function StatusSelect({ task, access, onMoved }) {
           {TASK_STATUS[s]?.label || s}
         </option>
       ))}
-    </select>
+    </Select>
   );
 }
 
@@ -123,7 +124,7 @@ export const TaskTableView = ({ tasks = [], onSelectTask, onEditTask, onDeleteTa
           <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">{visibleSelected.length} selected</span>
           {onBulkStatus && (
             <>
-              <select
+              <Select
                 value={bulkStatus}
                 onChange={(e) => setBulkStatus(e.target.value)}
                 aria-label="New status for selected tasks"
@@ -135,7 +136,7 @@ export const TaskTableView = ({ tasks = [], onSelectTask, onEditTask, onDeleteTa
                     {TASK_STATUS[s].label}
                   </option>
                 ))}
-              </select>
+              </Select>
               <button
                 type="button"
                 disabled={!bulkStatus}

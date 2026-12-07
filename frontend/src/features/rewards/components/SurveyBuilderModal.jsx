@@ -16,6 +16,7 @@ import {
 import { useCreateSurveyMutation } from "../rewardsApi.js";
 import { useGetDepartmentsQuery } from "../../departments/departmentsApi.js";
 import { toast } from "sonner";
+import { Select } from '../../../components/common/Select.jsx';
 
 export const SurveyBuilderModal = ({ isOpen, onClose }) => {
   const [title, setTitle] = useState("");
@@ -168,8 +169,8 @@ export const SurveyBuilderModal = ({ isOpen, onClose }) => {
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/15 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] rounded-3xl w-full max-w-2xl max-h-[90vh] shadow-2xl flex flex-col overflow-hidden">
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 animate-in fade-in duration-200">
+      <div className="bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] rounded-3xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden shadow-[0_10px_40px_rgba(15,23,42,0.18)] dark:shadow-[0_10px_40px_rgba(0,0,0,0.55)]">
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 dark:border-[#1A3125] bg-slate-50/50 dark:bg-[#0C1712] shrink-0">
           <div className="flex items-center gap-3">
@@ -238,7 +239,7 @@ export const SurveyBuilderModal = ({ isOpen, onClose }) => {
               <label className="block text-xs font-semibold text-slate-700 dark:text-[#CBD5E1] mb-1.5">
                 Survey Type
               </label>
-              <select
+              <Select
                 value={type}
                 onChange={(e) => setType(e.target.value)}
                 className="w-full text-xs rounded-xl border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#0A110D] px-3 py-2.5 text-slate-900 dark:text-[#F8FAFC] focus:outline-none focus:ring-1 focus:ring-[#00C471]"
@@ -247,21 +248,21 @@ export const SurveyBuilderModal = ({ isOpen, onClose }) => {
                 <option value="poll">Quick Poll</option>
                 <option value="quarterly">Quarterly Review</option>
                 <option value="culture">Culture Assessment</option>
-              </select>
+              </Select>
             </div>
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-[#CBD5E1] mb-1.5">
                 Target Audience
               </label>
-              <select
+              <Select
                 value={targetAudience}
                 onChange={(e) => setTargetAudience(e.target.value)}
                 className="w-full text-xs rounded-xl border border-slate-200 dark:border-[#1A3125] bg-white dark:bg-[#0A110D] px-3 py-2.5 text-slate-900 dark:text-[#F8FAFC] focus:outline-none focus:ring-1 focus:ring-[#00C471]"
               >
                 <option value="company">All Company</option>
                 <option value="department">Specific Department</option>
-              </select>
+              </Select>
             </div>
 
             <div>
@@ -287,7 +288,7 @@ export const SurveyBuilderModal = ({ isOpen, onClose }) => {
                   <span className="text-rose-500">*</span>
                 </span>
               </label>
-              <select
+              <Select
                 required
                 value={departmentId}
                 onChange={(e) => setDepartmentId(e.target.value)}
@@ -299,7 +300,7 @@ export const SurveyBuilderModal = ({ isOpen, onClose }) => {
                     {d.name}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
           )}
 
@@ -376,7 +377,7 @@ export const SurveyBuilderModal = ({ isOpen, onClose }) => {
                       <span className="text-xs text-slate-500 dark:text-[#7E9E8F]">
                         Type:
                       </span>
-                      <select
+                      <Select
                         value={q.questionType}
                         onChange={(e) =>
                           handleQuestionChange(
@@ -392,7 +393,7 @@ export const SurveyBuilderModal = ({ isOpen, onClose }) => {
                           Multiple Choice Poll
                         </option>
                         <option value="text">Open Qualitative Text</option>
-                      </select>
+                      </Select>
                     </div>
 
                     <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-[#CBD5E1] cursor-pointer">

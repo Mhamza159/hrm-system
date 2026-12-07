@@ -294,8 +294,8 @@ export const WfhLocationsPage = () => {
 
       {/* Approval / Rejection Decision Modal */}
       {decisionModalOpen && selectedLocation && (
-        <div role="dialog" aria-modal="true" onClick={() => setDecisionModalOpen(false)} className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/40 backdrop-blur-sm p-4">
-          <div onClick={(e) => e.stopPropagation()} className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 shadow-2xl border border-[#EAECF0] dark:border-slate-800 space-y-4">
+        <div role="dialog" aria-modal="true" onClick={() => setDecisionModalOpen(false)} className="fixed inset-0 z-[100] flex items-center justify-center p-4">
+          <div onClick={(e) => e.stopPropagation()} className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 border border-[#EAECF0] dark:border-slate-800 space-y-4 shadow-[0_10px_40px_rgba(15,23,42,0.18)] dark:shadow-[0_10px_40px_rgba(0,0,0,0.55)]">
             <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
               <ShieldCheck className={`w-5 h-5 ${decisionStatus === 'approved' ? 'text-emerald-600' : 'text-rose-600'}`} />
               {decisionStatus === 'approved' ? 'Approve WFH Location' : 'Reject WFH Location'}

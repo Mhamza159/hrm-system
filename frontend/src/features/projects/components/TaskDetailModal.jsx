@@ -20,6 +20,7 @@ import CommentThread from './CommentThread.jsx';
 import ActivityTimeline from './ActivityTimeline.jsx';
 import { Avatar, Dialog, Field, Progress, StaggerItem, StaggerList, btn, inputCls, textareaCls } from '../../../components/common/kit.jsx';
 import { Chip, TASK_PRIORITY, TASK_STATUS, hrs, useProjectAccess, tabBarCls, tabCls, tintBtn } from './projectParts.jsx';
+import { Select } from '../../../components/common/Select.jsx';
 
 const TABS = [
   { id: 'overview', label: 'Overview', icon: FileText },
@@ -152,7 +153,7 @@ export const TaskDetailModal = ({ isOpen, onClose, taskId, onEdit }) => {
   const statusControl = task && (canWork ? (
     <label className="relative inline-flex items-center">
       <span className="sr-only">Status</span>
-      <select
+      <Select
         value={task.status}
         onChange={(e) => handleStatusChange(e.target.value)}
         disabled={isUpdatingStatus}
@@ -163,7 +164,7 @@ export const TaskDetailModal = ({ isOpen, onClose, taskId, onEdit }) => {
             {m.label}
           </option>
         ))}
-      </select>
+      </Select>
       {isUpdatingStatus && <Loader2 className="absolute -right-5 h-3.5 w-3.5 animate-spin text-emerald-500" />}
     </label>
   ) : (

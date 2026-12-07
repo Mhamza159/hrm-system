@@ -37,6 +37,7 @@ import {
 } from 'lucide-react';
 import { Checkbox } from '../../../components/common/Checkbox.jsx';
 import { PermissionActionRow } from './PermissionActionRow.jsx';
+import { Select } from '../../../components/common/Select.jsx';
 
 // Module Icon Registry
 const MODULE_ICON_MAP = {
@@ -154,7 +155,7 @@ export function ModulePermissionCard({
               <span className="text-[10px] text-slate-400 font-medium hidden sm:inline">
                 Batch scope:
               </span>
-              <select
+              <Select
                 defaultValue=""
                 onChange={(e) => {
                   if (e.target.value) {
@@ -171,7 +172,7 @@ export function ModulePermissionCard({
                 <option value="department">Department</option>
                 <option value="team">Direct Team</option>
                 <option value="own">Self Only</option>
-              </select>
+              </Select>
             </div>
           )}
 

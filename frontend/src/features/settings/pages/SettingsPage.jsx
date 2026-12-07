@@ -158,7 +158,8 @@ export default function SettingsPage() {
       {/* Main Two-Column Master Navigation Hub */}
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-6 items-start">
         {/* Left Column: Categorized Navigation Sidebar */}
-        <div className="lg:col-span-1 space-y-4">
+        {/* Pinned while the form scrolls; its own scroll keeps every section reachable on short screens */}
+        <div className="lg:col-span-1 space-y-4 lg:sticky lg:top-0 lg:max-h-[calc(100vh-7rem)] lg:overflow-y-auto lg:overscroll-contain lg:pb-2 [scrollbar-width:thin]">
           {/* Quick Search */}
           <div className="relative">
             <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />

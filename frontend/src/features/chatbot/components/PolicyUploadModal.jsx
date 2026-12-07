@@ -10,6 +10,7 @@ import { AlertTriangle, CheckCircle2, FileText, UploadCloud, X } from 'lucide-re
 import { toast } from 'sonner';
 import { useUploadPolicyDocMutation } from '../chatbotApi.js';
 import { Dialog, Field, btn, inputCls, textareaCls } from '../../../components/common/kit.jsx';
+import { Select } from '../../../components/common/Select.jsx';
 
 export const POLICY_CATEGORIES = ['General', 'Leave', 'Attendance', 'Conduct', 'Benefits', 'Travel', 'Security', 'Probation'];
 const ACCEPTED = ['pdf', 'docx', 'doc', 'txt'];
@@ -173,9 +174,9 @@ export const PolicyUploadModal = ({ isOpen, onClose }) => {
               <input id="pd-title" className={inputCls} value={title} maxLength={200} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Leave policy 2026" />
             </Field>
             <Field label="Category" htmlFor="pd-category">
-              <select id="pd-category" className={inputCls} value={category} onChange={(e) => setCategory(e.target.value)}>
+              <Select id="pd-category" className={inputCls} value={category} onChange={(e) => setCategory(e.target.value)}>
                 {POLICY_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
-              </select>
+              </Select>
             </Field>
             <Field label="Description" htmlFor="pd-desc" optional hint="A line on what the document covers. The assistant reads this too.">
               <textarea id="pd-desc" rows={4} maxLength={1000} className={textareaCls} value={description} onChange={(e) => setDescription(e.target.value)} />

@@ -14,6 +14,7 @@ import { extractArray } from '../../../lib/utils.js';
 import { Dialog, Field, btn, inputCls } from '../../../components/common/kit.jsx';
 import { EmployeeOptionCard, getEmployeeRoleName, matchesEmployeeQuery } from './EmployeeOptionCard.jsx';
 import { toast } from 'sonner';
+import { Select } from '../../../components/common/Select.jsx';
 
 const pickerBox = 'space-y-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-[#1A3125] dark:bg-[#0A110D]';
 const pickerInput =
@@ -303,7 +304,7 @@ export const TeamModal = ({ isOpen, onClose, team = null }) => {
                       : 'The leader and members are picked from this department.'
                 }
               >
-                <select
+                <Select
                   id="team-department"
                   aria-label="Department"
                   value={departmentId}
@@ -323,7 +324,7 @@ export const TeamModal = ({ isOpen, onClose, team = null }) => {
                       {dept.name} ({dept.code})
                     </option>
                   ))}
-                </select>
+                </Select>
               </Field>
               <Field label="Description" htmlFor="team-description" optional>
                 <input
@@ -475,7 +476,7 @@ export const TeamModal = ({ isOpen, onClose, team = null }) => {
                       className={pickerInput}
                     />
                   </div>
-                  <select
+                  <Select
                     value={memberRoleFilter}
                     onChange={(e) => setMemberRoleFilter(e.target.value)}
                     aria-label="Filter by role"
@@ -487,7 +488,7 @@ export const TeamModal = ({ isOpen, onClose, team = null }) => {
                         {r}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </div>
 
                 <div className="max-h-64 space-y-2 overflow-y-auto pr-1">

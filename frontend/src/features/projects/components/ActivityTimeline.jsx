@@ -28,6 +28,7 @@ import {
   useGetTaskActivitiesQuery,
   useGetTeamActivitiesQuery
 } from '../activityApi.js';
+import { Select } from '../../../components/common/Select.jsx';
 
 const ACTION_STYLES = [
   { match: ['CREATE', 'INSTANTIATE', 'IMPORT'], icon: PlusCircle, label: 'Created', tone: 'emerald' },
@@ -132,7 +133,7 @@ export const ActivityTimeline = ({
           </span>
         </div>
 
-        <select
+        <Select
           value={actionFilter}
           onChange={(e) => {
             setActionFilter(e.target.value);
@@ -144,7 +145,7 @@ export const ActivityTimeline = ({
           <option value="CREATE">Created</option>
           <option value="UPDATE">Updated</option>
           <option value="DELETE">Deleted</option>
-        </select>
+        </Select>
       </div>
 
       {isLoading ? (

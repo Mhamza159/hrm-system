@@ -58,6 +58,7 @@ import { EmployeeDetailModal } from '../components/EmployeeDetailModal.jsx';
 import { StatusChangeModal } from '../components/StatusChangeModal.jsx';
 import { EmployeeIdCardModal } from '../components/EmployeeIdCardModal.jsx';
 import { cn } from '../../../lib/utils.js';
+import { Select } from '../../../components/common/Select.jsx';
 
 export default function EmployeeListPage() {
   const navigate = useNavigate();
@@ -798,7 +799,7 @@ export default function EmployeeListPage() {
 
           {/* Department Filter Dropdown */}
           <div className="relative">
-            <select
+            <Select
               value={selectedDept}
               onChange={(e) => handleDeptChange(e.target.value)}
               className="h-9 w-44 truncate text-xs pl-3 pr-8 rounded-xl border border-slate-200 dark:border-[#1A3125] bg-slate-50 dark:bg-[#0A110D] text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-[#00C471]/25 focus:border-[#00C471] cursor-pointer transition-all"
@@ -809,12 +810,12 @@ export default function EmployeeListPage() {
                   {dept.name} {typeof dept.headcount === 'number' ? `(${dept.headcount})` : ''}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
 
           {/* Designation Filter Dropdown */}
           <div className="relative">
-            <select
+            <Select
               value={selectedDesig}
               onChange={(e) => handleDesigChange(e.target.value)}
               className="h-9 w-44 truncate text-xs pl-3 pr-8 rounded-xl border border-slate-200 dark:border-[#1A3125] bg-slate-50 dark:bg-[#0A110D] text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-[#00C471]/25 focus:border-[#00C471] cursor-pointer transition-all"
@@ -825,7 +826,7 @@ export default function EmployeeListPage() {
                   {desig.title} {desig.grade ? `(${desig.grade})` : ''}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
 
           {/* Always occupies its slot (hidden when unused) so applying a filter never shifts the toolbar */}

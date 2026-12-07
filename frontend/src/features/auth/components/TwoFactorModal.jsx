@@ -97,8 +97,8 @@ export function TwoFactorModal({ isOpen, onClose, user }) {
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/15 backdrop-blur-xs animate-in fade-in">
-      <div className="w-full max-w-md bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] rounded-2xl shadow-2xl overflow-hidden text-slate-800 dark:text-slate-100">
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 animate-in fade-in">
+      <div className="w-full max-w-md h-[min(85vh,36rem)] flex flex-col bg-white dark:bg-[#111D17] border border-slate-200 dark:border-[#1A3125] rounded-2xl overflow-hidden text-slate-800 dark:text-slate-100 shadow-[0_10px_40px_rgba(15,23,42,0.18)] dark:shadow-[0_10px_40px_rgba(0,0,0,0.55)]">
         {/* Header */}
         <div className="flex items-center justify-between p-5 border-b border-slate-100 dark:border-[#1A3125]">
           <div className="flex items-center gap-2.5">
@@ -117,14 +117,14 @@ export function TwoFactorModal({ isOpen, onClose, user }) {
           <button
             type="button"
             onClick={handleClose}
-            className="p-1 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/5 transition-colors cursor-pointer"
+            className="p-1 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#13221B] transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Modal Body */}
-        <div className="p-5 space-y-4">
+        <div className="flex-1 overflow-y-auto p-5 space-y-4">
           {/* Status Indicator */}
           <div className="flex items-center justify-between p-3.5 rounded-xl border border-slate-200 dark:border-[#1A3125] bg-slate-50 dark:bg-white/5 text-xs">
             <span className="font-medium text-slate-600 dark:text-slate-300">Current Status:</span>
@@ -201,7 +201,7 @@ export function TwoFactorModal({ isOpen, onClose, user }) {
                   <button
                     type="button"
                     onClick={() => setStep('initial')}
-                    className="flex-1 py-2.5 px-3 rounded-xl border border-slate-300 dark:border-[#1A3125] hover:bg-slate-50 dark:hover:bg-white/5 text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer"
+                    className="flex-1 py-2.5 px-3 rounded-xl border border-slate-300 dark:border-[#1A3125] hover:bg-slate-50 dark:hover:bg-[#13221B] text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer"
                   >
                     Back
                   </button>

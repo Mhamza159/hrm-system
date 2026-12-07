@@ -14,6 +14,7 @@ import { useGetDepartmentsQuery } from '../../departments/departmentsApi.js';
 import { useGetTeamsQuery } from '../teamsApi.js';
 import { TASK_PRIORITY } from './projectParts.jsx';
 import { useMyDepartment } from './templateParts.jsx';
+import { Select } from '../../../components/common/Select.jsx';
 
 export const TEMPLATE_CATEGORIES = ['Software Development', 'Design Sprint', 'HR Onboarding', 'Marketing', 'Infrastructure', 'General'];
 const idOf = (v) => (v && typeof v === 'object' ? v._id : v) || '';
@@ -207,18 +208,18 @@ export const TemplateModal = ({ isOpen, onClose, template = null }) => {
                     <Lock className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" /> {myDept.name || 'No department on your profile'}
                   </div>
                 ) : (
-                  <select id="tpl-dept" className={inputCls} value={s.departmentId} onChange={(e) => setS((p) => ({ ...p, departmentId: e.target.value, teamId: '' }))}>
+                  <Select id="tpl-dept" className={inputCls} value={s.departmentId} onChange={(e) => setS((p) => ({ ...p, departmentId: e.target.value, teamId: '' }))}>
                     <option value="">Choose a department</option>
                     {departments.map((d) => <option key={d._id} value={d._id}>{d.name}</option>)}
-                  </select>
+                  </Select>
                 )}
               </Field>
               {s.scope === 'team' && (
                 <Field label="Team" htmlFor="tpl-team">
-                  <select id="tpl-team" className={inputCls} value={s.teamId} onChange={(e) => set('teamId', e.target.value)} disabled={!deptId}>
+                  <Select id="tpl-team" className={inputCls} value={s.teamId} onChange={(e) => set('teamId', e.target.value)} disabled={!deptId}>
                     <option value="">{deptId ? 'Choose a team' : 'Choose a department first'}</option>
                     {teams.map((t) => <option key={t._id} value={t._id}>{t.name}</option>)}
-                  </select>
+                  </Select>
                 </Field>
               )}
             </div>
@@ -236,9 +237,9 @@ export const TemplateModal = ({ isOpen, onClose, template = null }) => {
             </Field>
           )}
           <Field label="Default priority" htmlFor="tpl-prio">
-            <select id="tpl-prio" className={inputCls} value={s.priority} onChange={(e) => set('priority', e.target.value)}>
+            <Select id="tpl-prio" className={inputCls} value={s.priority} onChange={(e) => set('priority', e.target.value)}>
               {Object.entries(TASK_PRIORITY).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
-            </select>
+            </Select>
           </Field>
         </div>
 
@@ -277,9 +278,9 @@ export const TemplateModal = ({ isOpen, onClose, template = null }) => {
                 <div key={i} className="space-y-2 rounded-lg border border-slate-200 p-2.5 dark:border-[#1A3125]">
                   <div className="flex items-center gap-2">
                     <input aria-label={`Task ${i + 1} title`} className={cn(rowCls, 'min-w-0 flex-1')} value={t.title} onChange={(e) => editRow('tasks', i, 'title', e.target.value)} maxLength={150} />
-                    <select aria-label="Priority" className={rowCls} value={t.priority || 'medium'} onChange={(e) => editRow('tasks', i, 'priority', e.target.value)}>
+                    <Select aria-label="Priority" className={rowCls} value={t.priority || 'medium'} onChange={(e) => editRow('tasks', i, 'priority', e.target.value)}>
                       {Object.entries(TASK_PRIORITY).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
-                    </select>
+                    </Select>
                     <button type="button" className={iconBtn} aria-label={`Remove task ${t.title}`} onClick={() => removeRow('tasks', i)}>
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -287,10 +288,10 @@ export const TemplateModal = ({ isOpen, onClose, template = null }) => {
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-500 dark:text-slate-400">
                     <label className="flex items-center gap-1">
                       Milestone
-                      <select className={rowCls} value={t.milestoneName || ''} onChange={(e) => editRow('tasks', i, 'milestoneName', e.target.value)}>
+                      <Select className={rowCls} value={t.milestoneName || ''} onChange={(e) => editRow('tasks', i, 'milestoneName', e.target.value)}>
                         <option value="">None</option>
                         {msNames.map((n) => <option key={n} value={n}>{n}</option>)}
-                      </select>
+                      </Select>
                     </label>
                     <label className="flex items-center gap-1">Starts day <input type="number" min="0" className={cn(rowCls, 'w-14 text-center')} value={t.dayOffset} onChange={(e) => editRow('tasks', i, 'dayOffset', e.target.value)} /></label>
                     <label className="flex items-center gap-1">Lasts <input type="number" min="1" className={cn(rowCls, 'w-14 text-center')} value={t.durationDays} onChange={(e) => editRow('tasks', i, 'durationDays', e.target.value)} /> days</label>
