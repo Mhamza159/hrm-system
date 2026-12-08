@@ -1,4 +1,5 @@
 # Tasks: Leave & Calendar Module – Leave Encashment
+
 ## Complete Module Audit, UI/UX Redesign, Full-Stack Implementation & Integration
 
 **Input**: Design documents from `.specify/specs/36-leave-encashment-module/`  
@@ -8,6 +9,7 @@
 ---
 
 ## Format: `[ID] [P?] [Story] Description`
+
 - **[P]**: Can run in parallel (different files, no dependencies)
 - **[Story]**: User story mapping (US1 = Request & Simulator, US2 = HR Review & Decision, US3 = Enterprise Registry & Pagination, US4 = Cancellation Lifecycle, US5 = Dossier Modal, US6 = Payroll Integration)
 
